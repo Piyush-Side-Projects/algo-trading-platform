@@ -151,8 +151,9 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
     except ValueError as e:
         raise HTTPException(400, str(e))
     s = req.structure
-    external = analyze_structure(candles, s.swing_length, s.choch_to_reverse)
-    internal = analyze_structure(candles, s.internal_swing_length, s.choch_to_reverse)
+    levels = (s.intermediate_min_candles, s.major_min_candles)
+    external = analyze_structure(candles, s.resolved_swing_length(req.interval), s.choch_to_reverse, *levels)
+    internal = analyze_structure(candles, s.internal_swing_length, s.choch_to_reverse, *levels)
     return AnalysisResult(symbol=req.symbol.upper(), interval=req.interval, candles=candles,
                           candle_analysis=analyze_candles(candles, req.candle), external=external,
                           internal=internal, realignments=internal_realignments(external, internal))

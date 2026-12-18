@@ -3,7 +3,8 @@ from datetime import datetime, timedelta
 from fastapi.testclient import TestClient
 
 from app.analysis.candles import CandleParams, Pattern, analyze_candles
-from app.analysis.structure import analyze_structure, find_swings, internal_realignments
+from app.analysis.structure import (StructureParams, analyze_structure, find_swings, internal_realignments, significance,
+                                    spacing)
 from app.core.models import Candle
 from app.main import app
 
@@ -183,5 +184,57 @@ def test_analysis_api():
 
 
 def test_analysis_api_rejects_bad_params():
-    assert client.post("/api/analysis", json={"symbol": "TCS", "structure": {"swing_length": 0}}).status_code == 422
+    assert client.post("/api/analysis", json={"symbol": "TCS", "structure": {"swing_length": -1}}).status_code == 422
     assert client.post("/api/analysis", json={"symbol": "TCS", "interval": "7m"}).status_code == 400
+
+
+# ---------- swing significance (video 8) ----------
+
+def test_significance_levels():
+    assert [significance(n) for n in (1, 2, 3, 4, 5, 10)] == ["minor", "minor", "intermediate", "intermediate", "major", "major"]
+    assert significance(4, intermediate=2, major=4) == "major"
+
+
+def test_swing_strength_level_move_and_clearance():
+    # Peak 10 at index 6 holds 3 candles on the right before 11 takes it out; 11 is the next swing high.
+    highs = [1, 2, 3, 4, 5, 6, 10, 9, 8, 7, 11, 9, 8, 7]
+    cs = [C(i, h - 0.5, h, h - 1, h - 0.5) for i, h in enumerate(highs)]
+    sw = find_swings(cs, 2)
+    first, second = [s for s in sw if s.kind == "high"]
+    low = next(s for s in sw if s.kind == "low")
+    assert first.index == 6 and first.strength == 3 and first.level == "intermediate"
+    assert first.move == 10 - 3  # no earlier swing low: from the lowest low of the 3 candles it holds
+    assert low.index == 9 and low.price == 6
+    assert second.index == 10 and second.label == "HH" and second.clearance == 1
+    assert second.move == 11 - 6  # from the swing low before it
+    assert second.strength == 3
+
+
+def test_swing_length_defaults_by_timeframe():
+    p = StructureParams()
+    assert p.resolved_swing_length("1d") == 3 and p.resolved_swing_length("1h") == 2
+    assert StructureParams(swing_length=4).resolved_swing_length("1d") == 4
+    r = client.post("/api/analysis", json={"symbol": "TCS", "interval": "1d"}).json()
+    assert r["external"]["swing_length"] == 3
+    assert all(s["strength"] >= 3 and s["level"] != "minor" for s in r["external"]["swings"])
+    r = client.post("/api/analysis", json={"symbol": "TCS", "interval": "1h", "bars": 100}).json()
+    assert r["external"]["swing_length"] == 2
+
+
+def test_spacing_widening_vs_shrinking():
+    def sw(prices):
+        cs = []
+        for k, p in enumerate(prices):  # V-shaped peaks: each peak holds 3 candles each side
+            base = p - 4
+            cs += [C(len(cs) + j, 0, x, x - 1, x - 0.5) for j, x in enumerate([base, base + 1, base + 2, p, base + 2, base + 1])]
+        return find_swings(cs, 2)
+    assert spacing(sw([10, 12, 16]), "high") == "widening"
+    assert spacing(sw([10, 14, 15]), "high") == "shrinking"
+    assert spacing(sw([10, 14]), "high") == "n/a"
+    assert spacing(sw([10, 14, 12]), "high") == "n/a"
+
+
+def test_spacing_note_in_result():
+    r = analyze_structure(from_closes(UPTREND_THEN_REVERSAL[:25], wick=0.3), 2)
+    assert r.trend == "bullish" and r.spacing_highs in {"widening", "shrinking", "steady"}
+    assert r.spacing_note

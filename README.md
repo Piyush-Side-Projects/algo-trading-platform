@@ -93,7 +93,7 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 
 | Rule | Implementation |
 | --- | --- |
-| Swing high / low | High above the highs of `swing_length` candles on each side (default 2), lows mirrored. Left side must be strictly lower, right side may tie. A swing only counts once those right-side candles have closed, so nothing looks ahead. `strength` = how many candles each side it dominates (more = more significant). |
+| Swing high / low | High above the highs of `swing_length` candles on each side, lows mirrored. Default follows the timeframe (video 8): 3 on Daily, 2 on 4H and below (`swing_length` = 0 means "by timeframe"; set a number to override). Left side must be strictly lower, right side may tie. A swing only counts once those right-side candles have closed, so nothing looks ahead. `strength` = how many candles each side it dominates (more = more significant). |
 | Labels | Each swing high is HH / LH (EH if equal) vs the previous swing high; lows HL / LL (EL). |
 | State | Starts *ranging*. Turns bullish when the latest swings read HH + HL, bearish on LH + LL. |
 | BOS | A candle **close** beyond the most recent unbroken swing in the trend direction (swing high in an uptrend, swing low in a downtrend). A wick alone does not count. |
@@ -101,7 +101,22 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
 
-External vs internal: two runs of the same engine, external with `swing_length` (2) and internal with `internal_swing_length` (1). The "Realign" marker shows the video's entry condition: the first internal CHoCH back in the direction of the external trend (for example, internal structure closing above its own lower high during a pullback in an external uptrend). For now both layers run on the same timeframe. The multi-timeframe version (Daily external, 4H internal) waits for a decision on how to build 4H candles from the NSE session (9:15 to 15:30 IST).
+### Swing significance (video 8)
+
+| Level | Candles held each side (default) | Use |
+| --- | --- | --- |
+| Minor | 1 to 2 | Internal structure and entry timing; too noisy for Daily direction |
+| Intermediate | 3 to 4 (`intermediate_min_candles` = 3) | Core 4H/Daily structure: HH/HL, BOS, CHoCH |
+| Major | 5 or more (`major_min_candles` = 5) | Highest-timeframe anchors |
+
+The video's ranges overlap at 3 and 5 ("3 or fewer", "3 to 5", "5+"), so the cut-offs are settings. "Candles held" (`strength`) counts candles on each side until one goes beyond the swing, so it can keep growing as new candles close.
+
+- **Weight**: each swing reports candles held each side, the size of the move into it (from the opposite extreme since the previous opposite swing, in price and %), and how far it cleared the previous swing of the same kind.
+- **Chart**: minor swings show in lower case (`hh`), intermediate as `HH`, major as `HH★`, and the dot grows with the level. A filter hides lower levels (All / Intermediate+ / Major).
+- **Too many swings**: on Daily, if more than 6 swing points are on screen, the chart suggests showing fewer levels, raising the swing size, or zooming in.
+- **Spacing**: the gaps between the last three swing highs and between the last three swing lows are compared. Widening means momentum is building; shrinking (each new high barely clears the last) means the side in control is tiring.
+
+External vs internal: two runs of the same engine, external with `swing_length` (by timeframe) and internal with `internal_swing_length` (1). The "Realign" marker shows the video's entry condition: the first internal CHoCH back in the direction of the external trend (for example, internal structure closing above its own lower high during a pullback in an external uptrend). For now both layers run on the same timeframe. The multi-timeframe version (Daily external, 4H internal) waits for a decision on how to build 4H candles from the NSE session (9:15 to 15:30 IST).
 
 ### Why Lightweight Charts and not a TradingView widget
 

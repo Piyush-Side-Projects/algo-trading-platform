@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import StructureChart, { PATTERN_INFO, type Layers } from "../components/StructureChart";
+import StructureChart, { PATTERN_INFO, visibleSwings, type Layers } from "../components/StructureChart";
 import { day, money } from "../format";
-import type { AnalysisParamSpecs, AnalysisResult, ParamSpec, Pattern, Quote, StructureResult, Trend } from "../types";
+import type { AnalysisParamSpecs, AnalysisResult, ParamSpec, Pattern, Quote, StructureResult, SwingLevel, Trend } from "../types";
 
 const INTERVALS = ["5m", "15m", "1h", "1d"];
 const PATTERNS = Object.keys(PATTERN_INFO) as Pattern[];
@@ -11,10 +11,18 @@ const DEFAULT_LAYERS: Layers = {
   externalSwings: true, externalEvents: true, internalSwings: false, internalEvents: false, realignments: false,
   patterns: Object.fromEntries(PATTERNS.map((p) => [p, p !== "bullish_engulfing" && p !== "bearish_engulfing"])) as Record<Pattern, boolean>,
   volume: true,
+  minLevel: "minor",
 };
+
+// Video 8: more than 5 or 6 swing points on one screen of Daily data means simplify.
+const MAX_DAILY_SWINGS_ON_SCREEN = 6;
+const LEVELS: { v: SwingLevel; label: string }[] = [
+  { v: "minor", label: "All" }, { v: "intermediate", label: "Intermediate+" }, { v: "major", label: "Major" },
+];
 
 const defaults = (specs: ParamSpec[]) => Object.fromEntries(specs.map((s) => [s.name, s.default]));
 const pretty = (name: string) => name.replace(/_/g, " ").replace(/\bpct\b/, "(share of range)");
+const signed = (x: number) => `${x >= 0 ? "+" : ""}${money(x)}`;
 
 export default function Analysis() {
   const [quotes, setQuotes] = useState<Quote[]>([]);
@@ -29,6 +37,7 @@ export default function Analysis() {
   const [hover, setHover] = useState<number | null>(null);
   const [pinned, setPinned] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const [range, setRange] = useState<[number, number] | null>(null);
 
   useEffect(() => {
     api.watchlist().then((q) => { setQuotes(q); if (q.length) setSymbol(q[0].symbol); }).catch((e) => setError(e.message));
@@ -48,6 +57,9 @@ export default function Analysis() {
   }, [symbol, interval, bars, candleP, structP, specs]);
 
   const shown = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
+  const onScreen = data && range
+    ? visibleSwings(data.external, layers.minLevel).filter((w) => w.index >= range[0] && w.index <= range[1]).length : 0;
+  const tooMany = data?.interval === "1d" && layers.externalSwings && onScreen > MAX_DAILY_SWINGS_ON_SCREEN;
   const toggle = (k: keyof Omit<Layers, "patterns">) => setLayers({ ...layers, [k]: !layers[k] });
 
   return (
@@ -66,6 +78,11 @@ export default function Analysis() {
 
         <h3>Show on chart</h3>
         <Check on={layers.externalSwings} set={() => toggle("externalSwings")} text="Swings (HH / HL / LH / LL)" />
+        <div className="seg wide" title="Hide swings below this significance">
+          {LEVELS.map((l) => (
+            <button key={l.v} className={layers.minLevel === l.v ? "active" : ""} onClick={() => setLayers({ ...layers, minLevel: l.v })}>{l.label}</button>
+          ))}
+        </div>
         <Check on={layers.externalEvents} set={() => toggle("externalEvents")} text="BOS and CHoCH" />
         <Check on={layers.internalSwings} set={() => toggle("internalSwings")} text="Internal swings" />
         <Check on={layers.internalEvents} set={() => toggle("internalEvents")} text="Internal BOS / CHoCH" />
@@ -98,10 +115,22 @@ export default function Analysis() {
                 <TrendBadge label="Internal" s={data.internal} />
               </div>
             </div>
-            <StructureChart data={data} layers={layers} selected={pinned} onHover={setHover} onSelect={setPinned} />
+            <p className="muted small spacing">
+              Spacing of highs: <b>{data.external.spacing_highs}</b> · lows: <b>{data.external.spacing_lows}</b>. {data.external.spacing_note}
+            </p>
+            {tooMany && (
+              <p className="hint">
+                {onScreen} swing points on screen. Video 8: more than 5 or 6 on a Daily screen is structural fog. Show
+                {" "}<button className="link" onClick={() => setLayers({ ...layers, minLevel: layers.minLevel === "minor" ? "intermediate" : "major" })}>fewer levels</button>,
+                raise the swing size, or zoom in.
+              </p>
+            )}
+            <StructureChart data={data} layers={layers} selected={pinned} onHover={setHover} onSelect={setPinned}
+              onVisibleRange={(a, b) => setRange((r) => (r && r[0] === a && r[1] === b ? r : [a, b]))} />
             <p className="muted small legend">
               <b style={{ color: "#3b82f6" }}>BOS</b> close beyond the last swing with the trend ·{" "}
               <b style={{ color: "#f59e0b" }}>CHoCH n</b> close through the last HL/LH against the trend (✓ = confirmed reversal) ·
+              {" "}Swings: hh minor · HH intermediate · HH★ major (bigger dot = more candles held) ·
               {" "}M marubozu · D doji · H hammer · IH inverted hammer · E engulfing. Hover a candle for its checklist, click to pin it.
             </p>
           </>}
@@ -124,7 +153,7 @@ function ParamGroup({ title, specs, values, set }: {
     <h3>{title}</h3>
     {specs.map((s) => (
       <label key={s.name} title={s.description}>
-        <span>{pretty(s.name)} <span className="muted small">(default {s.default})</span></span>
+        <span>{pretty(s.name)} <span className="muted small">(default {s.name === "swing_length" && s.default === 0 ? "0 = by timeframe" : s.default})</span></span>
         <input type="number" step={s.type === "int" ? 1 : 0.05} min={s.min ?? undefined} max={s.max ?? undefined}
           value={values[s.name] ?? s.default}
           onChange={(e) => {
@@ -141,7 +170,7 @@ function trendTone(t: Trend) { return t === "bullish" ? "up" : t === "bearish" ?
 
 function TrendBadge({ label, s }: { label: string; s: StructureResult }) {
   const warn = s.choch_warnings > 0 ? ` · ${s.choch_warnings} CHoCH warning` : "";
-  return <span className={`badge ${trendTone(s.trend)}`} title={`Swing size ${s.swing_length}`}>{label}: {s.trend}{warn}</span>;
+  return <span className={`badge ${trendTone(s.trend)}`} title={`Swing size ${s.swing_length} candles each side`}>{label} ({s.swing_length}): {s.trend}{warn}</span>;
 }
 
 function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pinned: boolean }) {
@@ -152,6 +181,7 @@ function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pin
     ...data.internal.events.filter((e) => e.index === i).map((e) => `Internal ${e.kind} ${e.direction} at ${money(e.level)}`),
     ...data.realignments.filter((r) => r.index === i).map((r) => r.note),
   ], [data, i]);
+  const swings = data.external.swings.filter((w) => w.index === i);
   return (
     <section className="card">
       <div className="row spread">
@@ -166,6 +196,13 @@ function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pin
         <Stat k="Range" v={money(a.range)} />
       </div>
       {a.patterns.length > 0 && <p>{a.patterns.map((p) => <span key={p} className="badge open">{PATTERN_INFO[p].label}</span>)}</p>}
+      {swings.map((w) => (
+        <p key={w.kind} className="swinginfo">
+          <span className="badge open">{w.level} swing {w.kind}{w.label ? ` (${w.label})` : ""}</span>{" "}
+          held {w.strength}{w.strength >= 100 ? "+" : ""} candles each side · move into it {money(w.move)} ({w.move_pct.toFixed(1)}%)
+          {w.clearance !== null && <> · {w.kind === "high" ? "vs previous high" : "vs previous low"} {signed(w.clearance)}</>}
+        </p>
+      ))}
       <h3>Four-question checklist</h3>
       <ol className="checklist">
         {a.checklist.map((q) => <li key={q.question}><span className="muted">{q.question}</span><br />{q.answer}</li>)}

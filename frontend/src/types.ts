@@ -28,12 +28,20 @@ export interface CandleAnalysis {
   range: number; body_pct: number; upper_wick_pct: number; lower_wick_pct: number; close_location: number;
   patterns: Pattern[]; checklist: ChecklistAnswer[]; context: string[];
 }
-export interface Swing { index: number; ts: string; kind: "high" | "low"; price: number; label: string | null; confirmed_index: number; strength: number }
+export type SwingLevel = "minor" | "intermediate" | "major";
+export interface Swing {
+  index: number; ts: string; kind: "high" | "low"; price: number; label: string | null; confirmed_index: number;
+  strength: number; level: SwingLevel; move: number; move_pct: number; clearance: number | null;
+}
 export interface StructureEvent {
   kind: "BOS" | "CHoCH"; direction: Direction; index: number; ts: string; level: number; swing_index: number;
   swing_ts: string; choch_count: number; confirmed_reversal: boolean; trend_after: Trend;
 }
-export interface StructureResult { swing_length: number; swings: Swing[]; events: StructureEvent[]; trend: Trend; choch_warnings: number; trend_by_bar: Trend[] }
+export type Spacing = "widening" | "shrinking" | "steady" | "n/a";
+export interface StructureResult {
+  swing_length: number; swings: Swing[]; events: StructureEvent[]; trend: Trend; choch_warnings: number; trend_by_bar: Trend[];
+  spacing_highs: Spacing; spacing_lows: Spacing; spacing_note: string;
+}
 export interface Alignment { index: number; ts: string; direction: Direction; note: string }
 export interface AnalysisResult {
   symbol: string; interval: string; candles: Candle[]; candle_analysis: CandleAnalysis[];

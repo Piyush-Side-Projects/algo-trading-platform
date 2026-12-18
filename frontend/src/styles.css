@@ -54,3 +54,6 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .checklist { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
 .legend { margin: 8px 0 0; }
 .badge + .badge { margin-left: 6px; }
+.hint { margin: 4px 0 8px; padding: 8px 12px; border-radius: 6px; background: #2a2210; color: #fcd34d; font-size: 13px; }
+.spacing { margin: 0 0 6px; }
+.swinginfo { font-size: 14px; }

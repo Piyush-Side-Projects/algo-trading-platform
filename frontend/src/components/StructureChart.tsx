@@ -5,7 +5,7 @@ import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
   type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
-import type { AnalysisResult, Pattern, StructureResult } from "../types";
+import type { AnalysisResult, Pattern, StructureResult, Swing, SwingLevel } from "../types";
 
 export interface Layers {
   externalSwings: boolean;
@@ -15,7 +15,18 @@ export interface Layers {
   realignments: boolean;
   patterns: Record<Pattern, boolean>;
   volume: boolean;
+  minLevel: SwingLevel; // hide swings below this significance
 }
+
+export const LEVEL_RANK: Record<SwingLevel, number> = { minor: 0, intermediate: 1, major: 2 };
+export const visibleSwings = (s: StructureResult, min: SwingLevel) => s.swings.filter((w) => LEVEL_RANK[w.level] >= LEVEL_RANK[min]);
+
+// Marker text: minor in lower case (hh), intermediate as is (HH), major with a star (HH★).
+function swingText(w: Swing) {
+  const base = w.label ?? (w.kind === "high" ? "SH" : "SL");
+  return w.level === "minor" ? base.toLowerCase() : w.level === "major" ? `${base}★` : base;
+}
+const LEVEL_SIZE: Record<SwingLevel, number> = { minor: 0.4, intermediate: 0.8, major: 1.3 };
 
 export const PATTERN_INFO: Record<Pattern, { label: string; short: string }> = {
   bullish_marubozu: { label: "Bullish marubozu", short: "M" },
@@ -35,16 +46,16 @@ export const toTime = (ts: string) => (Math.floor(Date.parse(ts) / 1000) + IST_O
 const bullishPattern = (p: Pattern) => p.startsWith("bullish") || p === "hammer";
 const bearishPattern = (p: Pattern) => p.startsWith("bearish") || p === "inverted_hammer";
 
-function structureMarkers(s: StructureResult, swings: boolean, events: boolean, internal: boolean): SeriesMarker<Time>[] {
+function structureMarkers(s: StructureResult, swings: boolean, events: boolean, internal: boolean, minLevel: SwingLevel): SeriesMarker<Time>[] {
   const out: SeriesMarker<Time>[] = [];
   if (swings) {
-    for (const sw of s.swings) {
+    for (const sw of visibleSwings(s, minLevel)) {
       const good = sw.label === "HH" || sw.label === "HL";
       const bad = sw.label === "LH" || sw.label === "LL";
       out.push({
         time: toTime(sw.ts), position: sw.kind === "high" ? "aboveBar" : "belowBar", shape: "circle",
-        color: internal ? PURPLE : good ? UP : bad ? DOWN : MUTED, size: internal ? 0.4 : 0.6,
-        text: internal ? undefined : sw.label ?? (sw.kind === "high" ? "SH" : "SL"),
+        color: internal ? PURPLE : good ? UP : bad ? DOWN : MUTED, size: internal ? 0.4 : LEVEL_SIZE[sw.level],
+        text: internal ? undefined : swingText(sw),
       });
     }
   }
@@ -67,10 +78,11 @@ interface Props {
   selected: number | null;
   onHover: (index: number | null) => void;
   onSelect: (index: number) => void;
+  onVisibleRange?: (from: number, to: number) => void; // candle indexes on screen
   height?: number;
 }
 
-export default function StructureChart({ data, layers, selected, onHover, onSelect, height = 520 }: Props) {
+export default function StructureChart({ data, layers, selected, onHover, onSelect, onVisibleRange, height = 520 }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -78,8 +90,8 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
   const markers = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const lines = useRef<ISeriesApi<"Line">[]>([]);
   const indexByTime = useRef(new Map<number, number>());
-  const handlers = useRef({ onHover, onSelect });
-  handlers.current = { onHover, onSelect };
+  const handlers = useRef({ onHover, onSelect, onVisibleRange });
+  handlers.current = { onHover, onSelect, onVisibleRange };
 
   // Create the chart once.
   useEffect(() => {
@@ -100,6 +112,9 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     const idx = (t: Time | undefined) => (t === undefined ? null : indexByTime.current.get(t as number) ?? null);
     c.subscribeCrosshairMove((p) => handlers.current.onHover(idx(p.time)));
     c.subscribeClick((p) => { const i = idx(p.time); if (i !== null) handlers.current.onSelect(i); });
+    c.timeScale().subscribeVisibleLogicalRangeChange((r) => {
+      if (r) handlers.current.onVisibleRange?.(Math.max(0, Math.ceil(r.from)), Math.floor(r.to));
+    });
     chart.current = c;
     return () => { c.remove(); chart.current = null; lines.current = []; };
   }, [height]);
@@ -124,8 +139,8 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     lines.current = [];
 
     const m: SeriesMarker<Time>[] = [
-      ...structureMarkers(data.external, layers.externalSwings, layers.externalEvents, false),
-      ...structureMarkers(data.internal, layers.internalSwings, layers.internalEvents, true),
+      ...structureMarkers(data.external, layers.externalSwings, layers.externalEvents, false, layers.minLevel),
+      ...structureMarkers(data.internal, layers.internalSwings, layers.internalEvents, true, "minor"),
     ];
     for (const a of data.candle_analysis) {
       for (const p of a.patterns) {
