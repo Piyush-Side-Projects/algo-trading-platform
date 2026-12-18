@@ -1,0 +1,187 @@
+from datetime import datetime, timedelta
+
+from fastapi.testclient import TestClient
+
+from app.analysis.candles import CandleParams, Pattern, analyze_candles
+from app.analysis.structure import analyze_structure, find_swings, internal_realignments
+from app.core.models import Candle
+from app.main import app
+
+T0 = datetime(2026, 1, 1)
+
+
+def C(i, o, h, l, c):
+    return Candle(ts=T0 + timedelta(days=i), open=o, high=h, low=l, close=c, volume=1000)
+
+
+def bars(ohlc):
+    return [C(i, *x) for i, x in enumerate(ohlc)]
+
+
+def from_closes(closes, wick=0.5):
+    """Candles that open at the previous close, with fixed-size wicks."""
+    out, prev = [], closes[0]
+    for i, c in enumerate(closes):
+        o = prev
+        out.append(C(i, o, max(o, c) + wick, min(o, c) - wick, c))
+        prev = c
+    return out
+
+
+# ---------- candles ----------
+
+def test_measures():
+    a = analyze_candles(bars([(100, 110, 95, 108)]))[0]
+    assert (a.body, a.upper_wick, a.lower_wick, a.range) == (8, 2, 5, 15)
+    assert a.direction == "bullish" and abs(a.close_location - 13 / 15) < 1e-3
+
+
+def test_single_candle_types():
+    cs = bars([
+        (100, 110, 100, 110),   # bullish marubozu (no wicks)
+        (110, 110.2, 100, 100.1),  # bearish marubozu (body 99%)
+        (100, 105, 95, 100.5),  # doji (body 5% of range)
+        (100, 103.2, 90, 103),  # hammer: lower wick 10 >= 2x body 3, upper wick 0.2
+        (100, 113, 99.8, 103),  # inverted hammer
+    ])
+    pats = [a.patterns for a in analyze_candles(cs)]
+    assert pats[0] == [Pattern.BULLISH_MARUBOZU]
+    assert Pattern.BEARISH_MARUBOZU in pats[1]
+    assert pats[2] == [Pattern.DOJI]
+    assert pats[3] == [Pattern.HAMMER]
+    assert pats[4] == [Pattern.INVERTED_HAMMER]
+
+
+def test_thresholds_are_configurable():
+    c = bars([(100, 105, 95, 100.8)])  # body 8% of range
+    assert analyze_candles(c)[0].patterns == [Pattern.DOJI]
+    assert Pattern.DOJI not in analyze_candles(c, CandleParams(doji_max_body_pct=0.05))[0].patterns
+
+
+def test_engulfing():
+    bull = analyze_candles(bars([(105, 106, 99, 100), (99, 108, 98, 107)]))[1]
+    bear = analyze_candles(bars([(100, 106, 99, 105), (106, 107, 98, 99)]))[1]
+    none = analyze_candles(bars([(105, 106, 99, 100), (101, 104, 100, 103)]))[1]  # doesn't cover the body
+    assert Pattern.BULLISH_ENGULFING in bull.patterns
+    assert Pattern.BEARISH_ENGULFING in bear.patterns
+    assert not any("engulfing" in p for p in none.patterns)
+
+
+def test_checklist_has_four_answers():
+    a = analyze_candles(from_closes([100, 101, 102, 101, 103, 110]))
+    last = a[-1]
+    assert len(last.checklist) == 4
+    assert "upper third" in last.checklist[1].answer
+    assert "large" in last.checklist[2].answer
+    assert "No earlier candles" in a[0].checklist[0].answer
+
+
+def test_context_growing_and_shrinking():
+    grow = analyze_candles(from_closes([100, 101, 103, 106]))[-1].context
+    shrink = analyze_candles(from_closes([100, 106, 109, 110]))[-1].context
+    assert any("growing" in n for n in grow)
+    assert any("shrinking" in n for n in shrink)
+
+
+def test_context_long_lower_wick_after_decline():
+    cs = from_closes([110, 108, 106, 104, 102, 100]) + [C(6, 100, 100.5, 94, 100.2)]
+    assert any("selling exhaustion" in n for n in analyze_candles(cs)[-1].context)
+
+
+# ---------- structure ----------
+
+def test_swings_need_n_candles_each_side():
+    highs = [1, 2, 5, 3, 2, 4, 6, 3, 1, 0]
+    cs = [C(i, h - 0.5, h, h - 1, h - 0.5) for i, h in enumerate(highs)]
+    hs = [s for s in find_swings(cs, 2) if s.kind == "high"]
+    assert [s.index for s in hs] == [2, 6]
+    assert hs[0].confirmed_index == 4 and hs[1].label == "HH"
+    # With N=3 index 2 has only two candles on its left, so it can't qualify.
+    assert [s.index for s in find_swings(cs, 3) if s.kind == "high"] == [6]
+
+
+# Up leg, pullback, higher high, higher low, then a break of the last high (BOS),
+# then a drop through the last higher low (CHoCH #1), a lower high, and a drop
+# through the next low (CHoCH #2 = confirmed reversal).
+UPTREND_THEN_REVERSAL = [
+    100, 102, 104, 106, 104, 102, 101, 103, 105, 108, 110, 107, 105, 104, 106, 108, 112, 114,
+    111, 109, 108, 110, 112, 116, 118, 115, 112, 110, 108, 105, 103, 106, 108, 107, 104, 101, 98, 96,
+]
+
+
+def test_bos_choch_and_confirmed_reversal():
+    r = analyze_structure(from_closes(UPTREND_THEN_REVERSAL, wick=0.3), swing_length=2, choch_to_reverse=2)
+    kinds = [(e.kind, e.direction, e.choch_count, e.confirmed_reversal) for e in r.events]
+    assert ("BOS", "bullish", 0, False) in kinds
+    chochs = [k for k in kinds if k[0] == "CHoCH"]
+    assert chochs[0] == ("CHoCH", "bearish", 1, False)
+    assert chochs[1] == ("CHoCH", "bearish", 2, True)
+    assert r.trend == "bearish"
+    # one CHoCH is only a warning when two are required
+    first = next(e for e in r.events if e.kind == "CHoCH")
+    assert r.trend_by_bar[first.index] == "bullish"
+
+
+def test_single_choch_flips_when_configured():
+    r = analyze_structure(from_closes(UPTREND_THEN_REVERSAL, wick=0.3), swing_length=2, choch_to_reverse=1)
+    first = next(e for e in r.events if e.kind == "CHoCH")
+    assert first.confirmed_reversal and r.trend_by_bar[first.index] == "bearish"
+
+
+def test_wick_alone_is_not_a_break():
+    closes = [100, 102, 104, 106, 104, 102, 101, 103, 105, 108, 110, 107, 105, 104, 106, 108]
+    cs = from_closes(closes, wick=0.3)
+    base = analyze_structure(cs, 2)
+    assert base.trend == "bullish" and not base.events
+    # A candle that spikes above the 110 high but closes below it: no BOS.
+    spike = cs + [C(len(cs), 108, 113, 107.5, 109.5)]
+    assert not analyze_structure(spike, 2).events
+    close_above = cs + [C(len(cs), 108, 113, 107.5, 111)]
+    ev = analyze_structure(close_above, 2).events
+    assert len(ev) == 1 and ev[0].kind == "BOS" and ev[0].level == 110.3
+
+
+def test_no_lookahead():
+    cs = from_closes(UPTREND_THEN_REVERSAL, wick=0.3)
+    full = analyze_structure(cs, 2)
+    for cut in range(5, len(cs)):
+        part = analyze_structure(cs[:cut], 2)
+        assert part.trend_by_bar == full.trend_by_bar[:cut]
+        assert [e for e in full.events if e.index < cut] == part.events
+
+
+def test_ranging_when_swings_overlap():
+    cs = from_closes([100, 104, 100, 96, 100, 105, 100, 95, 100, 106, 100, 94, 100], wick=0.2)
+    assert analyze_structure(cs, 1).trend == "ranging"
+
+
+def test_internal_realignment():
+    # External uptrend; the pullback prints internal lower highs/lows (internal turns bearish),
+    # then the internal layer closes back above its lower high while the external trend is still up.
+    cs = from_closes(UPTREND_THEN_REVERSAL[:25] + [115, 116, 113, 114, 111, 112, 110, 113, 116, 119, 121], wick=0.3)
+    ext, inner = analyze_structure(cs, 2), analyze_structure(cs, 1)
+    assert set(ext.trend_by_bar[24:]) == {"bullish"}
+    assert inner.trend_by_bar[30] == "bearish"
+    al = internal_realignments(ext, inner)
+    assert len(al) == 1 and al[0].direction == "bullish" and al[0].index == 34
+
+
+# ---------- API ----------
+
+client = TestClient(app)
+
+
+def test_analysis_api():
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["structure"]} >= {"swing_length", "choch_to_reverse"}
+    assert any(p["name"] == "doji_max_body_pct" and p["default"] == 0.1 for p in specs["candle"])
+    r = client.post("/api/analysis", json={"symbol": "tcs", "bars": 200,
+                                          "structure": {"swing_length": 3}}).json()
+    assert r["symbol"] == "TCS" and len(r["candles"]) == 200 == len(r["candle_analysis"])
+    assert r["external"]["swing_length"] == 3 and r["internal"]["swing_length"] == 1
+    assert r["external"]["trend"] in {"bullish", "bearish", "ranging"}
+
+
+def test_analysis_api_rejects_bad_params():
+    assert client.post("/api/analysis", json={"symbol": "TCS", "structure": {"swing_length": 0}}).status_code == 422
+    assert client.post("/api/analysis", json={"symbol": "TCS", "interval": "7m"}).status_code == 400
