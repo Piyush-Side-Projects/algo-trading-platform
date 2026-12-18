@@ -1,0 +1,91 @@
+import { useCallback, useEffect, useState } from "react";
+import { api } from "../api";
+import { money, tone } from "../format";
+import type { Funds, Order, Position, Side } from "../types";
+import { Stat } from "./Dashboard";
+
+export default function PaperTrading() {
+  const [funds, setFunds] = useState<Funds | null>(null);
+  const [positions, setPositions] = useState<Position[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [symbol, setSymbol] = useState("RELIANCE");
+  const [side, setSide] = useState<Side>("BUY");
+  const [qty, setQty] = useState(10);
+  const [type, setType] = useState<"MARKET" | "LIMIT">("MARKET");
+  const [limit, setLimit] = useState(0);
+  const [msg, setMsg] = useState("");
+
+  const refresh = useCallback(async () => {
+    const [f, p, o] = await Promise.all([api.funds(), api.positions(), api.orders()]);
+    setFunds(f); setPositions(p); setOrders(o);
+  }, []);
+
+  useEffect(() => { refresh().catch((e) => setMsg(e.message)); }, [refresh]);
+
+  async function submit() {
+    try {
+      const o = await api.placeOrder({ symbol, side, quantity: qty, order_type: type, limit_price: type === "LIMIT" ? limit : undefined });
+      setMsg(`${o.side} ${o.quantity} ${o.symbol}: ${o.status}${o.message ? ` (${o.message})` : ""}`);
+      await refresh();
+    } catch (e) { setMsg((e as Error).message); }
+  }
+
+  return (
+    <div className="grid two">
+      <section className="card form">
+        <h2>Paper order</h2>
+        <p className="muted small">Simulated fills only. No orders are sent to any broker.</p>
+        <label>Symbol<input value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} /></label>
+        <div className="seg wide">
+          {(["BUY", "SELL"] as Side[]).map((s) => <button key={s} className={s === side ? `active ${s.toLowerCase()}` : ""} onClick={() => setSide(s)}>{s}</button>)}
+        </div>
+        <label>Quantity<input type="number" min={1} value={qty} onChange={(e) => setQty(Number(e.target.value))} /></label>
+        <label>Type
+          <select value={type} onChange={(e) => setType(e.target.value as "MARKET" | "LIMIT")}><option>MARKET</option><option>LIMIT</option></select>
+        </label>
+        {type === "LIMIT" && <label>Limit price<input type="number" step={0.05} value={limit} onChange={(e) => setLimit(Number(e.target.value))} /></label>}
+        <button className={`primary ${side.toLowerCase()}`} onClick={submit}>{side} {symbol}</button>
+        {msg && <p className="small">{msg}</p>}
+        <hr />
+        <button onClick={async () => { await api.reset(); setMsg("Paper account reset"); await refresh(); }}>Reset paper account</button>
+      </section>
+      <section className="card">
+        {funds && (
+          <div className="stats">
+            <Stat k="Equity" v={money(funds.equity)} /><Stat k="Cash" v={money(funds.cash)} />
+            <Stat k="Holdings" v={money(funds.positions_value)} />
+            <Stat k="Realised P&L" v={money(funds.realised_pnl)} cls={tone(funds.realised_pnl)} />
+          </div>
+        )}
+        <h3>Positions</h3>
+        {positions.length === 0 ? <p className="muted">No open positions.</p> : (
+          <table>
+            <thead><tr><th>Symbol</th><th className="num">Qty</th><th className="num">Avg</th><th className="num">LTP</th><th className="num">P&amp;L</th></tr></thead>
+            <tbody>{positions.map((p) => (
+              <tr key={p.symbol}><td>{p.symbol}</td><td className="num">{p.quantity}</td><td className="num">{money(p.avg_price)}</td>
+                <td className="num">{money(p.ltp)}</td><td className={`num ${tone(p.pnl)}`}>{money(p.pnl)}</td></tr>
+            ))}</tbody>
+          </table>
+        )}
+        <h3>Orders</h3>
+        {orders.length === 0 ? <p className="muted">No orders yet.</p> : (
+          <div className="scroll">
+            <table>
+              <thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th className="num">Qty</th><th>Type</th><th className="num">Fill</th><th>Status</th><th /></tr></thead>
+              <tbody>{orders.map((o) => (
+                <tr key={o.id}>
+                  <td>{new Date(o.created_at).toLocaleTimeString("en-IN")}</td><td>{o.symbol}</td>
+                  <td className={o.side === "BUY" ? "up" : "down"}>{o.side}</td><td className="num">{o.quantity}</td>
+                  <td>{o.order_type}{o.limit_price ? ` @ ${money(o.limit_price)}` : ""}</td>
+                  <td className="num">{o.filled_price ? money(o.filled_price) : "–"}</td>
+                  <td title={o.message}><span className={`badge ${o.status.toLowerCase()}`}>{o.status}</span></td>
+                  <td>{o.status === "OPEN" && <button className="link" onClick={async () => { await api.cancelOrder(o.id); await refresh(); }}>Cancel</button>}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

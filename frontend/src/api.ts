@@ -1,0 +1,29 @@
+import type { BacktestResult, Candle, Funds, Health, Order, Position, Quote, Side, StrategyInfo } from "./types";
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`/api${path}`, { headers: { "Content-Type": "application/json" }, ...init });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(typeof body.detail === "string" ? body.detail : `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export const api = {
+  health: () => req<Health>("/health"),
+  watchlist: () => req<Quote[]>("/watchlist"),
+  history: (symbol: string, interval = "1d", bars = 250) =>
+    req<Candle[]>(`/history/${symbol}?interval=${interval}&bars=${bars}`),
+  strategies: () => req<StrategyInfo[]>("/strategies"),
+  backtest: (body: {
+    symbol: string; strategy: string; params: Record<string, number>; interval: string; bars: number;
+    starting_cash: number; position_fraction: number; cost_bps: number;
+  }) => req<BacktestResult>("/backtest", { method: "POST", body: JSON.stringify(body) }),
+  orders: () => req<Order[]>("/paper/orders"),
+  placeOrder: (o: { symbol: string; side: Side; quantity: number; order_type: "MARKET" | "LIMIT"; limit_price?: number }) =>
+    req<Order>("/paper/orders", { method: "POST", body: JSON.stringify(o) }),
+  cancelOrder: (id: string) => req<Order>(`/paper/orders/${id}`, { method: "DELETE" }),
+  positions: () => req<Position[]>("/paper/positions"),
+  funds: () => req<Funds>("/paper/funds"),
+  reset: () => req<{ status: string }>("/paper/reset", { method: "POST" }),
+};
