@@ -168,17 +168,34 @@ export default function TradeManagement() {
         </section>
 
         <section className="card">
-          <h2>Journal</h2>
+          <h2>Trade journal <span className="muted small">(results, exits and how you felt: videos 21-22)</span></h2>
           {jr && <>
             <p className="muted small">{jr.note}</p>
             {jr.by_style.length > 0 && <div className="stats">{jr.by_style.map((s) => <Stat key={s.style} k={`${s.style} (${s.trades})`} v={r(s.total_r)} cls={tone(s.total_r)} />)}</div>}
-            {jr.entries.length === 0 ? <p className="muted">No closed trades yet.</p> : (
+            {jr.entries.length === 0 ? <p className="muted">No trades yet.</p> : (
               <table>
-                <thead><tr><th>Closed</th><th>Plan</th><th>Symbol</th><th>Style</th><th>Exit</th><th className="num">Result</th><th>Warnings</th></tr></thead>
+                <thead><tr><th>Opened</th><th>Plan</th><th>Symbol</th><th>Style</th><th>Exit</th><th className="num">Result</th><th>Before</th><th>During</th><th>After</th><th>Flags</th></tr></thead>
                 <tbody>{jr.entries.map((e) => (
-                  <tr key={e.plan_id}><td>{day(e.closed_at)}</td><td>{e.plan_id}</td><td>{e.symbol}</td><td className="small">{e.style}</td>
-                    <td className="small">{EXITS[e.exit_reason as keyof typeof EXITS] ?? e.exit_reason}</td><td className={`num ${tone(e.result_r)}`}>{r(e.result_r)}</td>
-                    <td className="small down">{e.warnings.join(" ")}</td></tr>
+                  <tr key={e.plan_id}><td>{day(e.opened_at)}</td><td>{e.plan_id}</td><td>{e.symbol}</td><td className="small">{e.style}</td>
+                    <td className="small">{e.status === "open" ? "open" : EXITS[e.exit_reason as keyof typeof EXITS] ?? e.exit_reason}</td>
+                    <td className={`num ${tone(e.result_r ?? 0)}`}>{e.result_r === null ? "–" : r(e.result_r)}</td>
+                    {(["before", "during", "after"] as const).map((ph) => (
+                      <td key={ph}><select value={e.emotions[ph] ?? ""} onChange={async (ev) => { await api.setEmotions(e.plan_id, { [ph]: ev.target.value }); load(); }}>
+                        <option value="">–</option>{jr.emotions.map((m) => <option key={m}>{m}</option>)}</select></td>
+                    ))}
+                    <td className="small">{[...e.flags.map((f) => <div key={f.code + f.detail} className="down" title={f.detail}>{f.side === "fear" ? "😨" : "🤑"} {f.title}</div>),
+                      ...e.warnings.map((w) => <div key={w} className="down">⚠ {w}</div>)]}</td></tr>
+                ))}</tbody>
+              </table>
+            )}
+            <h3>Emotional fingerprint</h3>
+            <ul className="checklist">{jr.fingerprint.insights.map((i) => <li key={i}>{i}</li>)}</ul>
+            {jr.fingerprint.rows.length > 0 && (
+              <table>
+                <thead><tr><th>When</th><th>Feeling</th><th className="num">Trades</th><th className="num">Win rate</th><th className="num">Average</th><th className="num">Fear flags</th><th className="num">Greed flags</th></tr></thead>
+                <tbody>{jr.fingerprint.rows.map((x) => (
+                  <tr key={x.phase + x.emotion}><td>{x.phase}</td><td>{x.emotion}</td><td className="num">{x.trades}</td><td className="num">{x.win_rate}%</td>
+                    <td className={`num ${tone(x.avg_r ?? 0)}`}>{x.avg_r === null ? "–" : r(x.avg_r)}</td><td className="num">{x.fear_flags}</td><td className="num">{x.greed_flags}</td></tr>
                 ))}</tbody>
               </table>
             )}

@@ -113,7 +113,7 @@ Code: `app/risk/psychology.py`, **Psychology** tab. The aim is a system where fe
 | Overtrading | `max_new_trades_day` 3 (0 = off) |
 | Loss limits | -3R day / -6R week, as before |
 
-- **Emotion journal**: before / during / after each trade (calm, anxious, frustrated, excited). The fingerprint shows average R, win rate and fear/greed flags per feeling, and says when it becomes meaningful (`fingerprint_trades` 20).
+- **Feelings in the trade journal**: each trade journal row (Trade management tab, `GET /api/broker/journal`) carries how you felt before / during / after (calm, anxious, frustrated, excited) next to its result, exit and flags. The emotional fingerprint sits under the journal and shows average R, win rate and fear/greed flags per feeling, and says when it becomes meaningful (`fingerprint_trades` 20).
 - **Fear / greed flags** from the trade record: skipped a plan right after a loss, sold a winner before the first target for no written reason, stop inside the invalidation level or under 0.5 average ranges, breakeven before a BOS, late fill (≥ `late_entry_r` 0.25R past the plan); oversizing (orders refused over 1R), target moved mid-trade, chasing (< `chase_min_rr` 2R left at the fill), holding a loser (tried to widen the stop, or closed beyond `loser_beyond_r` 1.1R), trading again the same day after a big win.
 - **One setup, three traders**: the video's example in INR (entry ₹6,400, stop ₹6,320, target ₹6,640). Fearful -1R, greedy +0.25R of her own 4% risk (+1R in 1% units, and a size delivery can't fund), planned +3R.
 - **R, not money**: live rupee P&L is hidden by default (toggle in the top bar, kept in the browser); the Orders tab shows realised R for the day and week instead.

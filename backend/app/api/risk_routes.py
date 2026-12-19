@@ -1,5 +1,7 @@
 """Risk management endpoints (video 20): calculators, the pre-trade plan, the risk gate's loss limits and
 stop moves, and analysis setups replayed in R with compounding 1R. No live orders are wired yet."""
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -210,7 +212,7 @@ def account(req: AccountRequest, d: MarketDataProvider = Depends(deps.data_provi
 # ---------- trade plans and management (video 21) ----------
 
 from app.analysis.structure import analyze_structure  # noqa: E402
-from app.risk.gate import JournalEntry  # noqa: E402
+from app.risk.gate import style_of  # noqa: E402
 from app.risk.management import (STYLES, Amendment, AmendResult, Lifecycle, ManagementRules, PartialCase, TradePlan,  # noqa: E402
                                  partial_maths, plan_for_setup, simulate_plan, video_example)
 
@@ -254,22 +256,6 @@ def _stats(style: str, rs: list[float]) -> StyleStats:
     return StyleStats(style=style, trades=n, win_rate=round(sum(r > 0 for r in rs) / n * 100, 1) if n else None,
                       total_r=round(sum(rs), 2), avg_r=round(sum(rs) / n, 3) if n else None, max_drawdown_r=round(mdd, 2),
                       best_r=round(max(rs), 2) if n else None, worst_r=round(min(rs), 2) if n else None)
-
-
-class Journal(BaseModel):
-    entries: list[JournalEntry]
-    by_style: list[StyleStats]
-    note: str
-
-
-@router.get("/broker/journal", response_model=Journal)
-def journal(b: RiskGate = Depends(deps.broker)):
-    styles: dict[str, list[float]] = {}
-    for e in b.journal:
-        styles.setdefault(e.style, []).append(e.result_r)
-    n = len(b.journal)
-    return Journal(entries=list(reversed(b.journal)), by_style=[_stats(k, v) for k, v in styles.items()],
-                   note=f"{n} closed trade(s). Video 21: keep one style for 30 to 50 trades before judging it.")
 
 
 class PartialsRequest(BaseModel):
@@ -394,22 +380,73 @@ class Psychology(BaseModel):
     fear_count: int
     greed_count: int
     by_code: dict[str, int]
-    fingerprint: Fingerprint
-    emotions: list[str]
+
+
+def _all_flags(b: RiskGate, p: PsychParams) -> dict[str, list[Flag]]:
+    allr = list(b.records.values())
+    return {r.plan_id: behaviour_flags(r, allr, b.params.risk_pct, b.params.big_win_r, p) for r in allr}
 
 
 @router.post("/broker/psychology", response_model=Psychology)
 def psychology(p: PsychParams = PsychParams(), b: RiskGate = Depends(deps.broker)):
     recs = sorted(b.records.values(), key=lambda r: r.created_at, reverse=True)
-    allr = list(b.records.values())
-    flags = {r.plan_id: behaviour_flags(r, allr, b.params.risk_pct, b.params.big_win_r, p) for r in recs}
+    flags = _all_flags(b, p)
     every = [f for fs in flags.values() for f in fs]
     codes: dict[str, int] = {}
     for f in every:
         codes[f.code] = codes.get(f.code, 0) + 1
     return Psychology(guard=b.guard(), log=[LogRow(record=r, flags=flags[r.plan_id]) for r in recs],
                       fear_count=sum(f.side == "fear" for f in every), greed_count=sum(f.side == "greed" for f in every),
-                      by_code=codes, fingerprint=fingerprint(allr, flags, p), emotions=list(EMOTIONS))
+                      by_code=codes)
+
+
+class JournalRow(BaseModel):
+    """One trade in the trade journal (video 21), with its feelings (video 22) on the same row."""
+    plan_id: str
+    symbol: str
+    style: str
+    status: str  # open | closed
+    opened_at: datetime
+    closed_at: datetime | None = None
+    result_r: float | None = None
+    exit_reason: str | None = None
+    warnings: list[str] = []
+    emotions: Emotions
+    flags: list[Flag] = []
+
+
+class Journal(BaseModel):
+    entries: list[JournalRow]
+    by_style: list[StyleStats]
+    fingerprint: Fingerprint
+    emotions: list[str]
+    note: str
+
+
+@router.get("/broker/journal", response_model=Journal)
+def journal(b: RiskGate = Depends(deps.broker)):
+    """The trade journal: every opened trade, its style, result, exit, feelings before / during / after, fear and
+    greed flags, the comparison by management style and the emotional fingerprint."""
+    closed = {e.plan_id: e for e in b.journal}
+    flags = _all_flags(b, PsychParams())
+    rows = []
+    for r in b.records.values():
+        if r.status not in ("open", "closed") or not r.opened_at:
+            continue
+        e = closed.get(r.plan_id)
+        rows.append(JournalRow(plan_id=r.plan_id, symbol=r.symbol, style=style_of(b.plans[r.plan_id]), status=r.status,
+                               opened_at=r.opened_at, closed_at=r.closed_at, result_r=r.result_r,
+                               exit_reason=e.exit_reason if e else None, warnings=e.warnings if e else [],
+                               emotions=r.emotions, flags=flags.get(r.plan_id, [])))
+    rows.sort(key=lambda x: x.opened_at, reverse=True)
+    styles: dict[str, list[float]] = {}
+    for e in b.journal:
+        styles.setdefault(e.style, []).append(e.result_r)
+    n = len(b.journal)
+    return Journal(entries=rows, by_style=[_stats(k, v) for k, v in styles.items()],
+                   fingerprint=fingerprint(list(b.records.values()), flags), emotions=list(EMOTIONS),
+                   note=f"{n} closed trade(s). Video 21: keep one style for 30 to 50 trades before judging it. "
+                        "Log how you felt before, during and after each trade (video 22).")
 
 
 @router.get("/risk/psych-params", response_model=list[ParamSpec])

@@ -193,9 +193,21 @@ def test_psychology_api():
     r = client.put(f"/api/broker/plans/{plan['id']}/emotions", json={"before": "calm"}).json()
     assert r["emotions"]["before"] == "calm"
     assert client.put(f"/api/broker/plans/{plan['id']}/emotions", json={"before": "angry"}).status_code == 400
-    assert client.delete(f"/api/broker/plans/{plan['id']}").json()["status"] == "cancelled"
+    # feelings live on the trade journal row (Piyush: the emotion journal is part of the trade journal)
+    assert client.post("/api/broker/orders", json={"symbol": "TCS", "side": "BUY", "quantity": 1, "plan_id": plan["id"]}).json()["status"] == "FILLED"
+    client.put(f"/api/broker/plans/{plan['id']}/emotions", json={"during": "anxious"})
+    client.post("/api/broker/orders", json={"symbol": "TCS", "side": "SELL", "quantity": 1, "exit_reason": "time_stop"})
+    client.put(f"/api/broker/plans/{plan['id']}/emotions", json={"after": "frustrated"})
+    j = client.get("/api/broker/journal").json()
+    row = j["entries"][0]
+    assert row["plan_id"] == plan["id"] and row["status"] == "closed" and row["exit_reason"] == "time_stop"
+    assert row["emotions"] == {"before": "calm", "during": "anxious", "after": "frustrated", "note": ""}
+    assert j["emotions"][0] == "calm" and j["fingerprint"]["logged"] == 1 and not j["fingerprint"]["meaningful"]
+    skip = client.post("/api/broker/plans", json={"symbol": "INFY", "entry": 100, "stop": 98, "targets": [{"price": 106, "close_pct": 100}]}).json()
+    assert client.delete(f"/api/broker/plans/{skip['id']}").json()["status"] == "cancelled"
+    assert skip["id"] not in {e["plan_id"] for e in client.get("/api/broker/journal").json()["entries"]}  # never traded
     p = client.post("/api/broker/psychology", json={}).json()
-    assert p["guard"]["blocked"] is False and p["log"][0]["record"]["status"] == "cancelled" and p["emotions"][0] == "calm"
+    assert p["guard"]["blocked"] is False and p["log"][0]["record"]["status"] == "cancelled"
     t = client.get("/api/risk/three-traders").json()
     assert [x["name"] for x in t["traders"]] == ["Fearful", "Greedy", "Planned"]
     names = {s["name"] for s in client.get("/api/risk/params").json()}
