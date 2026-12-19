@@ -70,6 +70,7 @@ export interface AnalysisResult {
   inducement: InducementResult;
   breaks: BreakResult;
   breakers: BreakerResult;
+  amd: AmdResult;
 }
 // Video 26: breaker and mitigation blocks
 export interface BreakerSetup {
@@ -117,6 +118,7 @@ export interface LocationExamples {
   breaker: { market: string; original: { market: string; summary: string[] }; steps: string[]; sequence: { step: string; price: number }[]; range: [number, number]; equilibrium: number; zone: [number, number];
     rows: { case: string; entry: number; stop: number; target: number; r_multiple: number; risk_pct: number; shares: number; capped_shares: number; result_r: number }[]; note: string };
   breaks: BreakExamples;
+  amd: AmdExample;
 }
 export interface Fvg {
   id: number; direction: Direction; index: number; ts: string; start_ts: string; known_index: number; bottom: number; top: number;
@@ -149,7 +151,7 @@ export interface Sweep {
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[]; inducement: ParamSpec[]; breakers: ParamSpec[]; breaks: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[]; inducement: ParamSpec[]; breakers: ParamSpec[]; breaks: ParamSpec[]; amd: ParamSpec[] }
 
 // ---- Volume (video 14): confirms or questions structure, never a standalone signal ----
 export type VolumeLevel = "high" | "average" | "low";
@@ -243,6 +245,7 @@ export interface ConfluenceSetup {
   position_pct: number | null; pd_checklist: QualityCheck[];
   inducement_level: number | null; inducement_swept: boolean | null;
   break_verdict: string | null; break_level: number | null;
+  amd_note: string | null;
 }
 export interface WorkflowStep { step: number; title: string; status: "ok" | "wait" | "warn" | "n/a"; detail: string }
 export interface ConfluenceResult { setups: ConfluenceSetup[]; workflow: WorkflowStep[] }
@@ -274,7 +277,7 @@ export interface ManagementRules {
   timeframe: string; stop_mode: "leave" | "breakeven_after_bos" | "trail_structure"; breakeven_level: number | null; trail_buffer_pct: number;
   exit_zone_close: number | null; exit_on_opposing_choch: boolean; news_dates: string[]; time_stop_candles: number; time_stop_progress_r: number;
 }
-export interface TradePlan { id: string; symbol: string; direction: string; entry: number; stop: number; targets: TargetLeg[]; rules: ManagementRules; note: string; status: string; locked: boolean; created_at: string | null; range_low?: number | null; range_high?: number | null; inducement_level?: number | null; zone_kind?: string | null; break_side?: "up" | "down" | null; break_verdict?: string | null }
+export interface TradePlan { id: string; symbol: string; direction: string; entry: number; stop: number; targets: TargetLeg[]; rules: ManagementRules; note: string; status: string; locked: boolean; created_at: string | null; range_low?: number | null; range_high?: number | null; inducement_level?: number | null; zone_kind?: string | null; break_side?: "up" | "down" | null; break_verdict?: string | null; period_open?: number | null; manipulation_low?: number | null }
 export interface AmendResult { accepted: boolean; errors: string[]; warnings: string[]; plan: TradePlan }
 export interface PartialCase { case: string; full_r: number; partial_r: number }
 export interface LifeEvent { index: number; ts: string; kind: string; price: number; shares: number; r: number; detail: string }
@@ -359,4 +362,20 @@ export interface ExecExample {
   market: string; original: { market: string; summary: string[] }; steps: string[];
   swing_low: number; demand: number[]; sweep_low: number; equal_highs: number; rows: ExecExampleRow[];
   slippage: { original: SlippageCase; nse: SlippageCase }; note: string;
+}
+// Video 29: Power of 3 (AMD)
+export interface AmdCandleRead { open: number; high: number; low: number; close: number; direction: string; wick: number; wick_pct: number; body_pct: number; clean: boolean; path: string; note: string }
+export interface AmdPeriod {
+  key: string; start_index: number; end_index: number; complete: boolean; open: number; bias: "bullish" | "bearish" | "none"; bias_reasons: string[];
+  accum_high: number; accum_low: number; accum_end: number; accum_tight: boolean; accum_ratio: number;
+  manipulation_index: number | null; manipulation_extreme: number | null; beyond_open: boolean | null; back_inside_index: number | null;
+  choch_index: number | null; fvg: number[] | null; state: string; entry_index: number | null; entry: number | null; stop: number | null;
+  target: number | null; target_source: string | null; rr: number | null; meets_rr: boolean; below_open: boolean | null;
+  outcome: "open" | "target" | "stopped"; outcome_index: number | null; result_r: number | null; candle: AmdCandleRead | null; cash_note: string | null; note: string;
+}
+export interface AmdResult { parent: string | null; periods: AmdPeriod[]; current: AmdPeriod | null; plan: string[]; mistakes: string[] }
+export interface AmdExample {
+  original: { market: string; story: string[]; entry: number; stop: number; target: number; rr: number };
+  nse: { market: string; why_changed: string; steps: string[]; entry: number; stop: number; target: number; rr: number; shares: number; position: number; risk_rupees: number; win_rupees: number };
+  candle: { open: number; low: number; high: number; close: number; read: string }; one_r: number;
 }

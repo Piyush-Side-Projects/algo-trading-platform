@@ -51,6 +51,7 @@ export interface Layers {
   inducement: boolean; // video 25: inducement levels (IDM), their sweep and the golden-rule entry
   breaks: boolean; // video 28: key-level breaks labelled sweep / breakout / mixed, with retest and reversal entries
   breakers: boolean; // video 26: breaker / mitigation blocks (flipped order blocks)
+  amd: boolean; // video 29: period open line, accumulation box, manipulation and AMD entries
 }
 
 export const FVG_STATUS_TEXT: Record<Fvg["status"], string> = {
@@ -522,6 +523,27 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         z.push({ from: start, to: end, top: Math.max(s.entry, s.stop), bottom: Math.min(s.entry, s.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
         if (s.target !== null) z.push({ from: start, to: end, top: Math.max(s.entry, s.target), bottom: Math.min(s.entry, s.target), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)", label: `1:${s.rr?.toFixed(1)}${s.meets_rr ? " ✓" : ""}` });
         m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: col, size: 1, text: s.kind === "retest" ? "Retest entry" : "Reversal entry" });
+      }
+    }
+    // Video 29: per week (or day): the open as a line, the accumulation box, the manipulation extreme and the entry.
+    if (layers.amd) {
+      // Only the last 12 periods, labels only on the latest, so the chart stays readable.
+      const recent = data.amd.periods.slice(-12);
+      for (const p of recent) {
+        if (p.bias === "none") continue;
+        const bull = p.bias === "bullish";
+        const last = p === recent[recent.length - 1];
+        const from = toTime(data.candles[p.start_index].ts), to = toTime(data.candles[p.end_index].ts);
+        z.push({ from, to, top: p.open, bottom: p.open, fill: "transparent", border: "rgba(250,204,21,.8)", label: last ? `${data.amd.parent === "1w" ? "Weekly" : "Daily"} open` : undefined });
+        z.push({ from, to: toTime(data.candles[p.accum_end].ts), top: p.accum_high, bottom: p.accum_low, fill: "rgba(148,163,184,.12)", border: "rgba(148,163,184,.5)", label: last ? "Accumulation" : undefined });
+        if (p.manipulation_index !== null && p.state !== "invalidated")
+          m.push({ time: toTime(data.candles[p.manipulation_index].ts), position: bull ? "belowBar" : "aboveBar", shape: "circle", color: "#facc15", size: 0.6, text: "M" });
+        if (p.state === "entry" && p.entry_index !== null && p.entry !== null && p.stop !== null) {
+          const start = toTime(data.candles[p.entry_index].ts), end = toTime(data.candles[p.outcome_index ?? Math.min(p.entry_index + 10, lastIdx)].ts);
+          z.push({ from: start, to: end, top: Math.max(p.entry, p.stop), bottom: Math.min(p.entry, p.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
+          if (p.target !== null) z.push({ from: start, to: end, top: Math.max(p.entry, p.target), bottom: Math.min(p.entry, p.target), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)", label: `1:${p.rr?.toFixed(1)}${p.meets_rr ? " ✓" : ""}` });
+          m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: "#facc15", size: 1, text: "AMD entry (D)" });
+        }
       }
     }
     // Video 24: premium (upper half) / discount (lower half) of the impulse leg that broke structure; only 0 / 50 / 100.
