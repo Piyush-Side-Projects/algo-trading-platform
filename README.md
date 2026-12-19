@@ -115,7 +115,7 @@ Code: `app/risk/rules.py`, endpoints in `app/api/risk_routes.py`, **Risk** tab. 
 | Rule | Default |
 | --- | --- |
 | Risk per trade (1R) | `risk_pct` 1% of current equity (allowed 0.5 to 2%), recomputed after every result |
-| Position size | risk amount ÷ stop distance, whole shares rounded down; cut by available cash and `max_position_pct` 50% of equity (the cut is shown and can only lower the risk) |
+| Position size | risk amount ÷ stop distance, whole shares rounded down; cut by available cash and `max_position_pct` 50% of equity (the cut is shown and can only lower the risk). Set `ALGO_MAX_POSITION_PCT=25` for live NSE delivery, or change it at runtime on the Risk tab: less than 1R on a very tight stop beats concentrated overnight gap risk |
 | Stop | from structure: beyond the invalidation level and sweep wick + `stop_buffer_pct` 0.05%. Rejected if on the wrong side, inside structure, or widened; flagged if more than `far_beyond_ranges` 1 average range past structure (looks like a fixed distance) or closer than `min_stop_ranges` 0.5 average ranges to entry (noise) |
 | Loss limits | `daily_limit_r` 3R and `weekly_limit_r` 6R of realised losses (IST day, ISO week); the risk gate refuses new buys once hit |
 

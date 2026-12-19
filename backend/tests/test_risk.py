@@ -183,6 +183,33 @@ def test_gate_order_rules_and_stop_never_widens():
     assert "not a pre-written exit" in s.message and b.journal[-1].warnings
 
 
+def test_max_position_cap_is_configurable_50_default_25_for_live():
+    from app.broker import get_broker
+    from app.config import Settings
+    feed = _Feed()
+    assert Settings().max_position_pct == 50 and RiskParams().max_position_pct == 50
+    assert Settings(max_position_pct=25).max_position_pct == 25  # ALGO_MAX_POSITION_PCT=25
+    order = lambda g: g.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=3000, plan_id=g.create_plan(_plan(stop=99)).id))
+    assert order(get_broker("demo", feed, 1_000_000)).status == "FILLED"  # ₹3 lakh = 30% of equity, under 50%
+    tight = get_broker("demo", feed, 1_000_000, max_position_pct=25)
+    o = order(tight)
+    assert o.status == "REJECTED" and "max position size (₹250,000, 25% of equity)" in o.message
+    # sizing follows the same cap: a tight stop is cut below 1R rather than concentrated
+    s = size_position(1_000_000, 100, 99.5, RiskParams(max_position_pct=25))
+    assert s.shares_by_risk == 20_000 and s.shares == 2_500 and s.actual_risk_r == 0.125
+    with pytest.raises(ValueError):
+        RiskParams(max_position_pct=0)
+
+
+def test_max_position_cap_api_runtime_change():
+    client.post("/api/broker/reset")
+    cur = client.get("/api/broker/risk").json()["params"]
+    assert cur["max_position_pct"] == 50
+    r = client.put("/api/broker/risk", json={**cur, "max_position_pct": 25}).json()
+    assert r["params"]["max_position_pct"] == 25
+    client.put("/api/broker/risk", json=cur)
+
+
 # ---------- trade management (video 21) ----------
 
 def test_video21_example_a_and_b_in_inr():

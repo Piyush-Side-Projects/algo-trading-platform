@@ -14,4 +14,4 @@ def data_provider() -> MarketDataProvider:
 
 @lru_cache
 def broker() -> RiskGate:
-    return get_broker(settings.broker, data_provider(), settings.starting_cash)
+    return get_broker(settings.broker, data_provider(), settings.starting_cash, settings.max_position_pct)
