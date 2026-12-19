@@ -211,7 +211,7 @@ Code: `app/analysis/breakers.py`, the **Breaker and mitigation blocks** panel an
 - **8-question checklist** per return; grade A–D from it, one grade lower for a mitigation block.
 - **Confluence**: breaker / mitigation returns are scored as zones (`include_breakers` 1). Level = a breaker with displacement; a mitigation block adds a reducer. Location, inducement and sweeps stay in their own frameworks, so nothing is counted twice.
 - **Risk gate**: a plan can say `zone_kind` breaker / mitigation; a mitigation plan is capped at `mitigation_risk_factor` 0.5R.
-- **Example** (video prices ÷ 10): swing low ₹6,280 → high ₹6,460 (OB ₹6,420–6,460) → sweep to ₹6,240 → displacement to ₹6,700; range 50% ₹6,470, so the breaker is in discount. Entry ₹6,450, stop ₹6,390, target ₹6,690 = 4R. Mitigation variant (higher low ₹6,320): same prices at half risk.
+- **Example** (the video's Bitcoin 4H trade shown on an NSE stock, Daily, same R; the Risk tab shows both): swing low ₹1,280 → high ₹1,460 (OB ₹1,420–1,460) → sweep to ₹1,240 → displacement to ₹1,700; range 50% ₹1,470, so the breaker is in discount. Entry ₹1,450, stop ₹1,390, target ₹1,690 = 4R, 166 shares (₹2.4 lakh, inside the 50% cap). Mitigation variant (higher low ₹1,320): same prices at half risk.
 
 ### Confluence scoring (video 19)
 

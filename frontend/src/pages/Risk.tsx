@@ -179,7 +179,9 @@ export default function Risk() {
           </div>
           <p className="muted small">{loc.example.bearish} On NSE delivery only the long side applies.</p>
           <h3>Breaker vs mitigation block (video 26)</h3>
-          <p className="small">{loc.breaker.sequence.map((s) => `${s.step} ₹${s.price.toLocaleString("en-IN")}`).join(" → ")}. Range ₹{loc.breaker.range[0].toLocaleString("en-IN")}–{loc.breaker.range[1].toLocaleString("en-IN")}, 50% ₹{loc.breaker.equilibrium.toLocaleString("en-IN")}: the zone ₹{loc.breaker.zone[0].toLocaleString("en-IN")}–{loc.breaker.zone[1].toLocaleString("en-IN")} is in discount.</p>
+          <p className="small muted"><b>Video's original</b> ({loc.breaker.original.market}): {loc.breaker.original.summary.join(" ")}</p>
+          <p className="small"><b>NSE version</b>: {loc.breaker.market}, same R. Step by step:</p>
+          <ol className="checklist small">{loc.breaker.steps.map((t) => <li key={t}>{t}</li>)}</ol>
           <table>
             <thead><tr><th>Case</th><th className="num">Entry</th><th className="num">Stop</th><th className="num">Target</th><th className="num">Risk</th><th className="num">Shares</th><th className="num">If it works</th></tr></thead>
             <tbody>{loc.breaker.rows.map((r) => (

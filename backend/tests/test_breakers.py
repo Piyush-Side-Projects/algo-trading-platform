@@ -100,7 +100,8 @@ def test_example_in_inr():
     brk, mit = e["rows"]
     assert brk["r_multiple"] == 4.0 and brk["shares"] == 166
     assert mit["risk_pct"] == 0.5 and mit["result_r"] == 2.0
-    assert e["equilibrium"] == 6470.0 and e["zone"][1] <= e["equilibrium"]  # breaker in discount
+    assert e["equilibrium"] == 1470.0 and e["zone"][1] <= e["equilibrium"]  # breaker in discount
+    assert brk["capped_shares"] == brk["shares"] and e["original"]["market"].startswith("Bitcoin")  # fits the 50% cap
 
 
 def test_gate_caps_mitigation_plan():

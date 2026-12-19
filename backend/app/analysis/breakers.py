@@ -286,31 +286,42 @@ def _setup(br: Breaker, candles: list[Candle], e: int, t: int, touch: int, liqui
 
 
 def breaker_example(equity: float = 1_000_000, risk_pct: float = 1.0, max_position_pct: float = 50) -> dict:
-    """Video 26's 4H example as rupees ÷ 10. Swing low ₹6,280 → swing high ₹6,460 (bearish OB ₹6,420–6,460) → sweep
-    to ₹6,240 → displacement through the OB to ₹6,700. Range ₹6,240–6,700, 50% = ₹6,470: the breaker is in
-    discount. Pullback: minor low ₹6,540 (premium inducement) swept, price enters the breaker, closes back above
-    ₹6,440. Entry ₹6,450, stop ₹6,390, target ₹6,690 below buy-side liquidity at ₹6,700 → 4R. Mitigation version:
-    the pullback holds a higher low at ₹6,320 instead of sweeping ₹6,280."""
-    entry, stop, target = 6450.0, 6390.0, 6690.0
+    """Video 26's example on an NSE stock (Daily, cash delivery, INR). The video trades Bitcoin on 4H (swing low 62,800
+    → high 64,600 → sweep to 62,400 → displacement to 67,000; entry 64,500, stop 63,900, target 66,900 = 4R). The NSE
+    version keeps every R: prices = video ÷ 10 − 5,000, so a ₹60 stop on a ₹1,450 stock and 1R fits the position cap.
+    Mitigation version: the pullback holds a higher low at ₹1,320 instead of sweeping ₹1,280."""
+    entry, stop, target = 1450.0, 1390.0, 1690.0
     one_r = equity * risk_pct / 100
     shares = int(one_r // (entry - stop))
     capped = min(shares, int(equity * max_position_pct / 100 // entry))
     r = round((target - entry) / (entry - stop), 2)
     half = int(one_r * 0.5 // (entry - stop))
     return {
-        "sequence": [
-            {"step": "Swing low", "price": 6280.0}, {"step": "Swing high (old bearish OB ₹6,420–6,460)", "price": 6460.0},
-            {"step": "Sweep below the low (sell-side taken)", "price": 6240.0}, {"step": "Displacement through the OB", "price": 6700.0},
-            {"step": "Inducement in premium, swept on the pullback", "price": 6540.0}, {"step": "Reaction: close back above", "price": 6440.0},
+        "market": "NSE stock, Daily candles, cash delivery (long only)",
+        "original": {"market": "Bitcoin, 4H, points",
+                     "summary": ["Swing low 62,800, swing high 64,600 (bearish OB 64,200–64,600), sweep to 62,400, displacement through the OB to 67,000.",
+                                 "Pullback into the old OB (now a breaker), close back above: buy 64,500, stop 63,900, target 66,900 = 4R."]},
+        "steps": [
+            "The stock makes a low at ₹1,280 and bounces to ₹1,460. The last down candle before the drop (₹1,420–1,460) is a bearish order block.",
+            "Price then dips to ₹1,240, under the ₹1,280 low, taking the stops below it (a sweep).",
+            "It reverses hard and closes through ₹1,460 to ₹1,700: the old sell zone failed. It is now a breaker, a place to buy.",
+            "The leg ₹1,240 → ₹1,700 has its middle at ₹1,470, so the breaker ₹1,420–1,460 is in discount.",
+            "On the pullback, a small obvious low at ₹1,540 (bait) gets swept, price enters the breaker and closes back above ₹1,440.",
+            "Buy ₹1,450, stop ₹1,390 (below the zone), target ₹1,690, just under the ₹1,700 high: 4R.",
+            "If the pullback had instead held a higher low at ₹1,320 (no sweep of ₹1,280), the zone is a mitigation block: same trade, half size.",
         ],
-        "range": [6240.0, 6700.0], "equilibrium": 6470.0, "zone": [6420.0, 6460.0],
+        "sequence": [
+            {"step": "Swing low", "price": 1280.0}, {"step": "Swing high (old bearish OB ₹1,420–1,460)", "price": 1460.0},
+            {"step": "Sweep below the low (sell-side taken)", "price": 1240.0}, {"step": "Displacement through the OB", "price": 1700.0},
+            {"step": "Inducement in premium, swept on the pullback", "price": 1540.0}, {"step": "Reaction: close back above", "price": 1440.0},
+        ],
+        "range": [1240.0, 1700.0], "equilibrium": 1470.0, "zone": [1420.0, 1460.0],
         "rows": [
-            {"case": "Breaker (sweep to ₹6,240 first)", "entry": entry, "stop": stop, "target": target, "r_multiple": r,
+            {"case": "Breaker (sweep to ₹1,240 first)", "entry": entry, "stop": stop, "target": target, "r_multiple": r,
              "risk_pct": risk_pct, "shares": shares, "capped_shares": capped, "result_r": r},
-            {"case": "Mitigation block (higher low ₹6,320, no sweep)", "entry": entry, "stop": stop, "target": target, "r_multiple": r,
+            {"case": "Mitigation block (higher low ₹1,320, no sweep)", "entry": entry, "stop": stop, "target": target, "r_multiple": r,
              "risk_pct": risk_pct * 0.5, "shares": half, "capped_shares": min(half, capped), "result_r": round(r * 0.5, 2)},
         ],
-        "note": (f"Same zone, same prices. The breaker earns full size: {shares} shares at 1% (₹{shares * entry:,.0f}); the 50% "
-                 f"max position cuts it to {capped}. The mitigation block has lower conviction, so half size: +{r * 0.5:g}R of "
-                 "normal risk if it works."),
+        "note": (f"Same zone, same prices. The breaker earns full size: {shares} shares at {risk_pct:g}% risk (₹{shares * entry:,.0f} position). "
+                 f"The mitigation block has lower conviction, so half size ({half} shares): +{r * 0.5:g}R of normal risk if it works."),
     }

@@ -112,7 +112,7 @@ export interface LocationExamples {
   comparison: { low: number; high: number; equilibrium: number; rows: LocationRow[]; note: string };
   example: { low: number; high: number; equilibrium: number; order_block: [number, number]; entry: number; stop: number; target: number;
     r_multiple: number; shares: number; capped_shares: number; risk: number; reward: number; position_pct: number; steps: { step: string; detail: string }[]; bearish: string };
-  breaker: { sequence: { step: string; price: number }[]; range: [number, number]; equilibrium: number; zone: [number, number];
+  breaker: { market: string; original: { market: string; summary: string[] }; steps: string[]; sequence: { step: string; price: number }[]; range: [number, number]; equilibrium: number; zone: [number, number];
     rows: { case: string; entry: number; stop: number; target: number; r_multiple: number; risk_pct: number; shares: number; capped_shares: number; result_r: number }[]; note: string };
   inducement: { inducement: number; rows: { trader: string; zone: string; entry: number; stop: number; target: number; shares: number; result_r: number; result_rupees: number; position: number }[]; note: string };
 }
