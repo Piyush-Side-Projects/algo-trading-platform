@@ -47,7 +47,7 @@ backend/app/
   strategies/          Strategy interface, registry, indicators, sample strategies
   risk/                position sizing rules
   broker/              Broker interface + in-memory PaperBroker
-  analysis/            candle analyzer (candles.py) and market structure engine (structure.py)
+  analysis/            candle analyzer (candles.py), market structure engine (structure.py), liquidity (liquidity.py)
   backtest/engine.py   bar-by-bar backtester (long-only, single symbol)
   api/                 FastAPI routes + dependency wiring
 ```
@@ -100,6 +100,36 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | CHoCH | A candle close through the most recent swing against the trend (last higher low in an uptrend, last lower high in a downtrend). |
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
+
+### Liquidity pools and sweeps (video 11)
+
+Code: `app/analysis/liquidity.py`. Pools come from the external swings (same swing size as the structure).
+
+| Pool | Where | Chart |
+| --- | --- | --- |
+| Buy-side liquidity (BSL) | Above a swing high (buy stops of short sellers) | pink line, "BSL" |
+| Sell-side liquidity (SSL) | Below a swing low (sell stops of long traders) | cyan line, "SSL" |
+| Equal highs / lows | 2+ swing highs (lows) within `equal_tolerance_pct` of each other, merged into one pool at the outermost price | thicker line, "EQH ×n" / "EQL ×n" |
+| Round numbers | Multiples of `round_step` near the last price | dotted grey price lines |
+
+A pool exists from the candle its swing is confirmed until a candle trades beyond it by more than the tolerance. That candle is classified:
+
+- **Sweep**: wick on that side at least `sweep_wick_pct` of the candle's range and a strong opposite close (a sell-side sweep closes in the upper `sweep_close_location` part of its range), closing back inside the pool level. Marked "SSL sweep" / "BSL sweep" / "EQH sweep".
+- **Tapped**: traded beyond and closed back inside, without the long wick or strong close.
+- **Broken**: closed beyond the level (the orders were run, not swept).
+
+After a sweep, the same window as the CHoCH snap-back (`snapback_candles`, 3) decides whether the rejection **held** (✓, no close back beyond the pool) or price **broke through** (✗).
+
+| Setting | Default |
+| --- | --- |
+| `equal_tolerance_pct` | 0.1 (% of price) |
+| `min_touches` | 2 |
+| `sweep_wick_pct` | 0.4 (share of the candle's range) |
+| `sweep_close_location` | 0.5 (closes in the opposite half of its range) |
+| `round_step` | 0 = by price: ₹5 under ₹100, ₹10 under ₹500, ₹50 under ₹1,000, ₹100 under ₹5,000, ₹500 under ₹20,000, ₹1,000 above |
+| `round_count` | 3 levels above and below the last price |
+
+Round numbers are display only: price crosses them all the time, so they aren't used for sweep detection. A CHoCH "sweep" (video 9: a CHoCH that closes back inside within 3 candles) and a liquidity sweep (a single candle that wicks through a pool and closes back) are related but separate labels.
 
 ### BOS quality, retest entry and higher-timeframe alignment (video 10)
 

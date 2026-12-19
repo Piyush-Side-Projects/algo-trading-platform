@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import StructureChart, { CONFIRMATION_TEXT, PATTERN_INFO, RETEST_TEXT, STRENGTH_TEXT, visibleSwings, type Layers } from "../components/StructureChart";
+import StructureChart, { CONFIRMATION_TEXT, PATTERN_INFO, RETEST_TEXT, STRENGTH_TEXT, poolName, visibleSwings, type Layers } from "../components/StructureChart";
 import { day, money } from "../format";
 import type { AnalysisParamSpecs, AnalysisResult, ParamSpec, Pattern, Quote, StructureEvent, StructureResult, SwingLevel, Trend } from "../types";
 
@@ -14,6 +14,10 @@ const DEFAULT_LAYERS: Layers = {
   minLevel: "minor",
   pullbacks: false,
   confirmation: true,
+  activePools: true,
+  takenPools: false,
+  sweeps: true,
+  roundNumbers: true,
 };
 const CHECK_NAMES: Record<string, string> = {
   break_candle: "Break candle", volume: "Volume", trend_maturity: "Trend maturity", held_beyond: "Held beyond",
@@ -41,6 +45,7 @@ export default function Analysis() {
   const [structP, setStructP] = useState<Record<string, number>>({});
   const [chochP, setChochP] = useState<Record<string, number>>({});
   const [bosP, setBosP] = useState<Record<string, number>>({});
+  const [liqP, setLiqP] = useState<Record<string, number>>({});
   const [htf, setHtf] = useState("auto");
   const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
   const [data, setData] = useState<AnalysisResult | null>(null);
@@ -51,7 +56,7 @@ export default function Analysis() {
 
   useEffect(() => {
     api.watchlist().then((q) => { setQuotes(q); if (q.length) setSymbol(q[0].symbol); }).catch((e) => setError(e.message));
-    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); })
+    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); })
       .catch((e) => setError(e.message));
   }, []);
 
@@ -59,12 +64,12 @@ export default function Analysis() {
   useEffect(() => {
     if (!symbol || !specs) return;
     const t = setTimeout(() => {
-      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, htf })
+      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, htf })
         .then((d) => { setData(d); setError(""); setPinned(null); })
         .catch((e) => setError(e.message));
     }, 250);
     return () => clearTimeout(t);
-  }, [symbol, interval, bars, candleP, structP, chochP, bosP, htf, specs]);
+  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, htf, specs]);
 
   const shown = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
   const onScreen = data && range
@@ -103,6 +108,10 @@ export default function Analysis() {
         <Check on={layers.externalEvents} set={() => toggle("externalEvents")} text="BOS and CHoCH" />
         <Check on={layers.confirmation} set={() => toggle("confirmation")} text="Retests and confirmations (BOS and CHoCH)" />
         <Check on={layers.pullbacks} set={() => toggle("pullbacks")} text="Pullbacks that held (no CHoCH)" />
+        <Check on={layers.activePools} set={() => toggle("activePools")} text="Liquidity pools (BSL / SSL / equal highs & lows)" />
+        <Check on={layers.takenPools} set={() => toggle("takenPools")} text="Pools already taken" />
+        <Check on={layers.sweeps} set={() => toggle("sweeps")} text="Liquidity sweeps" />
+        <Check on={layers.roundNumbers} set={() => toggle("roundNumbers")} text="Round numbers" />
         <Check on={layers.internalSwings} set={() => toggle("internalSwings")} text="Internal swings" />
         <Check on={layers.internalEvents} set={() => toggle("internalEvents")} text="Internal BOS / CHoCH" />
         <Check on={layers.realignments} set={() => toggle("realignments")} text="Internal realigns with external" />
@@ -118,10 +127,11 @@ export default function Analysis() {
 
         {specs && <>
           <ParamGroup title="Market structure" specs={specs.structure} values={structP} set={setStructP} />
+          <ParamGroup title="Liquidity (video 11)" specs={specs.liquidity} values={liqP} set={setLiqP} />
           <ParamGroup title="BOS quality (video 10, plus the shared CHoCH settings below)" specs={specs.bos} values={bosP} set={setBosP} />
           <ParamGroup title="CHoCH quality (video 9; lookback, body, beyond, volume and retest also apply to BOS)" specs={specs.choch} values={chochP} set={setChochP} />
           <ParamGroup title="Candle thresholds" specs={specs.candle} values={candleP} set={setCandleP} />
-          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setHtf("auto"); }}>Reset to defaults</button>
+          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setHtf("auto"); }}>Reset to defaults</button>
         </>}
       </section>
 
@@ -146,6 +156,7 @@ export default function Analysis() {
             </p>
             <LastChoch s={data.external} />
             <LastBos s={data.external} />
+            <NearestLiquidity data={data} />
             {tooMany && (
               <p className="hint">
                 {onScreen} swing points on screen. Video 8: more than 5 or 6 on a Daily screen is structural fog. Show
@@ -159,6 +170,7 @@ export default function Analysis() {
               <b style={{ color: "#3b82f6" }}>BOS</b> close beyond the last swing with the trend ·{" "}
               <b style={{ color: "#f59e0b" }}>CHoCH n</b> close through the last HL/LH against the trend; n = its place in the reversal count once it has held, ✓ = confirmed reversal ·
               {" "}CHoCH quality: strong / weak / sweep (snapped back) / … (waiting) · Retest, Confirmed, Reclaimed = two-step check ·
+              {" "}Liquidity: BSL above swing highs, SSL below swing lows, EQH/EQL ×n equal highs/lows (thicker), sweep ✓ held / ✗ broke through ·
               {" "}Swings: hh minor · HH intermediate · HH★ major (bigger dot = more candles held) ·
               {" "}M marubozu · D doji · H hammer · IH inverted hammer · E engulfing. Hover a candle for its checklist, click to pin it.
             </p>
@@ -212,6 +224,7 @@ function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pin
   ], [data, i]);
   const swings = data.external.swings.filter((w) => w.index === i);
   const chochs = data.external.events.filter((e) => e.index === i);
+  const sweeps = data.liquidity.sweeps.filter((s) => s.index === i);
   return (
     <section className="card">
       <div className="row spread">
@@ -234,6 +247,13 @@ function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pin
         </p>
       ))}
       {chochs.map((e) => <ChochDetail key={e.direction} e={e} />)}
+      {sweeps.map((s) => (
+        <p key={s.pool_id} className="swinginfo">
+          <span className={`badge ${s.direction === "bullish" ? "up" : "down"}`}>Liquidity sweep{s.touches > 1 ? ` (${s.touches} equal touches)` : ""}</span>{" "}
+          {s.note} Pool {money(s.level)}, wick to {money(s.extreme)} ({(s.wick_pct * 100).toFixed(0)}% of range).{" "}
+          {s.status === "held" ? "Rejection held." : s.status === "broke_through" ? "Price broke through anyway." : "Waiting to see if it holds."}
+        </p>
+      ))}
       <h3>Four-question checklist</h3>
       <ol className="checklist">
         {a.checklist.map((q) => <li key={q.question}><span className="muted">{q.question}</span><br />{q.answer}</li>)}
@@ -321,5 +341,22 @@ function ChochDetail({ e }: { e: StructureEvent }) {
         ))}
       </ul>
     </div>
+  );
+}
+
+function NearestLiquidity({ data }: { data: AnalysisResult }) {
+  const last = data.candles.at(-1)?.close;
+  if (last === undefined) return null;
+  const act = data.liquidity.pools.filter((p) => p.status === "active");
+  const above = act.filter((p) => p.side === "buy_side" && p.level > last).sort((a, b) => a.level - b.level)[0];
+  const below = act.filter((p) => p.side === "sell_side" && p.level < last).sort((a, b) => b.level - a.level)[0];
+  const sw = data.liquidity.sweeps.at(-1);
+  return (
+    <p className="muted small spacing">
+      Nearest liquidity: {above ? <>above <b>{poolName(above)} {money(above.level)}</b></> : "nothing above"} ·{" "}
+      {below ? <>below <b>{poolName(below)} {money(below.level)}</b></> : "nothing below"}
+      {" "}(round step ₹{data.liquidity.round_step.toLocaleString("en-IN")}).
+      {sw && <> Last sweep {day(sw.ts)}: {sw.side === "buy_side" ? "buy-side" : "sell-side"} at {money(sw.level)}, {sw.status === "held" ? "held" : sw.status === "broke_through" ? "broke through" : "pending"}.</>}
+    </p>
   );
 }

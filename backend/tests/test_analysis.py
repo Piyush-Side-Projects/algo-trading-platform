@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 
 from app.analysis.candles import CandleParams, Pattern, analyze_candles
+from app.analysis.liquidity import LiquidityParams, analyze_liquidity, auto_round_step, round_levels
 from app.analysis.resample import weekly
 from app.analysis.structure import (BosParams, ChochParams, StructureParams, annotate_htf, analyze_structure, find_swings, internal_realignments, significance,
                                     spacing)
@@ -385,3 +386,83 @@ def test_analysis_api_htf():
     assert client.post("/api/analysis", json={"symbol": "TCS", "htf": "3h"}).status_code == 400
     specs = client.get("/api/analysis/params").json()
     assert {p["name"] for p in specs["bos"]} == {"clean_efficiency", "max_linger", "strong_score"}
+
+
+# ---------- liquidity pools and sweeps (video 11) ----------
+
+def ladder(highs, sweep_at=None, sweep=None):
+    """Tight candles: high as given, open 1.5 below, close 1 below, low 2 below."""
+    out = []
+    for i, h in enumerate(highs):
+        out.append(C(i, *sweep) if i == sweep_at else C(i, h - 1.5, h, h - 2, h - 1))
+    return out
+
+
+EQH = [102, 104, 106, 108, 110, 108, 106, 104, 103, 105, 107, 108.5, 110.05, 108, 106, 105, 104, 0, 107, 106, 105]
+
+
+def test_equal_highs_merge_into_one_pool():
+    cs = ladder(EQH[:17])
+    sw = find_swings(cs, 2)
+    liq = analyze_liquidity(cs, sw)
+    eq = [p for p in liq.pools if p.kind == "equal"]
+    assert len(eq) == 1 and eq[0].side == "buy_side" and eq[0].touches == 2
+    assert eq[0].level == 110.05 and eq[0].swing_indexes == [4, 12] and eq[0].start_index == 14
+    first = next(p for p in liq.pools if p.swing_indexes == [4])
+    assert first.status == "merged" and first.merged_into == eq[0].id
+    # with a tighter tolerance the two highs stay separate
+    tight = analyze_liquidity(cs, sw, LiquidityParams(equal_tolerance_pct=0.01))
+    assert not any(p.kind == "equal" for p in tight.pools)
+
+
+def test_sweep_of_equal_highs_held():
+    cs = ladder(EQH, sweep_at=17, sweep=(109.5, 111, 107.8, 108))  # long upper wick, closes near the low
+    liq = analyze_liquidity(cs, find_swings(cs, 2))
+    s = liq.sweeps[0]
+    assert (s.index, s.side, s.direction, s.pool_kind, s.level, s.touches) == (17, "buy_side", "bearish", "equal", 110.05, 2)
+    assert s.status == "held" and s.resolved_index == 20
+    assert next(p for p in liq.pools if p.id == s.pool_id).status == "swept"
+
+
+def test_tapped_broken_and_broke_through():
+    weak = ladder(EQH, sweep_at=17, sweep=(108, 110.5, 107.5, 109.8))  # closed back below, weak close
+    assert analyze_liquidity(weak, find_swings(weak, 2)).sweeps == []
+    pool = [p for p in analyze_liquidity(weak, find_swings(weak, 2)).pools if p.kind == "equal"][0]
+    assert pool.status == "tapped"
+    run = ladder(EQH, sweep_at=17, sweep=(108, 112, 107.8, 111.5))  # closed above: orders run
+    assert [p for p in analyze_liquidity(run, find_swings(run, 2)).pools if p.kind == "equal"][0].status == "broken"
+    fail = ladder(EQH[:18] + [111.5, 112, 113], sweep_at=17, sweep=(109.5, 111, 107.8, 108))
+    s = analyze_liquidity(fail, find_swings(fail, 2)).sweeps[0]
+    assert s.status == "broke_through" and s.resolved_index == 18
+
+
+def test_sell_side_sweep_and_thresholds():
+    mirror = [C(i, 300 - (h - 1.5), 300 - (h - 2), 300 - h, 300 - (h - 1)) for i, h in enumerate(EQH)]
+    mirror[17] = C(17, 300 - 109.5, 300 - 107.8, 300 - 111, 300 - 108)
+    liq = analyze_liquidity(mirror, find_swings(mirror, 2))
+    assert liq.sweeps[0].side == "sell_side" and liq.sweeps[0].direction == "bullish"
+    strict = analyze_liquidity(mirror, find_swings(mirror, 2), LiquidityParams(sweep_wick_pct=0.9))
+    assert strict.sweeps == []
+
+
+def test_pools_only_exist_after_their_swing_is_confirmed():
+    cs = ladder(EQH, sweep_at=17, sweep=(109.5, 111, 107.8, 108))
+    sw = find_swings(cs, 2)
+    for p in analyze_liquidity(cs, sw).pools:
+        assert p.start_index >= max(s.confirmed_index for s in sw if s.index in p.swing_indexes)
+
+
+def test_round_levels():
+    assert [auto_round_step(x) for x in (50, 250, 800, 2500, 12000, 40000)] == [5, 10, 50, 100, 500, 1000]
+    lv = round_levels(2537.4, 100, 2)
+    assert [r.price for r in lv] == [2400, 2500, 2600, 2700]
+    assert [r.side for r in lv] == ["below", "below", "above", "above"]
+
+
+def test_analysis_api_liquidity():
+    r = client.post("/api/analysis", json={"symbol": "TCS", "liquidity": {"round_step": 25, "round_count": 2}}).json()
+    liq = r["liquidity"]
+    assert liq["round_step"] == 25 and len(liq["round_levels"]) == 4
+    assert all(p["side"] in {"buy_side", "sell_side"} for p in liq["pools"])
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["liquidity"]} >= {"equal_tolerance_pct", "sweep_wick_pct", "round_step"}

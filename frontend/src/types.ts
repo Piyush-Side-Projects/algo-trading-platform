@@ -59,6 +59,19 @@ export interface Alignment { index: number; ts: string; direction: Direction; no
 export interface AnalysisResult {
   symbol: string; interval: string; candles: Candle[]; candle_analysis: CandleAnalysis[];
   external: StructureResult; internal: StructureResult; realignments: Alignment[];
-  htf_interval: string | null; htf_trend: Trend | null;
+  htf_interval: string | null; htf_trend: Trend | null; liquidity: LiquidityResult;
 }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[] }
+export type PoolSide = "buy_side" | "sell_side";
+export interface Pool {
+  id: number; side: PoolSide; kind: "swing" | "equal"; level: number; swing_indexes: number[]; touches: number;
+  significance: SwingLevel; start_index: number; start_ts: string; status: "active" | "swept" | "tapped" | "broken" | "merged";
+  end_index: number | null; end_ts: string | null; merged_into: number | null;
+}
+export interface Sweep {
+  index: number; ts: string; side: PoolSide; direction: Direction; pool_id: number; pool_kind: "swing" | "equal"; level: number;
+  extreme: number; wick_pct: number; close_location: number; touches: number; status: "pending" | "held" | "broke_through";
+  resolved_index: number | null; note: string;
+}
+export interface RoundLevel { price: number; side: "above" | "below" }
+export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[] }

@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from app.analysis import (CandleAnalysis, CandleParams, StructureParams, StructureResult,
                           analyze_candles, analyze_structure, internal_realignments)
+from app.analysis.liquidity import LiquidityParams, LiquidityResult, analyze_liquidity
 from app.analysis.resample import HTF_FOR, htf_candles
 from app.analysis.structure import Alignment, BosParams, ChochParams, annotate_htf
 from app.api import deps
@@ -121,12 +122,13 @@ class AnalysisParams(BaseModel):
     structure: list[ParamSpec]
     choch: list[ParamSpec]
     bos: list[ParamSpec]
+    liquidity: list[ParamSpec]
 
 
 @router.get("/analysis/params", response_model=AnalysisParams)
 def analysis_params():
     """Every tunable threshold with its default, so the UI can build the settings form."""
-    return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams))
+    return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams), liquidity=_specs(LiquidityParams))
 
 
 class AnalysisRequest(BaseModel):
@@ -137,6 +139,7 @@ class AnalysisRequest(BaseModel):
     structure: StructureParams = StructureParams()
     choch: ChochParams = ChochParams()
     bos: BosParams = BosParams()
+    liquidity: LiquidityParams = LiquidityParams()
     htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
 
 
@@ -150,6 +153,7 @@ class AnalysisResult(BaseModel):
     realignments: list[Alignment]
     htf_interval: str | None = None
     htf_trend: str | None = None
+    liquidity: LiquidityResult
 
 
 @router.post("/analysis", response_model=AnalysisResult)
@@ -179,4 +183,5 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
     return AnalysisResult(symbol=req.symbol.upper(), interval=req.interval, candles=candles,
                           candle_analysis=analyze_candles(candles, req.candle), external=external,
                           internal=internal, realignments=internal_realignments(external, internal),
-                          htf_interval=htf, htf_trend=htf_trend)
+                          htf_interval=htf, htf_trend=htf_trend,
+                          liquidity=analyze_liquidity(candles, external.swings, req.liquidity, req.choch.snapback_candles))

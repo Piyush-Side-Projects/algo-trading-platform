@@ -3,9 +3,9 @@
 import { useEffect, useRef } from "react";
 import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
-  type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
+  type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
-import type { AnalysisResult, BosRetest, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
+import type { AnalysisResult, BosRetest, Pool, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
 
 export interface Layers {
   externalSwings: boolean;
@@ -18,7 +18,15 @@ export interface Layers {
   minLevel: SwingLevel; // hide swings below this significance
   pullbacks: boolean;
   confirmation: boolean; // retest / confirmed / failed markers after each CHoCH
+  activePools: boolean; // liquidity pools not yet taken
+  takenPools: boolean; // pools already swept, tapped or broken
+  sweeps: boolean;
+  roundNumbers: boolean;
 }
+
+const BSL = "#f472b6", SSL = "#22d3ee";
+export const poolName = (p: Pool) =>
+  p.kind === "equal" ? `${p.side === "buy_side" ? "EQH" : "EQL"} ×${p.touches}` : p.side === "buy_side" ? "BSL" : "SSL";
 
 export const STRENGTH_TEXT: Record<ChochStrength, string> = { strong: "strong", weak: "weak", sweep: "sweep", pending: "…" };
 export const CONFIRMATION_TEXT: Record<ChochConfirmation, string> = {
@@ -108,6 +116,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
   const volume = useRef<ISeriesApi<"Histogram"> | null>(null);
   const markers = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const lines = useRef<ISeriesApi<"Line">[]>([]);
+  const priceLines = useRef<IPriceLine[]>([]);
   const indexByTime = useRef(new Map<number, number>());
   const handlers = useRef({ onHover, onSelect, onVisibleRange });
   handlers.current = { onHover, onSelect, onVisibleRange };
@@ -135,7 +144,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
       if (r) handlers.current.onVisibleRange?.(Math.max(0, Math.ceil(r.from)), Math.floor(r.to));
     });
     chart.current = c;
-    return () => { c.remove(); chart.current = null; lines.current = []; };
+    return () => { c.remove(); chart.current = null; lines.current = []; priceLines.current = []; };
   }, [height]);
 
   // Price + volume data.
@@ -156,6 +165,8 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     const c = chart.current!;
     lines.current.forEach((l) => c.removeSeries(l));
     lines.current = [];
+    priceLines.current.forEach((l) => candles.current!.removePriceLine(l));
+    priceLines.current = [];
 
     const m: SeriesMarker<Time>[] = [
       ...structureMarkers(data.external, layers.externalSwings, layers.externalEvents, false, layers.minLevel),
@@ -193,6 +204,17 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         at(e.failed_index, "Reclaimed", MUTED);
       }
     }
+    if (layers.sweeps) {
+      for (const sw of data.liquidity.sweeps) {
+        const bull = sw.direction === "bullish";
+        const tag = `${sw.side === "buy_side" ? (sw.pool_kind === "equal" ? "EQH" : "BSL") : (sw.pool_kind === "equal" ? "EQL" : "SSL")} sweep`;
+        m.push({
+          time: toTime(sw.ts), position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown",
+          color: sw.side === "buy_side" ? BSL : SSL, size: 1,
+          text: `${tag}${sw.status === "held" ? " ✓" : sw.status === "broke_through" ? " ✗" : " …"}`,
+        });
+      }
+    }
     if (layers.realignments) {
       for (const r of data.realignments) {
         m.push({ time: toTime(r.ts), position: r.direction === "bullish" ? "belowBar" : "aboveBar", shape: "circle", color: AMBER, text: "Realign", size: 0.8 });
@@ -215,6 +237,28 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         lines.current.push(l);
       }
     };
+    const last = data.candles.at(-1);
+    for (const p of data.liquidity.pools) {
+      const active = p.status === "active";
+      if (p.status === "merged" || (active ? !layers.activePools : !layers.takenPools) || !last) continue;
+      const end = active ? last.ts : p.end_ts!;
+      if (toTime(end) <= toTime(p.start_ts)) continue;
+      const l = c.addSeries(LineSeries, {
+        color: p.side === "buy_side" ? BSL : SSL, lineWidth: p.kind === "equal" ? 2 : 1,
+        lineStyle: active ? LineStyle.Solid : LineStyle.SparseDotted,
+        lastValueVisible: active, priceLineVisible: false, crosshairMarkerVisible: false, title: active ? poolName(p) : "",
+      });
+      l.setData([{ time: toTime(data.candles[p.swing_indexes[0]].ts), value: p.level }, { time: toTime(end), value: p.level }]);
+      lines.current.push(l);
+    }
+    if (layers.roundNumbers) {
+      for (const r of data.liquidity.round_levels) {
+        priceLines.current.push(candles.current!.createPriceLine({
+          price: r.price, color: "#94a3b8", lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true,
+          title: `₹${r.price.toLocaleString("en-IN")}`,
+        }));
+      }
+    }
     if (layers.externalEvents) addLines(data.external, false);
     if (layers.internalEvents) addLines(data.internal, true);
   }, [data, layers, selected]);
