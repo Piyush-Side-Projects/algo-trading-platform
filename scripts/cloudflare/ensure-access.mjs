@@ -33,8 +33,11 @@ async function cf(method, path, body) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.success === false) {
     const errs = (data.errors ?? []).map((e) => `${e.code}: ${e.message}`).join("; ") || `HTTP ${res.status}`;
-    if (path.startsWith("/access") && /not.*enabled|organization|10001|12130/i.test(errs)) {
+    if (path.startsWith("/access") && /not.*enabled|organization/i.test(errs)) {
       fail(`Cloudflare Zero Trust isn't set up on this account yet (${errs}). Open https://one.dash.cloudflare.com, pick a team name and the Free plan, then re-run.`);
+    }
+    if (/does not belong to zone/i.test(errs)) {
+      fail(`Cloudflare won't attach Access to ${project}.pages.dev yet (${errs}). The Pages project must exist in this account first.`);
     }
     fail(`${method} ${path} failed: ${errs}`);
   }
@@ -51,8 +54,10 @@ policy = policy
   ? await cf("PUT", `/access/policies/${policy.id}`, policyBody)
   : await cf("POST", "/access/policies", policyBody);
 
-// 2. Application over the production URL and all preview URLs.
-const domain = `${project}.pages.dev`;
+// 2. Application over the production URL and all preview URLs. Cloudflare may give the project a
+// suffixed subdomain (e.g. name-abc.pages.dev) when the plain name is taken, so ask for the real one.
+const domain = (await cf("GET", `/pages/projects/${project}`)).subdomain;
+if (!domain) fail(`Pages project ${project} has no pages.dev subdomain yet.`);
 const appBody = {
   name: APP_NAME,
   type: "self_hosted",
@@ -71,4 +76,8 @@ const app = existing
   ? await cf("PUT", `/access/apps/${existing.id}`, appBody)
   : await cf("POST", "/access/apps", appBody);
 
+if (process.env.GITHUB_OUTPUT) {
+  const { appendFileSync } = await import("node:fs");
+  appendFileSync(process.env.GITHUB_OUTPUT, `domain=${domain}\n`);
+}
 console.log(`Access app "${app.name}" protects ${domain} and *.${domain}; allowed: ${emails.length} email(s).`);
