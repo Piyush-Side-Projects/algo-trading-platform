@@ -1,4 +1,4 @@
-import type { AmendResult, ExampleResult, Journal, PartialCase, StylesResult, TradePlan, AccountResult, GateRisk, ParamSpec, PlanResult, ToolsResult, MtfResult, AnalysisParamSpecs, AnalysisResult, BacktestResult, Candle, Funds, Health, Order, Position, Quote, Side, StrategyInfo } from "./types";
+import type { TiltInfo, TriggerRule, DoublingResult, ComparisonRow, PsychologyResult, TraderRun, AmendResult, ExampleResult, Journal, PartialCase, StylesResult, TradePlan, AccountResult, GateRisk, ParamSpec, PlanResult, ToolsResult, MtfResult, AnalysisParamSpecs, AnalysisResult, BacktestResult, Candle, Funds, Health, Order, Position, Quote, Side, StrategyInfo } from "./types";
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, { headers: { "Content-Type": "application/json" }, ...init });
@@ -43,5 +43,14 @@ export const api = {
   partials: (b: Record<string, number>) => req<PartialCase[]>("/risk/partials", { method: "POST", body: JSON.stringify(b) }),
   example: (c: "A" | "B") => req<ExampleResult>(`/risk/example/${c}`),
   styles: (b: Record<string, unknown>) => req<StylesResult>("/risk/styles", { method: "POST", body: JSON.stringify(b) }),
+  psychology: () => req<PsychologyResult>("/broker/psychology", { method: "POST", body: "{}" }),
+  setEmotions: (id: string, e: Record<string, string>) => req<unknown>(`/broker/plans/${id}/emotions`, { method: "PUT", body: JSON.stringify(e) }),
+  cancelPlan: (id: string) => req<TradePlan>(`/broker/plans/${id}`, { method: "DELETE" }),
+  threeTraders: () => req<{ candles: Candle[]; traders: TraderRun[] }>("/risk/three-traders"),
+  tilt: () => req<TiltInfo>("/broker/tilt"),
+  setTriggerRules: (r: TriggerRule[]) => req<TriggerRule[]>("/broker/trigger-rules", { method: "PUT", body: JSON.stringify(r) }),
+  markTilt: (id: string, m: Record<string, unknown>) => req<unknown>(`/broker/plans/${id}/tilt`, { method: "PUT", body: JSON.stringify(m) }),
+  doubling: (b: Record<string, number>) => req<DoublingResult>("/risk/doubling", { method: "POST", body: JSON.stringify(b) }),
+  revenge: () => req<ComparisonRow[]>("/risk/revenge-vs-planned"),
   reset: () => req<{ status: string }>("/broker/reset", { method: "POST" }),
 };

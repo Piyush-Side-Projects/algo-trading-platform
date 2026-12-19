@@ -35,6 +35,17 @@ class RiskParams(BaseModel):
     breakeven_at_r: float = Field(1.0, ge=0.25, le=5, description="Move the stop to entry once price has gone this many R in favour.")
     daily_limit_r: float = Field(3.0, ge=0.5, le=20, description="Stop for the day once realised losses reach this many R.")
     weekly_limit_r: float = Field(6.0, ge=1, le=50, description="Stop for the week once realised losses reach this many R.")
+    pause_after_losses: int = Field(2, ge=0, le=10, description="Step away for the rest of the day after this many losses in a row (0 = off). Video 22.")
+    big_win_r: float = Field(2.0, ge=0.5, le=20, description="A closed trade at or above this many R counts as a big win.")
+    after_big_win: int = Field(1, ge=0, le=2, description="After a big win today: 0 = nothing, 1 = no sizing up (risk % capped at that trade's), 2 = stop for the day.")
+    cooldown_minutes: int = Field(60, ge=0, le=1440, description="Cooling-off after any losing trade: no new buys for this many minutes (0 = off). Video 23: 30-60.")
+    reentry_minutes: int = Field(120, ge=0, le=2880, description="Tilt sign: a new trade within this many minutes of a loss counts as a fast re-entry.")
+    halve_after_losses: int = Field(2, ge=0, le=10, description="Half risk after this many losses in a row (any days), back to full after a win (0 = off).")
+    journal_after_loss: int = Field(1, ge=0, le=1, description="1 = the losing trade needs a journal sentence before the next buy.")
+    journal_min_chars: int = Field(15, ge=1, le=500, description="Shortest journal sentence that counts.")
+    tilt_stop_signs: int = Field(2, ge=0, le=7, description="Stop for the day at this many tilt warning signs at once (0 = off). Video 23: two.")
+    recovery_risk_factor: float = Field(0.5, ge=0.1, le=1, description="Risk multiplier for the session after a bad tilt day (tilt stop or daily loss limit).")
+    max_new_trades_day: int = Field(3, ge=0, le=50, description="Most new trades a day (0 = off): overtrading guard. Swing default 3.")
 
 
 # ---------- position size ----------
