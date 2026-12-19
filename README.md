@@ -47,7 +47,7 @@ backend/app/
   strategies/          Strategy interface, registry, indicators, sample strategies
   risk/                position sizing rules
   broker/              Broker interface + in-memory PaperBroker
-  analysis/            candle analyzer (candles.py), market structure engine (structure.py), liquidity (liquidity.py), order blocks (orderblocks.py)
+  analysis/            candle analyzer (candles.py), market structure engine (structure.py), liquidity (liquidity.py), order blocks (orderblocks.py), fair value gaps (fvg.py)
   backtest/engine.py   bar-by-bar backtester (long-only, single symbol)
   api/                 FastAPI routes + dependency wiring
 ```
@@ -101,6 +101,35 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
 
+### Fair value gaps (video 13)
+
+Code: `app/analysis/fvg.py`.
+
+- **FVG**: three candles where candle 3 doesn't overlap candle 1. Bullish: candle 3's low is above candle 1's high, and the zone runs from candle 1's high to candle 3's low. Bearish is the mirror. The gap is known once candle 3 closes.
+- **Size filter**: gaps smaller than `min_size_ratio` (0.3) average ranges are dropped, to avoid tiny-gap fog.
+- **Strength, four factors** (strong with `strong_score` 3 of 4):
+
+| Factor | Passes when (default) |
+| --- | --- |
+| Displacement size | Middle candle's body is at least `displacement_ratio` (1.5) average ranges |
+| Timeframe | Chart timeframe is at least `min_timeframe_minutes` (240 = 4H), so 4H, Daily and Weekly pass |
+| Structural context | Gap is in the direction of the higher-timeframe trend (chart trend if HTF is off) **and** there's a BOS in that direction within `bos_window` (3) candles |
+| Freshness | Untouched since it formed |
+
+- **Mitigation**: price enters the zone and rejects it (closes back beyond the near edge, or an engulfing candle). Full penetration isn't needed; the depth of entry is reported.
+- **Partial mitigation**: price entered and left without a clear reaction. The gap stays live but loses the freshness factor, so it is downgraded.
+- **Invalidation**: a close through the far edge.
+- **OB + FVG confluence**: an order block is linked to the gap its displacement left, plus any nearby same-direction gap overlapping its zone. The combined zone gets a gold "OB+FVG" box. The order block's imbalance criterion now uses these gaps (same size filter) instead of the earlier placeholder.
+
+| Setting | Default |
+| --- | --- |
+| `lookback` | 10 candles |
+| `min_size_ratio` | 0.3 average ranges |
+| `displacement_ratio` | 1.5 average ranges (middle candle body) |
+| `min_timeframe_minutes` | 240 |
+| `bos_window` | 3 candles |
+| `strong_score` | 3 of 4 |
+
 ### Order blocks (video 12)
 
 Code: `app/analysis/orderblocks.py`.
@@ -108,7 +137,7 @@ Code: `app/analysis/orderblocks.py`.
 - **Order block**: the last opposite candle before a sharp displacement (last bearish candle before an up-move = bullish OB, and the mirror). The zone is that candle's full high to low. A candle only counts as an OB if the displacement is large: up to `max_displacement_candles` (3) consecutive candles in the move's direction that carry price at least `displacement_ratio` (1.5) average ranges beyond the OB candle. The OB is known once that leg has closed.
 - **Validity: three criteria**, all three needed by default (`min_criteria` 3). With fewer it is shown as a dimmed "ob?" candidate.
   1. Displacement with expanding volume: the leg's average volume is at least `volume_ratio` (1.2) times the 10-candle average.
-  2. Imbalance: the move leaves a simple 3-candle fair value gap (for bullish, the high of the candle before is below the low of the candle after). **This is a placeholder** until the FVG video is built.
+  2. Imbalance: the move leaves a fair value gap that passes the FVG size filter (see Fair value gaps).
   3. Structural location: the move caused a BOS within `bos_window` (5) candles, or the OB sits within `location_tolerance` (0.5) average ranges of a prior swing low/high, or it comes within `sweep_window` (3) candles after a liquidity sweep in the same direction.
 - **Mitigation**: the first return into the zone. Reaction on that candle: wick into the zone and close beyond the near edge (**wick in, close away**), or an **engulfing** candle, means held. Closing away only on a later candle is held but **slow** (not a clean rejection).
 - **Invalidation**: a close through the far edge (below a bullish OB's low, above a bearish OB's high). A wick through it is not enough.

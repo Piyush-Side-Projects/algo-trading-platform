@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import StructureChart, { CONFIRMATION_TEXT, OB_STATUS_TEXT, PATTERN_INFO, RETEST_TEXT, STRENGTH_TEXT, poolName, visibleSwings, type Layers } from "../components/StructureChart";
+import StructureChart, { CONFIRMATION_TEXT, FVG_STATUS_TEXT, OB_STATUS_TEXT, PATTERN_INFO, RETEST_TEXT, STRENGTH_TEXT, poolName, visibleSwings, type Layers } from "../components/StructureChart";
 import { day, money } from "../format";
-import type { AnalysisParamSpecs, AnalysisResult, OrderBlock, ParamSpec, Pattern, Quote, StructureEvent, StructureResult, SwingLevel, Trend } from "../types";
+import type { AnalysisParamSpecs, AnalysisResult, Fvg, OrderBlock, ParamSpec, Pattern, Quote, StructureEvent, StructureResult, SwingLevel, Trend } from "../types";
 
 const INTERVALS = ["5m", "15m", "1h", "1d"];
 const PATTERNS = Object.keys(PATTERN_INFO) as Pattern[];
@@ -21,11 +21,16 @@ const DEFAULT_LAYERS: Layers = {
   orderBlocks: true,
   obCandidates: false,
   usedOrderBlocks: false,
+  fvgs: true,
+  usedFvgs: false,
+  weakFvgs: false,
+  confluence: true,
 };
 const CHECK_NAMES: Record<string, string> = {
   break_candle: "Break candle", volume: "Volume", trend_maturity: "Trend maturity", held_beyond: "Held beyond",
   clean_pullback: "Clean pullback",
-  displacement: "Displacement + volume", imbalance: "Imbalance (FVG)", location: "Location", structure: "Structure", reaction: "Reaction",
+  timeframe: "Timeframe", context: "Structural context", freshness: "Freshness",
+  displacement: "Displacement", imbalance: "Imbalance (FVG)", location: "Location", structure: "Structure", reaction: "Reaction",
 };
 const ALIGN_TEXT = { aligned: "with HTF", against: "against HTF", htf_ranging: "HTF ranging" } as const;
 
@@ -51,6 +56,7 @@ export default function Analysis() {
   const [bosP, setBosP] = useState<Record<string, number>>({});
   const [liqP, setLiqP] = useState<Record<string, number>>({});
   const [obP, setObP] = useState<Record<string, number>>({});
+  const [fvgP, setFvgP] = useState<Record<string, number>>({});
   const [htf, setHtf] = useState("auto");
   const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
   const [data, setData] = useState<AnalysisResult | null>(null);
@@ -61,7 +67,7 @@ export default function Analysis() {
 
   useEffect(() => {
     api.watchlist().then((q) => { setQuotes(q); if (q.length) setSymbol(q[0].symbol); }).catch((e) => setError(e.message));
-    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); })
+    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); setFvgP(defaults(s.fvg)); })
       .catch((e) => setError(e.message));
   }, []);
 
@@ -69,12 +75,12 @@ export default function Analysis() {
   useEffect(() => {
     if (!symbol || !specs) return;
     const t = setTimeout(() => {
-      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, htf })
+      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, fvg: fvgP, htf })
         .then((d) => { setData(d); setError(""); setPinned(null); })
         .catch((e) => setError(e.message));
     }, 250);
     return () => clearTimeout(t);
-  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, htf, specs]);
+  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, fvgP, htf, specs]);
 
   const shown = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
   const onScreen = data && range
@@ -120,6 +126,10 @@ export default function Analysis() {
         <Check on={layers.orderBlocks} set={() => toggle("orderBlocks")} text="Order blocks (valid)" />
         <Check on={layers.obCandidates} set={() => toggle("obCandidates")} text="Order block candidates (fewer criteria)" />
         <Check on={layers.usedOrderBlocks} set={() => toggle("usedOrderBlocks")} text="Invalidated order blocks" />
+        <Check on={layers.fvgs} set={() => toggle("fvgs")} text="Fair value gaps" />
+        <Check on={layers.weakFvgs} set={() => toggle("weakFvgs")} text="Weak fair value gaps" />
+        <Check on={layers.usedFvgs} set={() => toggle("usedFvgs")} text="Invalidated fair value gaps" />
+        <Check on={layers.confluence} set={() => toggle("confluence")} text="OB + FVG confluence" />
         <Check on={layers.internalSwings} set={() => toggle("internalSwings")} text="Internal swings" />
         <Check on={layers.internalEvents} set={() => toggle("internalEvents")} text="Internal BOS / CHoCH" />
         <Check on={layers.realignments} set={() => toggle("realignments")} text="Internal realigns with external" />
@@ -135,12 +145,13 @@ export default function Analysis() {
 
         {specs && <>
           <ParamGroup title="Market structure" specs={specs.structure} values={structP} set={setStructP} />
+          <ParamGroup title="Fair value gaps (video 13)" specs={specs.fvg} values={fvgP} set={setFvgP} />
           <ParamGroup title="Order blocks (video 12)" specs={specs.order_blocks} values={obP} set={setObP} />
           <ParamGroup title="Liquidity (video 11)" specs={specs.liquidity} values={liqP} set={setLiqP} />
           <ParamGroup title="BOS quality (video 10, plus the shared CHoCH settings below)" specs={specs.bos} values={bosP} set={setBosP} />
           <ParamGroup title="CHoCH quality (video 9; lookback, body, beyond, volume and retest also apply to BOS)" specs={specs.choch} values={chochP} set={setChochP} />
           <ParamGroup title="Candle thresholds" specs={specs.candle} values={candleP} set={setCandleP} />
-          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setHtf("auto"); }}>Reset to defaults</button>
+          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setFvgP(defaults(specs.fvg)); setHtf("auto"); }}>Reset to defaults</button>
         </>}
       </section>
 
@@ -167,6 +178,7 @@ export default function Analysis() {
             <LastBos s={data.external} />
             <NearestLiquidity data={data} />
             <ActiveOrderBlocks data={data} />
+            <LiveFvgs data={data} />
             {tooMany && (
               <p className="hint">
                 {onScreen} swing points on screen. Video 8: more than 5 or 6 on a Daily screen is structural fog. Show
@@ -182,6 +194,7 @@ export default function Analysis() {
               {" "}CHoCH quality: strong / weak / sweep (snapped back) / … (waiting) · Retest, Confirmed, Reclaimed = two-step check ·
               {" "}Liquidity: BSL above swing highs, SSL below swing lows, EQH/EQL ×n equal highs/lows (thicker), sweep ✓ held / ✗ broke through ·
               {" "}Order blocks: green/red boxes from the OB candle's high to low, OB± n/3 = criteria met (ob? = candidate), OB held n/3 = Location + Structure + Reaction ·
+              {" "}FVG: blue (bullish) / orange (bearish) boxes, n/4 = strength factors, ↓ partially mitigated, ✓ mitigated; gold box = OB + FVG confluence ·
               {" "}Swings: hh minor · HH intermediate · HH★ major (bigger dot = more candles held) ·
               {" "}M marubozu · D doji · H hammer · IH inverted hammer · E engulfing. Hover a candle for its checklist, click to pin it.
             </p>
@@ -237,6 +250,7 @@ function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pin
   const chochs = data.external.events.filter((e) => e.index === i);
   const sweeps = data.liquidity.sweeps.filter((s) => s.index === i);
   const obs = data.order_blocks.filter((o) => o.index === i || o.touch_index === i || o.reaction_index === i);
+  const gaps = data.fvgs.filter((g) => g.index === i || g.touch_index === i || g.reaction_index === i);
   return (
     <section className="card">
       <div className="row spread">
@@ -260,6 +274,7 @@ function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pin
       ))}
       {chochs.map((e) => <ChochDetail key={e.direction} e={e} />)}
       {obs.map((o) => <ObDetail key={o.id} o={o} />)}
+      {gaps.map((g) => <FvgDetail key={g.id} g={g} />)}
       {sweeps.map((s) => (
         <p key={s.pool_id} className="swinginfo">
           <span className={`badge ${s.direction === "bullish" ? "up" : "down"}`}>Liquidity sweep{s.touches > 1 ? ` (${s.touches} equal touches)` : ""}</span>{" "}
@@ -410,6 +425,35 @@ function ObDetail({ o }: { o: OrderBlock }) {
           ))}
         </ul>
       </>}
+    </div>
+  );
+}
+
+function LiveFvgs({ data }: { data: AnalysisResult }) {
+  const live = data.fvgs.filter((g) => g.status !== "invalidated" && g.status !== "mitigated");
+  const strong = live.filter((g) => g.strength === "strong");
+  const conf = data.order_blocks.filter((o) => o.fvg_ids.length && o.status !== "invalidated" && o.valid).length;
+  return (
+    <p className="muted small spacing">
+      Fair value gaps: {live.length} open ({strong.length} strong, {live.filter((g) => g.status === "partial").length} partially mitigated)
+      {conf > 0 && <>, {conf} live OB + FVG confluence zone{conf > 1 ? "s" : ""}</>}.
+    </p>
+  );
+}
+
+function FvgDetail({ g }: { g: Fvg }) {
+  return (
+    <div className="swinginfo">
+      <p>
+        <span className={`badge ${g.direction === "bullish" ? "up" : "down"}`}>
+          {g.direction} FVG {money(g.bottom)}–{money(g.top)} · {g.strength} {g.strength_score}/4
+        </span>{" "}
+        {FVG_STATUS_TEXT[g.status]}{g.depth !== null && g.status !== "invalidated" && ` · entered ${(g.depth * 100).toFixed(0)}% deep`}
+        {g.ob_id !== null && " · overlaps an order block"}
+      </p>
+      <ul className="checklist">
+        {g.checks.map((k) => <li key={k.name}>{k.passed ? "✓" : "✗"} <b>{CHECK_NAMES[k.name] ?? k.name}</b>: {k.detail}</li>)}
+      </ul>
     </div>
   );
 }

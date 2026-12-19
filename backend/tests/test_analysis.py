@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.analysis.candles import CandleParams, Pattern, analyze_candles
 from app.analysis.liquidity import LiquidityParams, analyze_liquidity, auto_round_step, round_levels
+from app.analysis.fvg import FvgParams, analyze_fvgs, find_fvgs
 from app.analysis.orderblocks import OrderBlockParams, analyze_order_blocks
 from app.analysis.resample import weekly
 from app.analysis.structure import (BosParams, ChochParams, StructureParams, annotate_htf, analyze_structure, find_swings, internal_realignments, significance,
@@ -542,3 +543,64 @@ def test_analysis_api_order_blocks():
         assert ob["valid"] == (ob["criteria_met"] >= 2)
     specs = client.get("/api/analysis/params").json()
     assert {p["name"] for p in specs["order_blocks"]} >= {"displacement_ratio", "volume_ratio", "min_criteria"}
+
+
+# ---------- fair value gaps (video 13) ----------
+
+def gap_at(gaps, index):
+    return next(g for g in gaps if g.index == index)
+
+
+def test_fvg_detection_zone_and_strength():
+    cs = ob_candles()
+    g = gap_at(analyze_fvgs(cs, "1d", [], ["ranging"] * len(cs)), 11)
+    assert g.direction == "bullish" and (g.bottom, g.top) == (100.8, 101.3) and g.known_index == 12
+    assert {c.name: c.passed for c in g.checks} == {
+        "displacement": True, "timeframe": True, "context": False, "freshness": True}
+    assert g.strength == "strong" and g.status == "fresh"
+    hourly = gap_at(analyze_fvgs(cs, "1h", [], ["ranging"] * len(cs)), 11)
+    assert hourly.strength_score == 2 and hourly.strength == "weak"  # 1h is below the 4H timeframe weight
+    aligned = gap_at(analyze_fvgs(cs, "1d", [], ["ranging"] * len(cs), htf_trend_at=lambda ts: "bullish"), 11)
+    assert aligned.htf_alignment == "aligned" and not next(c for c in aligned.checks if c.name == "context").passed  # no BOS
+
+
+def test_fvg_size_filter_and_bearish():
+    cs = ob_candles()
+    assert not any(g.index == 11 for g in find_fvgs(cs, FvgParams(min_size_ratio=1)))
+    mirror = [C(i, 300 - c.open, 300 - c.low, 300 - c.high, 300 - c.close) for i, c in enumerate(cs)]
+    g = gap_at(find_fvgs(mirror), 11)
+    assert g.direction == "bearish" and (g.bottom, g.top) == (198.7, 199.2)
+
+
+def test_fvg_mitigation_partial_and_invalidation():
+    def status(touch, after=None):
+        cs = ob_candles(touch=touch, after=after)
+        return gap_at(analyze_fvgs(cs, "1d", [], ["ranging"] * len(cs)), 11)
+    m = status((101.8, 102, 101.0, 101.6))
+    assert m.status == "mitigated" and m.reaction == "close_away" and m.touch_index == 16 and m.depth == 0.6
+    p = status((101.8, 102, 101.1, 101.2), after=[(101.5, 102, 101.4, 101.9)])
+    assert p.status == "partial" and not next(c for c in p.checks if c.name == "freshness").passed
+    assert p.strength == "weak"  # downgraded from strong once it was entered without a reaction
+    x = status((101.8, 102, 100.5, 100.6))
+    assert x.status == "invalidated" and x.invalidated_index == 16
+
+
+def test_order_block_and_fvg_confluence():
+    cs = ob_candles()
+    gaps = analyze_fvgs(cs, "1d", [], ["ranging"] * len(cs))
+    obs = analyze_order_blocks(cs, find_swings(cs, 2), [], [], ["ranging"] * len(cs), OrderBlockParams(), fvgs=gaps)
+    ob = next(o for o in obs if o.index == 10)
+    g = gap_at(gaps, 11)
+    assert g.id in ob.fvg_ids and g.ob_id == ob.id
+    # the OB imbalance criterion uses the same size filter
+    small = analyze_fvgs(cs, "1d", [], ["ranging"] * len(cs), FvgParams(min_size_ratio=5))
+    weak = next(o for o in analyze_order_blocks(cs, find_swings(cs, 2), [], [], ["ranging"] * len(cs),
+                                                 OrderBlockParams(), fvgs=small) if o.index == 10)
+    assert not next(c for c in weak.checks if c.name == "imbalance").passed
+
+
+def test_analysis_api_fvgs():
+    r = client.post("/api/analysis", json={"symbol": "RELIANCE", "fvg": {"min_size_ratio": 0.5}}).json()
+    assert all(g["size_ratio"] >= 0.5 and g["bottom"] < g["top"] for g in r["fvgs"])
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["fvg"]} >= {"min_size_ratio", "displacement_ratio", "min_timeframe_minutes"}

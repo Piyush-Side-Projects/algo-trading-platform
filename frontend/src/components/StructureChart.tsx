@@ -6,7 +6,7 @@ import {
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import { ZonesPrimitive, type Zone } from "./zones";
-import type { AnalysisResult, BosRetest, OrderBlock, Pool, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
+import type { AnalysisResult, BosRetest, Fvg, OrderBlock, Pool, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
 
 export interface Layers {
   externalSwings: boolean;
@@ -26,7 +26,16 @@ export interface Layers {
   orderBlocks: boolean; // valid OBs
   obCandidates: boolean; // OBs meeting fewer criteria than required
   usedOrderBlocks: boolean; // OBs already invalidated
+  fvgs: boolean; // live fair value gaps (fresh, entered, partial, mitigated)
+  usedFvgs: boolean; // invalidated gaps
+  weakFvgs: boolean; // gaps below the strong score
+  confluence: boolean; // highlight OB + FVG overlap
 }
+
+export const FVG_STATUS_TEXT: Record<Fvg["status"], string> = {
+  fresh: "fresh", entered: "price inside", partial: "partially mitigated (downgraded)", mitigated: "mitigated (rejected)",
+  invalidated: "invalidated",
+};
 
 export const OB_STATUS_TEXT: Record<OrderBlock["status"], string> = {
   untouched: "untouched", mitigating: "price in the zone", held: "mitigated and held", invalidated: "invalidated",
@@ -282,6 +291,29 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
           color: dead ? MUTED : held ? (bull ? UP : DOWN) : AMBER, size: 0.6,
           text: dead ? "OB broken" : held ? `OB held ${o.interpretation_score ?? ""}/3` : "In OB",
         });
+      }
+    }
+    const lastIdx = data.candles.length - 1;
+    for (const g of data.fvgs) {
+      if (g.status === "invalidated" ? !layers.usedFvgs : !layers.fvgs) continue;
+      if (g.strength === "weak" && !layers.weakFvgs) continue;
+      const bull = g.direction === "bullish";
+      const end = g.status === "invalidated" ? g.invalidated_index! : lastIdx;
+      const a = g.strength === "strong" ? 0.16 : 0.07;
+      const color = bull ? `rgba(56,189,248,${a})` : `rgba(251,146,60,${a})`;
+      z.push({
+        from: toTime(g.start_ts), to: toTime(data.candles[end].ts), top: g.top, bottom: g.bottom, fill: color,
+        border: g.status === "invalidated" ? "rgba(139,149,167,.5)" : bull ? "rgba(56,189,248,.7)" : "rgba(251,146,60,.7)",
+        label: `FVG${bull ? "+" : "−"} ${g.strength_score}/4${g.status === "partial" ? " ↓" : g.status === "mitigated" ? " ✓" : ""}`,
+      });
+    }
+    if (layers.confluence) {
+      for (const o of data.order_blocks) {
+        if (!o.fvg_ids.length || o.status === "invalidated" || (o.valid ? !layers.orderBlocks : !layers.obCandidates)) continue;
+        const gs = o.fvg_ids.map((id) => data.fvgs[id]).filter(Boolean);
+        const top = Math.max(o.high, ...gs.map((g) => g.top)), bottom = Math.min(o.low, ...gs.map((g) => g.bottom));
+        z.push({ from: toTime(o.ts), to: toTime(data.candles[lastIdx].ts), top, bottom, fill: "rgba(250,204,21,0.06)",
+          border: "rgba(250,204,21,.9)", label: "OB+FVG" });
       }
     }
     m.sort((a, b) => (a.time as number) - (b.time as number));

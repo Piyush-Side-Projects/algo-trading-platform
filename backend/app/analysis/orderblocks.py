@@ -8,8 +8,7 @@
   average ranges. Without it the candle is not an OB at all (video mistake 1).
 * Validity, three criteria (all three by default, `min_criteria`):
   1. displacement with expanding volume (leg volume >= `volume_ratio` x average);
-  2. imbalance: a simple 3-candle fair value gap inside the move (candle before's high
-     below candle after's low, for bullish). A placeholder until the FVG video is built;
+  2. imbalance: the move left a fair value gap (app.analysis.fvg, same size filter);
   3. structural location: the move caused a BOS within `bos_window` candles, or the
      OB sits within `location_tolerance` average ranges of a prior swing low (high),
      or it follows a liquidity sweep within `sweep_window` candles.
@@ -30,6 +29,7 @@ from typing import Callable
 from pydantic import BaseModel, Field
 
 from app.analysis.candles import Pattern, engulfing
+from app.analysis.fvg import Fvg, FvgParams, find_fvgs
 from app.analysis.liquidity import Sweep
 from app.analysis.structure import QualityCheck, StructureEvent, Swing, _avg, alignment, avg_range
 from app.core.models import Candle
@@ -68,7 +68,8 @@ class OrderBlock(BaseModel):
     criteria_met: int
     valid: bool
     location: list[str]  # which structural reasons applied
-    fvg: tuple[float, float] | None = None  # (bottom, top) of the first gap in the move
+    fvg: tuple[float, float] | None = None  # (bottom, top) of the first gap the move left
+    fvg_ids: list[int] = []  # FVGs in or overlapping the zone (OB + FVG confluence)
     status: str = "untouched"  # "untouched" | "mitigating" | "held" | "invalidated"
     touch_index: int | None = None
     reaction: str | None = None  # "wick_close_away" | "engulfing" | "slow" (closed away on a later candle)
@@ -80,21 +81,15 @@ class OrderBlock(BaseModel):
     interpretation_score: int | None = None
 
 
-def _first_fvg(candles: list[Candle], start: int, end: int, bullish: bool) -> tuple[float, float] | None:
-    """Simple 3-candle FVG with its middle candle in [start, end]."""
-    for m in range(max(start, 1), min(end, len(candles) - 2) + 1):
-        a, b = candles[m - 1], candles[m + 1]
-        if bullish and a.high < b.low:
-            return (a.high, b.low)
-        if not bullish and a.low > b.high:
-            return (b.high, a.low)
-    return None
-
-
 def analyze_order_blocks(candles: list[Candle], swings: list[Swing], events: list[StructureEvent],
                          sweeps: list[Sweep], trend_by_bar: list[str], p: OrderBlockParams | None = None,
-                         htf_trend_at: Callable[[datetime], str | None] | None = None) -> list[OrderBlock]:
+                         htf_trend_at: Callable[[datetime], str | None] | None = None,
+                         fvgs: list[Fvg] | None = None) -> list[OrderBlock]:
+    """`fvgs` should come from `analyze_fvgs` (same size filter); found with defaults if omitted.
+    Links each OB to the FVGs in or overlapping it (OB + FVG confluence, video 13)."""
     p = p or OrderBlockParams()
+    if fvgs is None:
+        fvgs = find_fvgs(candles, FvgParams())
     obs: list[OrderBlock] = []
     n = len(candles)
     for i in range(1, n - 1):
@@ -124,7 +119,9 @@ def analyze_order_blocks(candles: list[Candle], swings: list[Swing], events: lis
             vol_avg = _avg([c.volume for c in candles[max(0, i - p.lookback):i]])
             leg_vol = _avg([c.volume for c in candles[i + 1:leg_end + 1]])
             vol_r = leg_vol / vol_avg if vol_avg > 0 else 0.0
-            fvg = _first_fvg(candles, i + 1, leg_end + 1, bullish)
+            leg_gaps = [g for g in fvgs if g.direction == ("bullish" if bullish else "bearish")
+                        and i + 1 <= g.index <= leg_end]
+            fvg = (leg_gaps[0].bottom, leg_gaps[0].top) if leg_gaps else None
 
             reasons = []
             if any(e.kind == "BOS" and e.direction == direction and i < e.index <= i + p.bos_window for e in events):
@@ -140,7 +137,7 @@ def analyze_order_blocks(candles: list[Candle], swings: list[Swing], events: lis
                 QualityCheck(name="displacement", passed=vol_r >= p.volume_ratio,
                              detail=f"Move of {disp:.1f} avg ranges in {leg_end - i} candle(s), volume {vol_r:.1f}x average."),
                 QualityCheck(name="imbalance", passed=fvg is not None,
-                             detail=(f"Left a fair value gap {fvg[0]:.2f}-{fvg[1]:.2f} (simple 3-candle check)."
+                             detail=(f"Left a fair value gap {fvg[0]:.2f}-{fvg[1]:.2f}."
                                      if fvg else "No 3-candle fair value gap in the move.")),
                 QualityCheck(name="location", passed=bool(reasons),
                              detail=("; ".join(reasons).capitalize() + ".") if reasons else "Not at a BOS origin, swing point or sweep."),
@@ -150,6 +147,14 @@ def analyze_order_blocks(candles: list[Candle], swings: list[Swing], events: lis
                 id=len(obs), direction=direction, index=i, ts=ob.ts, high=ob.high, low=ob.low,
                 displacement_end=leg_end, known_index=leg_end, displacement=round(disp, 2), checks=checks,
                 criteria_met=met, valid=met >= p.min_criteria, location=reasons, fvg=fvg))
+            block = obs[-1]
+            # Confluence: the gap this move left, or a nearby same-direction gap overlapping the zone.
+            for g in fvgs:
+                nearby = abs(g.index - i) <= p.max_displacement_candles + 1
+                if g.direction == direction and (g in leg_gaps or (nearby and g.bottom <= block.high and g.top >= block.low)):
+                    block.fvg_ids.append(g.id)
+                    if g.ob_id is None:
+                        g.ob_id = block.id
 
     for ob in obs:
         _mitigation(ob, candles, trend_by_bar, htf_trend_at)

@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from app.analysis import (CandleAnalysis, CandleParams, StructureParams, StructureResult,
                           analyze_candles, analyze_structure, internal_realignments)
 from app.analysis.liquidity import LiquidityParams, LiquidityResult, analyze_liquidity
+from app.analysis.fvg import Fvg, FvgParams, analyze_fvgs
 from app.analysis.orderblocks import OrderBlock, OrderBlockParams, analyze_order_blocks
 from app.analysis.resample import HTF_FOR, htf_candles
 from app.analysis.structure import Alignment, BosParams, ChochParams, annotate_htf, htf_lookup
@@ -125,13 +126,14 @@ class AnalysisParams(BaseModel):
     bos: list[ParamSpec]
     liquidity: list[ParamSpec]
     order_blocks: list[ParamSpec]
+    fvg: list[ParamSpec]
 
 
 @router.get("/analysis/params", response_model=AnalysisParams)
 def analysis_params():
     """Every tunable threshold with its default, so the UI can build the settings form."""
     return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams), liquidity=_specs(LiquidityParams),
-                          order_blocks=_specs(OrderBlockParams))
+                          order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams))
 
 
 class AnalysisRequest(BaseModel):
@@ -144,6 +146,7 @@ class AnalysisRequest(BaseModel):
     bos: BosParams = BosParams()
     liquidity: LiquidityParams = LiquidityParams()
     order_blocks: OrderBlockParams = OrderBlockParams()
+    fvg: FvgParams = FvgParams()
     htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
 
 
@@ -159,6 +162,7 @@ class AnalysisResult(BaseModel):
     htf_trend: str | None = None
     liquidity: LiquidityResult
     order_blocks: list[OrderBlock]
+    fvgs: list[Fvg]
 
 
 @router.post("/analysis", response_model=AnalysisResult)
@@ -187,10 +191,11 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
         htf_trend = h.trend
         trend_at = htf_lookup(h, hc, step)
     liquidity = analyze_liquidity(candles, external.swings, req.liquidity, req.choch.snapback_candles)
+    fvgs = analyze_fvgs(candles, req.interval, external.events, external.trend_by_bar, req.fvg, trend_at)
     order_blocks = analyze_order_blocks(candles, external.swings, external.events, liquidity.sweeps,
-                                        external.trend_by_bar, req.order_blocks, trend_at)
+                                        external.trend_by_bar, req.order_blocks, trend_at, fvgs)
     return AnalysisResult(symbol=req.symbol.upper(), interval=req.interval, candles=candles,
                           candle_analysis=analyze_candles(candles, req.candle), external=external,
                           internal=internal, realignments=internal_realignments(external, internal),
                           htf_interval=htf, htf_trend=htf_trend,
-                          liquidity=liquidity, order_blocks=order_blocks)
+                          liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs)
