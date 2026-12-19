@@ -5,7 +5,7 @@ import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
   type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
-import type { AnalysisResult, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
+import type { AnalysisResult, BosRetest, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
 
 export interface Layers {
   externalSwings: boolean;
@@ -26,9 +26,13 @@ export const CONFIRMATION_TEXT: Record<ChochConfirmation, string> = {
   retest_held: "retest held, awaiting new swing", confirmed: "confirmed (new swing + retest held)", failed: "failed (level reclaimed)",
 };
 
+export const RETEST_TEXT: Record<BosRetest, string> = {
+  awaiting: "awaiting retest", retest_held: "retest held", failed: "failed (closed back through)", no_retest: "ran without a retest",
+};
+
 function eventTag(e: StructureEvent, internal: boolean) {
   const base = `${internal ? "i" : ""}${e.kind}`;
-  if (e.kind !== "CHoCH") return base;
+  if (e.kind !== "CHoCH") return internal || !e.strength ? base : `${base} · ${e.strength}`;
   const n = e.confirmed_reversal ? " ✓" : e.choch_count ? ` ${e.choch_count}` : "";
   return internal ? base + n : `${base}${n} · ${STRENGTH_TEXT[e.strength ?? "pending"]}`;
 }
@@ -175,11 +179,15 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     }
     if (layers.confirmation && layers.externalEvents) {
       for (const e of data.external.events) {
-        if (e.kind !== "CHoCH") continue;
         const pos = e.direction === "bearish" ? "aboveBar" : "belowBar";
         const at = (i: number | null, text: string, color: string) => {
           if (i !== null && data.candles[i]) m.push({ time: toTime(data.candles[i].ts), position: pos, shape: "square", color, text, size: 0.5 });
         };
+        if (e.kind === "BOS") {
+          at(e.retest_index, "BOS retest", "#38bdf8");
+          at(e.failed_index, "BOS failed", MUTED);
+          continue;
+        }
         if (e.retest_index !== e.confirmed_index) at(e.retest_index, "Retest", "#38bdf8");
         at(e.confirmed_index, "Confirmed", UP);
         at(e.failed_index, "Reclaimed", MUTED);

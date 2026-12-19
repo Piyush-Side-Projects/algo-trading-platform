@@ -5,7 +5,8 @@ from pydantic import BaseModel, Field
 
 from app.analysis import (CandleAnalysis, CandleParams, StructureParams, StructureResult,
                           analyze_candles, analyze_structure, internal_realignments)
-from app.analysis.structure import Alignment, ChochParams
+from app.analysis.resample import HTF_FOR, htf_candles
+from app.analysis.structure import Alignment, BosParams, ChochParams, annotate_htf
 from app.api import deps
 from app.backtest.engine import BacktestResult, run_backtest
 from app.broker import Broker
@@ -119,12 +120,13 @@ class AnalysisParams(BaseModel):
     candle: list[ParamSpec]
     structure: list[ParamSpec]
     choch: list[ParamSpec]
+    bos: list[ParamSpec]
 
 
 @router.get("/analysis/params", response_model=AnalysisParams)
 def analysis_params():
     """Every tunable threshold with its default, so the UI can build the settings form."""
-    return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams))
+    return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams))
 
 
 class AnalysisRequest(BaseModel):
@@ -134,6 +136,8 @@ class AnalysisRequest(BaseModel):
     candle: CandleParams = CandleParams()
     structure: StructureParams = StructureParams()
     choch: ChochParams = ChochParams()
+    bos: BosParams = BosParams()
+    htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
 
 
 class AnalysisResult(BaseModel):
@@ -144,6 +148,8 @@ class AnalysisResult(BaseModel):
     external: StructureResult
     internal: StructureResult
     realignments: list[Alignment]
+    htf_interval: str | None = None
+    htf_trend: str | None = None
 
 
 @router.post("/analysis", response_model=AnalysisResult)
@@ -154,8 +160,23 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
         raise HTTPException(400, str(e))
     s = req.structure
     levels = (s.intermediate_min_candles, s.major_min_candles)
-    external = analyze_structure(candles, s.resolved_swing_length(req.interval), s.choch_to_reverse, *levels, req.choch)
-    internal = analyze_structure(candles, s.internal_swing_length, s.choch_to_reverse, *levels, req.choch)
+    external = analyze_structure(candles, s.resolved_swing_length(req.interval), s.choch_to_reverse, *levels,
+                                 req.choch, req.bos)
+    internal = analyze_structure(candles, s.internal_swing_length, s.choch_to_reverse, *levels, req.choch, req.bos)
+
+    # Higher-timeframe alignment (video 10): structure on the next timeframe up, as of each event.
+    htf = HTF_FOR.get(req.interval) if req.htf == "auto" else None if req.htf == "off" else req.htf
+    htf_trend = None
+    if htf:
+        try:
+            hc, step = htf_candles(d, req.symbol.upper(), htf, candles[0].ts)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        h = analyze_structure(hc, s.resolved_swing_length(htf), s.choch_to_reverse, *levels, req.choch, req.bos)
+        annotate_htf(external, h, hc, step)
+        annotate_htf(internal, h, hc, step)
+        htf_trend = h.trend
     return AnalysisResult(symbol=req.symbol.upper(), interval=req.interval, candles=candles,
                           candle_analysis=analyze_candles(candles, req.candle), external=external,
-                          internal=internal, realignments=internal_realignments(external, internal))
+                          internal=internal, realignments=internal_realignments(external, internal),
+                          htf_interval=htf, htf_trend=htf_trend)

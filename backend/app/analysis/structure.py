@@ -89,6 +89,16 @@ class ChochParams(BaseModel):
         "Pullback / retest: price within this many average ranges of the level counts as a test."))
 
 
+class BosParams(BaseModel):
+    """Video 10. Break candle and volume checks reuse the CHoCH settings (lookback, body, beyond, volume)."""
+    clean_efficiency: float = Field(0.5, ge=0, le=1, description=(
+        "Clean pullback: net move / total close-to-close travel of the pullback leg is at least this (1 = straight line)."))
+    max_linger: int = Field(5, ge=0, le=50, description=(
+        "Clean pullback: at most this many candles spent at the pullback low/high before the break (no long grind)."))
+    strong_score: int = Field(2, ge=1, le=3, description=(
+        "Checks (of 3: break candle, volume, clean pullback) a BOS needs to be called strong."))
+
+
 def significance(strength: int, intermediate: int = 3, major: int = 5) -> str:
     return "major" if strength >= major else "intermediate" if strength >= intermediate else "minor"
 
@@ -135,6 +145,11 @@ class StructureEvent(BaseModel):
     retest_index: int | None = None  # candle that revisited the level and failed to reclaim it
     confirmed_index: int | None = None
     failed_index: int | None = None  # candle that closed back beyond the level (reclaimed it)
+    # ---- BOS only (video 10). retest_index / failed_index above are shared.
+    retest_status: str | None = None  # "awaiting" | "retest_held" | "failed" | "no_retest"
+    # ---- Higher-timeframe alignment (both kinds), filled in by the API when an HTF is used.
+    htf_trend: str | None = None
+    htf_alignment: str | None = None  # "aligned" | "against" | "htf_ranging"
 
 
 class Pullback(BaseModel):
@@ -257,8 +272,9 @@ def avg_range(candles: list[Candle], t: int, lookback: int) -> float:
 
 def analyze_structure(candles: list[Candle], swing_length: int = 2, choch_to_reverse: int = 2,
                       intermediate_min_candles: int = 3, major_min_candles: int = 5,
-                      choch: ChochParams | None = None) -> StructureResult:
+                      choch: ChochParams | None = None, bos: BosParams | None = None) -> StructureResult:
     cp = choch or ChochParams()
+    bp = bos or BosParams()
     swings = find_swings(candles, swing_length, intermediate_min_candles, major_min_candles)
     by_confirm: dict[int, list[Swing]] = {}
     for s in swings:
@@ -351,14 +367,85 @@ def analyze_structure(candles: list[Candle], swing_length: int = 2, choch_to_rev
                 bos_in_trend = 0
         trend_by_bar.append(trend)
 
-    for ev in events:
+    for i, ev in enumerate(events):
         if ev.kind == "CHoCH":
             assess_choch(ev, candles, swings, cp)
+        else:
+            nxt = next((e.index for e in events[i + 1:] if e.kind == "BOS" and e.direction == ev.direction), None)
+            assess_bos(ev, candles, cp, bp, nxt)
     sh, sl = spacing(swings, "high"), spacing(swings, "low")
     return StructureResult(swing_length=swing_length, swings=swings, events=events, trend=trend,
                            choch_warnings=choch_count, trend_by_bar=trend_by_bar,
                            spacing_highs=sh, spacing_lows=sl, spacing_note=_spacing_note(trend, sh, sl),
                            pullbacks=pullbacks)
+
+
+def break_checks(ev: StructureEvent, candles: list[Candle], p: ChochParams) -> list[QualityCheck]:
+    """Checks shared by BOS (video 10) and CHoCH (video 9): break candle and volume."""
+    t, level, c = ev.index, ev.level, candles[ev.index]
+    rng_avg = avg_range(candles, t, p.lookback)
+    vol_avg = _avg([x.volume for x in candles[max(0, t - p.lookback):t]])
+    rng = c.high - c.low
+    body_pct = abs(c.close - c.open) / rng if rng > 0 else 0.0
+    beyond = (level - c.close) if ev.direction == "bearish" else (c.close - level)
+    beyond_r = beyond / rng_avg if rng_avg > 0 else 0.0
+    vol_r = c.volume / vol_avg if vol_avg > 0 else 0.0
+    return [
+        QualityCheck(name="break_candle", passed=body_pct >= p.min_body_pct and beyond_r >= p.beyond_ratio,
+                     detail=f"Body {body_pct:.0%} of range, closed {beyond_r:.2f} avg ranges beyond the level."),
+        QualityCheck(name="volume", passed=vol_r >= p.volume_ratio,
+                     detail=f"Volume {vol_r:.1f}x the {p.lookback}-candle average."),
+    ]
+
+
+def assess_bos(ev: StructureEvent, candles: list[Candle], p: ChochParams, bp: "BosParams",
+               next_same: int | None) -> None:
+    """Video 10: strong vs weak BOS, then the retest entry status.
+
+    Written for a bullish BOS (a swing high closed through); a bearish BOS is the mirror.
+    `next_same` is the index of the next BOS in the same direction, if any.
+    """
+    t, level = ev.index, ev.level
+    bull = ev.direction == "bullish"
+    # Preceding pullback: from the broken swing to the extreme before the break.
+    start = ev.swing_index + 1 if t > ev.swing_index + 1 else ev.swing_index
+    leg = candles[start:t]
+    ext_i = start + (min(range(len(leg)), key=lambda k: leg[k].low) if bull
+                     else max(range(len(leg)), key=lambda k: leg[k].high))
+    pull = candles[ev.swing_index:ext_i + 1]
+    path = sum(abs(b.close - a.close) for a, b in zip(pull, pull[1:]))
+    eff = abs(pull[-1].close - pull[0].close) / path if path > 0 else 1.0
+    linger = t - ext_i - 1  # candles spent after the pullback extreme before the break
+    clean = eff >= bp.clean_efficiency and linger <= bp.max_linger
+    checks = break_checks(ev, candles, p) + [QualityCheck(
+        name="clean_pullback", passed=clean,
+        detail=(f"Pullback of {len(pull) - 1} candle(s) with efficiency {eff:.2f} "
+                f"(1 = straight line), then {linger} candle(s) at the low before the break."
+                if bull else
+                f"Pullback of {len(pull) - 1} candle(s) with efficiency {eff:.2f} "
+                f"(1 = straight line), then {linger} candle(s) at the high before the break."))]
+    ev.checks = checks
+    ev.strength_score = sum(1 for k in checks if k.passed)
+    ev.strength = "strong" if ev.strength_score >= bp.strong_score else "weak"
+
+    # Retest entry: price leaves the level, comes back to it and closes on the right side.
+    tol = p.retest_tolerance * avg_range(candles, t, p.lookback)
+    moved_away = False
+    status = "awaiting"
+    for k in range(t + 1, len(candles)):
+        x = candles[k]
+        if (x.close < level) if bull else (x.close > level):
+            ev.failed_index, status = k, "failed"
+            break
+        if next_same is not None and k >= next_same:
+            status = "no_retest"
+            break
+        near = x.low <= level + tol if bull else x.high >= level - tol
+        if moved_away and near:
+            ev.retest_index, status = k, "retest_held"
+            break
+        moved_away = moved_away or not near
+    ev.retest_status = status
 
 
 def assess_choch(ev: StructureEvent, candles: list[Candle], swings: list[Swing], p: ChochParams) -> None:
@@ -369,25 +456,14 @@ def assess_choch(ev: StructureEvent, candles: list[Candle], swings: list[Swing],
     """
     t, level = ev.index, ev.level
     bear = ev.direction == "bearish"
-    c = candles[t]
     rng_avg = avg_range(candles, t, p.lookback)
-    vol_avg = _avg([x.volume for x in candles[max(0, t - p.lookback):t]])
-    rng = c.high - c.low
-    body_pct = abs(c.close - c.open) / rng if rng > 0 else 0.0
-    beyond = (level - c.close) if bear else (c.close - level)
-    beyond_r = beyond / rng_avg if rng_avg > 0 else 0.0
-    vol_r = c.volume / vol_avg if vol_avg > 0 else 0.0
     inside = (lambda x: x.close >= level) if bear else (lambda x: x.close <= level)  # back inside the old structure
 
     after = candles[t + 1:t + 1 + p.snapback_candles]
     snap = next((t + 1 + k for k, x in enumerate(after) if inside(x)), None)
     held: bool | None = False if snap is not None else (True if len(after) == p.snapback_candles else None)
 
-    checks = [
-        QualityCheck(name="break_candle", passed=body_pct >= p.min_body_pct and beyond_r >= p.beyond_ratio,
-                     detail=f"Body {body_pct:.0%} of range, closed {beyond_r:.2f} avg ranges beyond the level."),
-        QualityCheck(name="volume", passed=vol_r >= p.volume_ratio,
-                     detail=f"Volume {vol_r:.1f}x the {p.lookback}-candle average."),
+    checks = break_checks(ev, candles, p) + [
         QualityCheck(name="trend_maturity", passed=ev.trend_bos_count >= p.mature_bos,
                      detail=f"The trend had {ev.trend_bos_count} BOS before this break."),
         QualityCheck(name="held_beyond", passed=held, detail=(
@@ -450,3 +526,21 @@ def internal_realignments(external: StructureResult, internal: StructureResult) 
                                  note=f"Internal structure closed {word}: realigned with the {ext} external trend."))
         prev = e
     return out
+
+
+def annotate_htf(result: StructureResult, htf: StructureResult, htf_candles: list[Candle], htf_step) -> None:
+    """Mark each event with the higher-timeframe trend as of the last HTF candle that had
+    closed by the event's candle (no look-ahead)."""
+    closes = [c.ts + htf_step for c in htf_candles]
+    for ev in result.events:
+        j = None
+        for k, close in enumerate(closes):
+            if close <= ev.ts:
+                j = k
+            else:
+                break
+        if j is None:
+            continue
+        ht = htf.trend_by_bar[j]
+        ev.htf_trend = ht
+        ev.htf_alignment = "htf_ranging" if ht == "ranging" else "aligned" if ht == ev.direction else "against"

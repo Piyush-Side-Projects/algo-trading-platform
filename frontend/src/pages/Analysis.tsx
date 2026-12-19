@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import StructureChart, { CONFIRMATION_TEXT, PATTERN_INFO, STRENGTH_TEXT, visibleSwings, type Layers } from "../components/StructureChart";
+import StructureChart, { CONFIRMATION_TEXT, PATTERN_INFO, RETEST_TEXT, STRENGTH_TEXT, visibleSwings, type Layers } from "../components/StructureChart";
 import { day, money } from "../format";
 import type { AnalysisParamSpecs, AnalysisResult, ParamSpec, Pattern, Quote, StructureEvent, StructureResult, SwingLevel, Trend } from "../types";
 
@@ -17,7 +17,9 @@ const DEFAULT_LAYERS: Layers = {
 };
 const CHECK_NAMES: Record<string, string> = {
   break_candle: "Break candle", volume: "Volume", trend_maturity: "Trend maturity", held_beyond: "Held beyond",
+  clean_pullback: "Clean pullback",
 };
+const ALIGN_TEXT = { aligned: "with HTF", against: "against HTF", htf_ranging: "HTF ranging" } as const;
 
 // Video 8: more than 5 or 6 swing points on one screen of Daily data means simplify.
 const MAX_DAILY_SWINGS_ON_SCREEN = 6;
@@ -38,6 +40,8 @@ export default function Analysis() {
   const [candleP, setCandleP] = useState<Record<string, number>>({});
   const [structP, setStructP] = useState<Record<string, number>>({});
   const [chochP, setChochP] = useState<Record<string, number>>({});
+  const [bosP, setBosP] = useState<Record<string, number>>({});
+  const [htf, setHtf] = useState("auto");
   const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
   const [data, setData] = useState<AnalysisResult | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -47,7 +51,7 @@ export default function Analysis() {
 
   useEffect(() => {
     api.watchlist().then((q) => { setQuotes(q); if (q.length) setSymbol(q[0].symbol); }).catch((e) => setError(e.message));
-    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); })
+    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); })
       .catch((e) => setError(e.message));
   }, []);
 
@@ -55,12 +59,12 @@ export default function Analysis() {
   useEffect(() => {
     if (!symbol || !specs) return;
     const t = setTimeout(() => {
-      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP })
+      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, htf })
         .then((d) => { setData(d); setError(""); setPinned(null); })
         .catch((e) => setError(e.message));
     }, 250);
     return () => clearTimeout(t);
-  }, [symbol, interval, bars, candleP, structP, chochP, specs]);
+  }, [symbol, interval, bars, candleP, structP, chochP, bosP, htf, specs]);
 
   const shown = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
   const onScreen = data && range
@@ -80,6 +84,13 @@ export default function Analysis() {
         <div className="seg wide">
           {INTERVALS.map((i) => <button key={i} className={i === interval ? "active" : ""} onClick={() => setInterval_(i)}>{i}</button>)}
         </div>
+        <label>Higher timeframe for alignment
+          <select value={htf} onChange={(e) => setHtf(e.target.value)}>
+            <option value="auto">Auto (next timeframe up)</option>
+            <option value="off">Off</option>
+            {["1h", "1d", "1w"].map((i) => <option key={i} value={i}>{i}</option>)}
+          </select>
+        </label>
         <label>Candles <input type="number" min={20} max={2000} value={bars} onChange={(e) => setBars(Number(e.target.value) || 250)} /></label>
 
         <h3>Show on chart</h3>
@@ -90,7 +101,7 @@ export default function Analysis() {
           ))}
         </div>
         <Check on={layers.externalEvents} set={() => toggle("externalEvents")} text="BOS and CHoCH" />
-        <Check on={layers.confirmation} set={() => toggle("confirmation")} text="CHoCH retest / confirmation" />
+        <Check on={layers.confirmation} set={() => toggle("confirmation")} text="Retests and confirmations (BOS and CHoCH)" />
         <Check on={layers.pullbacks} set={() => toggle("pullbacks")} text="Pullbacks that held (no CHoCH)" />
         <Check on={layers.internalSwings} set={() => toggle("internalSwings")} text="Internal swings" />
         <Check on={layers.internalEvents} set={() => toggle("internalEvents")} text="Internal BOS / CHoCH" />
@@ -107,9 +118,10 @@ export default function Analysis() {
 
         {specs && <>
           <ParamGroup title="Market structure" specs={specs.structure} values={structP} set={setStructP} />
-          <ParamGroup title="CHoCH quality (video 9)" specs={specs.choch} values={chochP} set={setChochP} />
+          <ParamGroup title="BOS quality (video 10, plus the shared CHoCH settings below)" specs={specs.bos} values={bosP} set={setBosP} />
+          <ParamGroup title="CHoCH quality (video 9; lookback, body, beyond, volume and retest also apply to BOS)" specs={specs.choch} values={chochP} set={setChochP} />
           <ParamGroup title="Candle thresholds" specs={specs.candle} values={candleP} set={setCandleP} />
-          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); }}>Reset to defaults</button>
+          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setHtf("auto"); }}>Reset to defaults</button>
         </>}
       </section>
 
@@ -122,12 +134,18 @@ export default function Analysis() {
               <div className="row">
                 <TrendBadge label="External" s={data.external} />
                 <TrendBadge label="Internal" s={data.internal} />
+                {data.htf_interval && data.htf_trend && (
+                  <span className={`badge ${trendTone(data.htf_trend)}`} title="Structure on the higher timeframe used for the alignment flag">
+                    HTF {data.htf_interval}: {data.htf_trend}
+                  </span>
+                )}
               </div>
             </div>
             <p className="muted small spacing">
               Spacing of highs: <b>{data.external.spacing_highs}</b> · lows: <b>{data.external.spacing_lows}</b>. {data.external.spacing_note}
             </p>
             <LastChoch s={data.external} />
+            <LastBos s={data.external} />
             {tooMany && (
               <p className="hint">
                 {onScreen} swing points on screen. Video 8: more than 5 or 6 on a Daily screen is structural fog. Show
@@ -193,7 +211,7 @@ function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pin
     ...data.realignments.filter((r) => r.index === i).map((r) => r.note),
   ], [data, i]);
   const swings = data.external.swings.filter((w) => w.index === i);
-  const chochs = data.external.events.filter((e) => e.index === i && e.kind === "CHoCH");
+  const chochs = data.external.events.filter((e) => e.index === i);
   return (
     <section className="card">
       <div className="row spread">
@@ -235,7 +253,7 @@ function EventsTable({ data, onPick }: { data: AnalysisResult; onPick: (i: numbe
       <h2>Structure events <span className="muted small">(external, newest first)</span></h2>
       {rows.length === 0 ? <p className="muted">No BOS or CHoCH yet: structure is still ranging or no swing has been closed through.</p> : (
         <table>
-          <thead><tr><th>Date</th><th>Event</th><th className="num">Level</th><th>Broken swing</th><th>Quality</th><th>Confirmation</th><th>Trend after</th></tr></thead>
+          <thead><tr><th>Date</th><th>Event</th><th className="num">Level</th><th>Broken swing</th><th>Quality</th><th>Retest / confirmation</th><th>HTF</th><th>Trend after</th></tr></thead>
           <tbody>
             {rows.map((e) => (
               <tr key={`${e.index}-${e.kind}-${e.direction}`} onClick={() => onPick(e.index)} style={{ cursor: "pointer" }}>
@@ -246,8 +264,11 @@ function EventsTable({ data, onPick }: { data: AnalysisResult; onPick: (i: numbe
                 </td>
                 <td className="num">{money(e.level)}</td>
                 <td>{day(e.swing_ts)}</td>
-                <td>{e.strength ? `${STRENGTH_TEXT[e.strength]} (${e.strength_score}/4)` : ""}</td>
-                <td className="small">{e.confirmation ? CONFIRMATION_TEXT[e.confirmation] : ""}</td>
+                <td>{e.strength ? `${STRENGTH_TEXT[e.strength]} (${e.strength_score}/${e.checks.length})` : ""}</td>
+                <td className="small">{e.confirmation ? CONFIRMATION_TEXT[e.confirmation] : e.retest_status ? RETEST_TEXT[e.retest_status] : ""}</td>
+                <td className={`small ${e.htf_alignment === "against" ? "down" : e.htf_alignment === "aligned" ? "up" : ""}`}>
+                  {e.htf_alignment ? ALIGN_TEXT[e.htf_alignment] : ""}
+                </td>
                 <td className={trendTone(e.trend_after)}>{e.trend_after}</td>
               </tr>
             ))}
@@ -273,12 +294,26 @@ function LastChoch({ s }: { s: StructureResult }) {
   );
 }
 
+function LastBos({ s }: { s: StructureResult }) {
+  const e = [...s.events].reverse().find((x) => x.kind === "BOS");
+  if (!e || !e.strength || !e.retest_status) return null;
+  return (
+    <p className="muted small spacing">
+      Last BOS: <b className={e.direction === "bullish" ? "up" : "down"}>{e.direction}</b> on {day(e.ts)} at {money(e.level)},
+      {" "}<b>{e.strength}</b> ({e.strength_score}/{e.checks.length} checks), {RETEST_TEXT[e.retest_status]}
+      {e.htf_alignment && <>, {ALIGN_TEXT[e.htf_alignment]}{e.htf_alignment === "against" && " (video 10: avoid breaks against the higher timeframe)"}</>}.
+      {e.strength === "weak" && e.retest_status === "awaiting" && " Weak BOS: wait for a retest."}
+    </p>
+  );
+}
+
 function ChochDetail({ e }: { e: StructureEvent }) {
+  const status = e.confirmation ? CONFIRMATION_TEXT[e.confirmation] : e.retest_status ? RETEST_TEXT[e.retest_status] : "";
   return (
     <div className="swinginfo">
       <p>
-        <span className={`badge ${e.direction === "bullish" ? "up" : "down"}`}>CHoCH {e.direction} · {STRENGTH_TEXT[e.strength ?? "pending"]} {e.strength_score}/4</span>
-        {" "}{e.confirmation && CONFIRMATION_TEXT[e.confirmation]}
+        <span className={`badge ${e.direction === "bullish" ? "up" : "down"}`}>{e.kind} {e.direction} · {STRENGTH_TEXT[e.strength ?? "pending"]} {e.strength_score}/{e.checks.length}</span>
+        {" "}{status}{e.htf_alignment && ` · ${ALIGN_TEXT[e.htf_alignment]}`}
       </p>
       <ul className="checklist">
         {e.checks.map((k) => (

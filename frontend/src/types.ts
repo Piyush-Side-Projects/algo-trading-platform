@@ -39,8 +39,13 @@ export interface StructureEvent {
   // CHoCH only (video 9)
   strength: ChochStrength | null; strength_score: number | null; checks: QualityCheck[];
   confirmation: ChochConfirmation | null; opposing_swing_index: number | null; retest_index: number | null;
-  confirmed_index: number | null; failed_index: number | null;
+  confirmed_index: number | null; failed_index: number | null; counted_index: number | null;
+  // BOS only (video 10)
+  retest_status: BosRetest | null;
+  // higher-timeframe alignment (both kinds)
+  htf_trend: Trend | null; htf_alignment: "aligned" | "against" | "htf_ranging" | null;
 }
+export type BosRetest = "awaiting" | "retest_held" | "failed" | "no_retest";
 export type ChochStrength = "strong" | "weak" | "sweep" | "pending";
 export type ChochConfirmation = "awaiting" | "swing_formed" | "retest_held" | "confirmed" | "failed";
 export interface QualityCheck { name: string; passed: boolean | null; detail: string }
@@ -54,5 +59,6 @@ export interface Alignment { index: number; ts: string; direction: Direction; no
 export interface AnalysisResult {
   symbol: string; interval: string; candles: Candle[]; candle_analysis: CandleAnalysis[];
   external: StructureResult; internal: StructureResult; realignments: Alignment[];
+  htf_interval: string | null; htf_trend: Trend | null;
 }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[] }

@@ -101,6 +101,20 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
 
+### BOS quality, retest entry and higher-timeframe alignment (video 10)
+
+- **Strong vs weak BOS**: three checks. Break candle and volume use the same settings as the CHoCH checks below (`min_body_pct` 0.6, `beyond_ratio` 0.25, `volume_ratio` 1.2, `lookback` 10). The new settings are:
+
+| Check / setting | Default | Meaning |
+| --- | --- | --- |
+| Clean pullback: `clean_efficiency` | 0.5 | The pullback leg (from the broken swing to the pullback low) must be orderly: net move / total close-to-close travel at least 0.5 (1 = a straight line, low = choppy) |
+| Clean pullback: `max_linger` | 5 | ...and at most 5 candles spent after the pullback low before the break (no long grind at support) |
+| `strong_score` | 2 | Checks (of 3) needed for strong |
+
+  The video also mentions pulling back to a "logical level" (order block, FVG, prior swing low). That part waits until order blocks and FVGs are built.
+- **Retest entry status** (bullish BOS; bearish is the mirror): after moving away, price comes back to within `retest_tolerance` of the broken level and closes above it, so **retest held**. A close back below the level first means **failed** (the BOS failed). If the next BOS comes first, the status is **ran without a retest**; otherwise it is **awaiting retest**. A weak BOS that is still awaiting shows "wait for a retest", per the video.
+- **Higher-timeframe alignment**: every BOS and CHoCH is flagged *with HTF*, *against HTF* or *HTF ranging*, using the structure (same rules) on the next timeframe up: 5m/15m to 1h, 1h to 1d, 1d to weekly (built from daily candles). Only HTF candles that had closed by the event count, so there's no look-ahead. You can choose the HTF or switch it off in the UI. 4H isn't used yet (NSE 4H definition still open). On simulated data each interval is generated separately, so the alignment there is only a demo.
+
 ### CHoCH quality and confirmation (video 9)
 
 - **Pullback vs CHoCH**: a candle that reaches the last HL (uptrend) or LH (downtrend), within `retest_tolerance` average ranges, but closes on the trend side is a *normal pullback*: structure intact, shown as "PB held" (switch on "Pullbacks that held"). Only a close through the level is a CHoCH.

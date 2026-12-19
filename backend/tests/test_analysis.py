@@ -1,9 +1,10 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
 from app.analysis.candles import CandleParams, Pattern, analyze_candles
-from app.analysis.structure import (ChochParams, StructureParams, analyze_structure, find_swings, internal_realignments, significance,
+from app.analysis.resample import weekly
+from app.analysis.structure import (BosParams, ChochParams, StructureParams, annotate_htf, analyze_structure, find_swings, internal_realignments, significance,
                                     spacing)
 from app.core.models import Candle
 from app.main import app
@@ -314,4 +315,73 @@ def test_analysis_api_has_choch_params():
     r = client.post("/api/analysis", json={"symbol": "INFY", "choch": {"snapback_candles": 2}})
     assert r.status_code == 200
     for e in r.json()["external"]["events"]:
-        assert (e["strength"] is not None) == (e["kind"] == "CHoCH")
+        assert e["strength"] is not None
+        assert (e["confirmation"] is not None) == (e["kind"] == "CHoCH")
+        assert (e["retest_status"] is not None) == (e["kind"] == "BOS")
+
+
+# ---------- BOS quality, retest entry and HTF alignment (video 10) ----------
+
+def test_strong_bos_with_clean_pullback_and_retest():
+    cs = from_closes(UPTREND_THEN_REVERSAL[:25], wick=0.3)
+    bos = next(e for e in analyze_structure(cs, 2).events if e.kind == "BOS")
+    assert (bos.index, bos.level) == (16, 110.3)
+    assert {k.name: k.passed for k in bos.checks} == {"break_candle": True, "volume": False, "clean_pullback": True}
+    assert bos.strength == "strong" and bos.strength_score == 2
+    assert bos.retest_status == "retest_held" and bos.retest_index == 18  # dipped back to 110.3 and held
+    cs[16] = cs[16].model_copy(update={"volume": 5000})
+    assert next(e for e in analyze_structure(cs, 2).events if e.kind == "BOS").strength_score == 3
+
+
+def test_choppy_pullback_makes_a_weak_bos():
+    grind = [111, 111.8, 110.5, 111.5, 110.8, 111.3, 110.9, 111.2, 111, 116]
+    cs = from_closes(UPTREND_THEN_REVERSAL[:18] + grind, wick=0.3)
+    bos = [e for e in analyze_structure(cs, 2).events if e.kind == "BOS"][-1]
+    assert bos.index == 27 and bos.level == 114.3
+    clean = next(k for k in bos.checks if k.name == "clean_pullback")
+    assert clean.passed is False
+    assert bos.strength == "weak"
+    assert analyze_structure(cs, 2, bos=BosParams(clean_efficiency=0, max_linger=50)).events[-1].strength == "strong"
+
+
+def test_bos_retest_failed_and_no_retest():
+    failed = from_closes(UPTREND_THEN_REVERSAL[:25] + [117, 116, 113], wick=0.3)
+    e = [e for e in analyze_structure(failed, 2).events if e.kind == "BOS"][-1]
+    assert e.index == 23 and e.retest_status == "failed" and e.failed_index == 27
+    ran = from_closes(UPTREND_THEN_REVERSAL[:25] + [117, 116, 117.5, 119, 121], wick=0.3)
+    evs = [e for e in analyze_structure(ran, 2).events if e.kind == "BOS"]
+    assert evs[1].index == 23 and evs[1].retest_status == "no_retest"  # next BOS came first
+    assert evs[-1].retest_status == "awaiting"
+
+
+def test_htf_alignment_flag_uses_closed_htf_candles_only():
+    cs = from_closes(UPTREND_THEN_REVERSAL[:25], wick=0.3)
+    r = analyze_structure(cs, 2)
+    htf = analyze_structure(cs, 2)
+    annotate_htf(r, htf, cs, timedelta(days=1))
+    bos = next(e for e in r.events if e.kind == "BOS")
+    assert bos.htf_trend == htf.trend_by_bar[bos.index - 1]  # the HTF candle at the same time hasn't closed
+    assert bos.htf_alignment == "aligned"
+    bear = analyze_structure(from_closes(list(reversed(UPTREND_THEN_REVERSAL[:25])), wick=0.3), 2)
+    annotate_htf(r, bear, cs, timedelta(days=1))
+    assert {e.htf_alignment for e in r.events if e.htf_trend == "bearish"} <= {"against"}
+
+
+def test_weekly_resample():
+    monday = datetime(2026, 1, 4, 18, 30, tzinfo=timezone.utc)  # Mon 5 Jan 2026 00:00 IST
+    daily = [Candle(ts=monday + timedelta(days=i), open=100 + i, high=101 + i, low=99 + i, close=100.5 + i, volume=10)
+             for i in range(14)]
+    w = weekly(daily)
+    assert len(w) == 2
+    assert (w[0].open, w[0].high, w[0].low, w[0].close, w[0].volume) == (100, 107, 99, 106.5, 70)
+
+
+def test_analysis_api_htf():
+    r = client.post("/api/analysis", json={"symbol": "TCS", "interval": "1d"}).json()
+    assert r["htf_interval"] == "1w" and r["htf_trend"] in {"bullish", "bearish", "ranging"}
+    assert any(e["htf_alignment"] for e in r["external"]["events"])
+    off = client.post("/api/analysis", json={"symbol": "TCS", "interval": "1h", "htf": "off"}).json()
+    assert off["htf_interval"] is None and all(e["htf_alignment"] is None for e in off["external"]["events"])
+    assert client.post("/api/analysis", json={"symbol": "TCS", "htf": "3h"}).status_code == 400
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["bos"]} == {"clean_efficiency", "max_linger", "strong_score"}
