@@ -1,5 +1,3 @@
-// Volume profile (video 14) for the candles on screen, drawn as horizontal bars on the right of the price pane.
-// Approximated from OHLCV: each candle's volume is spread evenly across its high-low range (no tick data).
 // Same method as backend/app/analysis/volume.py `volume_profile`, recomputed here as the user scrolls.
 import type {
   IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, SeriesAttachedParameter,

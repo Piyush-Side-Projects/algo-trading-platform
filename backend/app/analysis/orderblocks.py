@@ -1,11 +1,11 @@
-"""Order blocks (video 12).
+"""Order blocks.
 
 * Bullish OB: the last bearish candle before a sharp upward displacement.
   Bearish OB: the last bullish candle before a sharp downward displacement.
   The zone is that candle's full high-to-low range.
 * Displacement: up to `max_displacement_candles` consecutive candles in the move's
   direction whose net move beyond the OB candle is at least `displacement_ratio`
-  average ranges. Without it the candle is not an OB at all (video mistake 1).
+  average ranges. Without it the candle is not an OB at all.
 * Validity, three criteria (all three by default, `min_criteria`):
   1. displacement with expanding volume (leg volume >= `volume_ratio` x average);
   2. imbalance: the move left a fair value gap (app.analysis.fvg, same size filter);
@@ -71,7 +71,7 @@ class OrderBlock(BaseModel):
     fvg: tuple[float, float] | None = None  # (bottom, top) of the first gap the move left
     fvg_ids: list[int] = []  # FVGs in or overlapping the zone (OB + FVG confluence)
     status: str = "untouched"  # "untouched" | "mitigating" | "held" | "invalidated"
-    pd_location: str | None = None  # video 24: "discount" | "premium" | "straddles" vs the range when it formed
+    pd_location: str | None = None  # "discount" | "premium" | "straddles" vs the range when it formed
     pd_weight: str | None = None  # "high" (correct half, range agrees) | "medium" | "low" (wrong half)
     touch_index: int | None = None
     reaction: str | None = None  # "wick_close_away" | "engulfing" | "slow" (closed away on a later candle)
@@ -88,7 +88,7 @@ def analyze_order_blocks(candles: list[Candle], swings: list[Swing], events: lis
                          htf_trend_at: Callable[[datetime], str | None] | None = None,
                          fvgs: list[Fvg] | None = None) -> list[OrderBlock]:
     """`fvgs` should come from `analyze_fvgs` (same size filter); found with defaults if omitted.
-    Links each OB to the FVGs in or overlapping it (OB + FVG confluence, video 13)."""
+    Links each OB to the FVGs in or overlapping it (OB + FVG confluence)."""
     p = p or OrderBlockParams()
     if fvgs is None:
         fvgs = find_fvgs(candles, FvgParams())

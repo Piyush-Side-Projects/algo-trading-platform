@@ -1,7 +1,7 @@
-"""Power of 3 / AMD (video 29): accumulation, manipulation, distribution inside one higher-timeframe candle.
+"""Power of 3 / AMD: accumulation, manipulation, distribution inside one higher-timeframe candle.
 
 A strong candle is usually built in three parts: a quiet range (accumulation), a push the wrong way that takes the
-stops beyond that range (manipulation: the wick, the trap) and the real move (distribution: the body). The video
+stops beyond that range (manipulation: the wick, the trap) and the real move (distribution: the body). The source
 reads it inside a gold day with Asian / London / New York sessions. NSE has no such sessions and the user swing
 trades, so the "AMD candle" here is the parent candle of the chart:
 
@@ -46,7 +46,7 @@ class AmdParams(BaseModel):
     confirm_window: int = Field(6, ge=1, le=30, description="Candles after the manipulation in which the CHoCH and FVG must appear.")
     entry_window: int = Field(6, ge=1, le=30, description="Candles after the FVG in which the pullback entry must come.")
     stop_buffer_pct: float = Field(0.1, ge=0, le=3, description="Stop this % beyond the manipulation extreme.")
-    min_rr: float = Field(3.0, ge=0.5, le=20, description="Setups at or above this reward:risk are flagged (video: better than 1:3).")
+    min_rr: float = Field(3.0, ge=0.5, le=20, description="Setups at or above this reward:risk are flagged (typical: better than 1:3).")
     wick_min_pct: float = Field(0.2, ge=0, le=1, description="Candle read: the manipulation wick is at least this share of the range for a clean AMD candle.")
     close_zone_pct: float = Field(0.3, ge=0, le=1, description="Candle read: the close is within this share of the range from the extreme (close near the high / low).")
     avg_lookback: int = Field(20, ge=5, le=100, description="Candles for the average candle range.")
@@ -106,24 +106,8 @@ class AmdResult(BaseModel):
     parent: str | None  # "1w" | "1d" | None (not applicable)
     periods: list[AmdPeriod]
     current: AmdPeriod | None
-    plan: list[str]
-    mistakes: list[str]
 
 
-PLAN = [
-    "Before the period: set the bias from higher-timeframe structure, premium / discount and the nearest obvious liquidity.",
-    "Mark the period open (Weekly / Daily open) and the accumulation range high and low.",
-    "Wait through accumulation: don't trade inside the range.",
-    "Wait for the manipulation against your bias: a sweep below the range low / open on bullish weeks (above on bearish).",
-    "Wait for confirmation: a close back inside the range, a CHoCH and an FVG.",
-    "Enter on the pullback into the FVG, stop beyond the manipulation extreme, target the opposing liquidity.",
-]
-MISTAKES = [
-    "Trading the manipulation as the real move: selling the dip against a bullish bias makes you the liquidity.",
-    "Trading inside accumulation: small wins and losses with no directional edge.",
-    "Trading without a bias set beforehand: you can't tell a manipulation drop from a real down move.",
-    "Expecting it every period: some weeks stay in a range or the 'manipulation' turns into the real move. Keep the stop beyond the manipulation extreme and accept the small loss.",
-]
 PARENT = {"1d": "1w", "4h": "1w", "1h": "1d", "15m": "1d", "5m": "1d", "1m": "1d"}
 AUTO_ACCUM = {"1d": 2, "4h": 3, "1h": 2, "15m": 4, "5m": 6, "1m": 15}
 
@@ -200,7 +184,7 @@ def analyze_amd(candles: list[Candle], interval: str, ext: StructureResult, inte
     p = p or AmdParams()
     parent = PARENT.get(interval)
     if parent is None or not candles:
-        return AmdResult(parent=None, periods=[], current=None, plan=PLAN, mistakes=MISTAKES)
+        return AmdResult(parent=None, periods=[], current=None)
     n_acc = p.accum_candles or AUTO_ACCUM.get(interval, 2)
     groups: list[tuple[str, int, int]] = []
     for i, c in enumerate(candles):
@@ -343,39 +327,6 @@ def analyze_amd(candles: list[Candle], interval: str, ext: StructureResult, inte
                     + ("" if per.below_open else f" Entry is {'above' if bull else 'below'} the open {open_:,.2f}: lower probability."))
         out.append(per)
     cur = out[-1] if out and not out[-1].complete else None
-    return AmdResult(parent=parent, periods=out, current=cur, plan=PLAN, mistakes=MISTAKES)
+    return AmdResult(parent=parent, periods=out, current=cur)
 
 
-def amd_example(equity: float = 1_000_000, risk_pct: float = 1.0, max_position_pct: float = 50) -> dict:
-    """The video's gold day, then the same lesson on an NSE stock's Weekly candle (Daily chart, delivery, INR).
-    NSE prices = ₹1,500 + (gold − 4,120) × 2.5, so the R is unchanged (3.3R) and 1R fits the position cap."""
-    one_r = equity * risk_pct / 100
-    entry, stop, target = 1492.5, 1452.5, 1625.0
-    risk = entry - stop
-    shares = min(int(one_r // risk), int(equity * max_position_pct / 100 // entry))
-    rr = round((target - entry) / risk, 2)
-    return {
-        "original": {"market": "Gold (XAUUSD), one day, 15m entries, points",
-                     "story": ["Higher timeframe bullish; 4H pulled back into discount; untouched previous day's high at 4,170.",
-                               "Accumulation: the day opens at 4,120; the Asian session ranges 4,112–4,126.",
-                               "Manipulation: at the London open price drops below the Asian low to 4,104, below the daily open.",
-                               "Confirmation: the 15m candle closes back inside at 4,114; strong bullish displacement, a 15m CHoCH and an FVG 4,115–4,119.",
-                               "Buy the pullback into the FVG at 4,117, stop 4,101 (16 points), target 4,170 (53 points) = 3.3R.",
-                               "Price runs past 4,170; the day closes at 4,165: a clean lower wick and a strong bullish body."],
-                     "entry": 4117, "stop": 4101, "target": 4170, "rr": round(53 / 16, 2)},
-        "nse": {"market": "NSE stock, Weekly candle read on the Daily chart, cash delivery (long only)",
-                "why_changed": ("NSE has no Asian / London / New York sessions and you swing trade, so the AMD candle is the week: "
-                                "Monday–Tuesday is the accumulation, a midweek dip is the manipulation, the rest of the week the distribution."),
-                "steps": ["Before the week: Weekly trend up, the stock has pulled back into discount, and last week's high at ₹1,625 is untouched (buy stops above it). Bias: bullish.",
-                          "Monday opens at ₹1,500: draw the weekly open line.",
-                          "Monday–Tuesday: a quiet range between ₹1,480 and ₹1,515 (accumulation). Don't trade inside it.",
-                          "Wednesday: weak global cues push it down to ₹1,460, below the range low and the weekly open, taking stops (manipulation). Don't sell this.",
-                          "Wednesday closes back inside the range at ₹1,485 with a long lower wick; Thursday rallies hard: a CHoCH up and a bullish FVG at ₹1,487.50–1,497.50.",
-                          f"Buy the pullback into the FVG at ₹1,492.50 (still below the weekly open). Stop ₹1,452.50, just under the ₹1,460 low. Risk ₹40 a share, {shares} shares.",
-                          f"Target last week's high ₹1,625: ₹132.50 = {rr}R. Friday trades through it; the week closes at ₹1,612.50, a clean lower wick and a strong body."],
-                "entry": entry, "stop": stop, "target": target, "rr": rr, "shares": shares, "position": shares * entry,
-                "risk_rupees": shares * risk, "win_rupees": round(shares * (target - entry), 2)},
-        "candle": {"open": 1500.0, "low": 1460.0, "high": 1630.0, "close": 1612.5,
-                   "read": "Open ₹1,500 → low ₹1,460 (the wick, the trap) → high ₹1,630 → close ₹1,612.50 (the body, the real move)."},
-        "one_r": one_r,
-    }

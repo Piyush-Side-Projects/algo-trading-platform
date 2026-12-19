@@ -1,32 +1,22 @@
-// Trading cockpit: 44px top bar, scanner rail (260px), center workspace, trade panel (320px). See DESIGN.md.
-import { Suspense, lazy, useEffect, useState } from "react";
-import { BarChart3, BookOpenCheck, Brain, CandlestickChart, FlaskConical, Layers3, ListChecks, Receipt, Scale } from "lucide-react";
+// Trading cockpit: 44px top bar, positions + scanner rail (260px), center workspace, call panel (320px). See DESIGN.md.
+import { useEffect, useState } from "react";
+import { BookOpenCheck, CandlestickChart, NotebookPen, Wallet } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { DeskProvider, useDesk } from "./terminal/desk";
 import TopBar from "./terminal/TopBar";
 import ScannerRail from "./terminal/ScannerRail";
 import ChartWorkspace from "./terminal/ChartWorkspace";
-import TradePanel, { type View } from "./terminal/TradePanel";
+import TradePanel from "./terminal/TradePanel";
+import KiteView from "./terminal/KiteView";
+import JournalView from "./terminal/JournalView";
+import CheckInDialog from "./terminal/CheckInDialog";
 
-// The deeper tools load on first open, so the cockpit itself starts fast.
-const Analysis = lazy(() => import("./pages/Analysis"));
-const Mtf = lazy(() => import("./pages/Mtf"));
-const Backtest = lazy(() => import("./pages/Backtest"));
-const Orders = lazy(() => import("./pages/Orders"));
-const Risk = lazy(() => import("./pages/Risk"));
-const TradeManagement = lazy(() => import("./pages/TradeManagement"));
-const Psychology = lazy(() => import("./pages/Psychology"));
-
-const VIEWS: { key: View; label: string; short?: string; icon: typeof BarChart3 }[] = [
+type View = "chart" | "kite" | "journal";
+const VIEWS: { key: View; label: string; icon: typeof CandlestickChart }[] = [
   { key: "chart", label: "Chart", icon: CandlestickChart },
-  { key: "lab", label: "Chart lab", icon: FlaskConical },
-  { key: "mtf", label: "Multi-timeframe", short: "MTF", icon: Layers3 },
-  { key: "backtest", label: "Backtest", icon: BarChart3 },
-  { key: "risk", label: "Risk", icon: Scale },
-  { key: "manage", label: "Trade management", short: "Manage", icon: ListChecks },
-  { key: "psych", label: "Psychology", icon: Brain },
-  { key: "orders", label: "Orders", icon: Receipt },
+  { key: "kite", label: "Kite account", icon: Wallet },
+  { key: "journal", label: "Journal", icon: NotebookPen },
 ];
 
 // Breakpoints match DESIGN.md: right panel becomes a drawer below 1280px, the scanner below 900px.
@@ -59,12 +49,11 @@ function Cockpit() {
   const mid = useMinWidth(900);
   const [leftDrawer, setLeftDrawer] = useState(false);
   const [rightDrawer, setRightDrawer] = useState(false);
-  // On iPad widths the scanner stays docked only beside the chart; the deeper tools get the full width.
+  // On iPad widths the rail stays docked only beside the chart; the account and journal views get the full width.
   const leftDocked = mid && (wide || view === "chart"), rightDocked = wide;
 
-  const open = (v: View) => { setView(v); if (!rightDocked) setRightDrawer(false); };
-  // Gate, tilt and plans change in the workspace views; refresh them when going back to the chart.
-  useEffect(() => { if (view === "chart") refreshAccount(); }, [view, refreshAccount]);
+  // Gate, tilt, positions and calls: refresh whenever the view changes.
+  useEffect(() => { refreshAccount(); }, [view, refreshAccount]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setLeftDrawer(false); setRightDrawer(false); } };
     window.addEventListener("keydown", esc);
@@ -86,12 +75,12 @@ function Cockpit() {
 
         <main className="flex min-w-0 flex-1 flex-col">
           <nav aria-label="Workspace" className="flex h-9 shrink-0 items-stretch overflow-x-auto border-b border-hairline bg-panel">
-            {VIEWS.map(({ key, label, short, icon: Icon }) => (
+            {VIEWS.map(({ key, label, icon: Icon }) => (
               <button key={key} type="button" onClick={() => { setView(key); setLeftDrawer(false); }} aria-current={view === key ? "page" : undefined}
                 className={cn("relative flex shrink-0 items-center gap-1.5 px-2.5 text-[12px] min-[1100px]:px-3 text-fg-2 transition-colors hover:text-fg",
                   view === key && "text-fg after:absolute after:inset-x-2 after:bottom-0 after:h-px after:bg-cta")}>
                 <Icon size={14} strokeWidth={1.5} className="hidden min-[1100px]:block" />
-                {short ? <><span className="min-[1100px]:hidden">{short}</span><span className="hidden min-[1100px]:inline">{label}</span></> : label}
+                {label}
               </button>
             ))}
           </nav>
@@ -102,25 +91,13 @@ function Cockpit() {
             </div>
           )}
           <div className="min-h-0 flex-1">
-            {view === "chart" ? <ChartWorkspace /> : (
-              <div className="view h-full overflow-auto">
-                <Suspense fallback={<p className="text-fg-3">Loading…</p>}>
-                {view === "lab" && <Analysis />}
-                {view === "mtf" && <Mtf />}
-                {view === "backtest" && <Backtest />}
-                {view === "risk" && <Risk />}
-                {view === "manage" && <TradeManagement />}
-                {view === "psych" && <Psychology />}
-                {view === "orders" && <Orders />}
-                </Suspense>
-              </div>
-            )}
+            {view === "chart" ? <ChartWorkspace /> : view === "kite" ? <KiteView /> : <JournalView />}
           </div>
         </main>
 
         {(rightDocked || rightDrawer) && (
           <div className={cn("w-[320px] shrink-0 border-l border-hairline", !rightDocked && "absolute inset-y-0 right-0 z-30")}>
-            <TradePanel onOpen={open} />
+            <TradePanel />
           </div>
         )}
 
@@ -129,6 +106,7 @@ function Cockpit() {
             onClick={() => { setLeftDrawer(false); setRightDrawer(false); }} />
         )}
       </div>
+      <CheckInDialog />
     </div>
   );
 }

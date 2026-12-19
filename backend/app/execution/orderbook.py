@@ -1,18 +1,16 @@
-"""Order book model and slippage walk (video 27).
+"""Order book model and slippage walk.
 
 The chart shows the last traded price. What a market order pays depends on the resting orders on the other side
 right now: a buy crosses the spread and eats asks level by level until it is filled. Candles alone carry no
-depth, so depth is an optional input (`DepthProvider`): `NoDepth` (default, nothing assumed), `SimulatedDepth`
-(demo ladder around the last price) or, later, a broker feed such as Kite's 5-level market depth.
+depth, so depth is an optional input (`DepthProvider`): `NoDepth` (default, nothing assumed) or, later,
+a broker feed such as Kite's 5-level market depth.
 """
 from __future__ import annotations
 
-import random
-from datetime import datetime, timezone
+from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from app.data.base import MarketDataProvider
 
 
 class Level(BaseModel):
@@ -100,24 +98,3 @@ class NoDepth(DepthProvider):
     name = "none"
 
 
-class SimulatedDepth(DepthProvider):
-    """Demo ladder around the last price: NSE tick 0.05, a few ticks of spread on a liquid stock, wider and
-    thinner when `thin` (auction edges, event days). Not real depth."""
-    name = "simulated"
-
-    def __init__(self, data: MarketDataProvider, levels: int = 5, seed: int = 7) -> None:
-        self._data, self._levels, self._seed = data, levels, seed
-
-    def depth(self, symbol: str, thin: bool = False) -> OrderBook | None:
-        last = self._data.quote(symbol).ltp
-        rnd = random.Random(f"{symbol}-{self._seed}-{thin}")
-        tick = 0.05
-        last = round(round(last / tick) * tick, 2)
-        half = max(1, round(last * (0.0004 if thin else 0.0001) / tick))  # ~0.02% spread normally, ~0.08% thin
-        step = max(1, round(last * (0.0006 if thin else 0.0001) / tick))
-        base_qty = 150 if thin else 1500
-        bids, asks = [], []
-        for k in range(self._levels):
-            bids.append(Level(price=round(last - (half + k * step) * tick, 2), qty=int(base_qty * rnd.uniform(0.5, 1.5))))
-            asks.append(Level(price=round(last + (half + k * step) * tick, 2), qty=int(base_qty * rnd.uniform(0.5, 1.5))))
-        return OrderBook(symbol=symbol, ts=datetime.now(timezone.utc), last=last, bids=bids, asks=asks, source="simulated")

@@ -1,16 +1,16 @@
-"""Video 29: Power of 3 / AMD on the weekly candle."""
+"""Power of 3 / AMD on the weekly candle."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 
 from fastapi.testclient import TestClient
 
-from app.analysis.power_of_three import AmdParams, amd_example, analyze_amd, read_candle
-from app.broker.demo import DemoBroker
+from app.analysis.power_of_three import AmdParams, analyze_amd, read_candle
 from app.core.models import Candle, OrderRequest, Side
 from app.data.simulated import SimulatedDataProvider
 from app.main import app
 from app.risk.gate import RiskGate
 from app.risk.management import TargetLeg, TradePlan
+from tests.helpers import submit
 
 T0 = datetime(2026, 3, 2, 3, 45, tzinfo=timezone.utc)  # Monday 9:15 IST
 
@@ -60,24 +60,18 @@ def test_candle_read_bearish_and_no_parent_for_weekly():
     assert analyze_amd([], "1w", None, None, [], [], None, None).parent is None
 
 
-def test_example_original_and_nse():
-    e = amd_example()
-    assert e["original"]["rr"] == 3.31 and e["nse"]["rr"] == 3.31
-    assert e["nse"]["shares"] == 250 and e["nse"]["position"] <= 500_000 and e["nse"]["win_rupees"] == 33125
-
-
 def test_gate_amd_rule():
     d = SimulatedDataProvider()
-    g = RiskGate(DemoBroker(d, 1_000_000), d)
+    g = RiskGate(d)
     ltp = d.quote("SBIN").ltp
     base = dict(symbol="SBIN", entry=ltp, stop=round(ltp * 0.97, 2), targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)],
                 setup_grade="B", checklist_done=True)
     above = g.create_plan(TradePlan(period_open=round(ltp * 0.99, 2), **base))
-    o = g.place_order(OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=above.id))
+    o = submit(g, OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=above.id))
     assert o.status.value == "REJECTED" and "period open" in o.message
     g.cancel_plan(above.id)
     tight = g.create_plan(TradePlan(period_open=round(ltp * 1.01, 2), manipulation_low=round(ltp * 0.98, 2), **base))
-    assert g.place_order(OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=tight.id)).status.value == "FILLED"
+    assert submit(g, OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=tight.id)).status.value == "FILLED"
 
 
 def test_api():
@@ -85,10 +79,9 @@ def test_api():
     for iv in ("1d", "4h", "1h"):
         j = c.post("/api/analysis", json={"symbol": "SBIN", "interval": iv}).json()
         a = j["amd"]
-        assert a["parent"] == ("1d" if iv == "1h" else "1w") and len(a["plan"]) == 6 and len(a["mistakes"]) == 4
+        assert a["parent"] == ("1d" if iv == "1h" else "1w")
         for p in a["periods"]:
             if p["state"] == "entry":
                 assert p["entry_index"] > p["manipulation_index"]  # never the manipulation move itself
                 assert (p["stop"] < p["manipulation_extreme"]) if p["bias"] == "bullish" else (p["stop"] > p["manipulation_extreme"])
     assert any(s["name"] == "bias_votes" for s in c.get("/api/analysis/params").json()["amd"])
-    assert c.get("/api/risk/location").json()["amd"]["nse"]["rr"] == 3.31

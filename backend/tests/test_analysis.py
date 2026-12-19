@@ -215,7 +215,7 @@ def test_analysis_api_rejects_bad_params():
     assert client.post("/api/analysis", json={"symbol": "TCS", "interval": "7m"}).status_code == 400
 
 
-# ---------- swing significance (video 8) ----------
+# ---------- swing significance ----------
 
 def test_significance_levels():
     assert [significance(n) for n in (1, 2, 3, 4, 5, 10)] == ["minor", "minor", "intermediate", "intermediate", "major", "major"]
@@ -267,7 +267,7 @@ def test_spacing_note_in_result():
     assert r.spacing_note
 
 
-# ---------- CHoCH quality and confirmation (video 9) ----------
+# ---------- CHoCH quality and confirmation ----------
 
 # Uptrend with two BOS, a pullback that holds the last HL (107.7), then a full-bodied high-volume
 # close through it, a bounce back up to the level that fails (retest), and a lower high.
@@ -331,7 +331,7 @@ def test_analysis_api_has_choch_params():
         assert (e["retest_status"] is not None) == (e["kind"] == "BOS")
 
 
-# ---------- BOS quality, retest entry and HTF alignment (video 10) ----------
+# ---------- BOS quality, retest entry and HTF alignment ----------
 
 def test_strong_bos_with_clean_pullback_and_retest():
     cs = from_closes(UPTREND_THEN_REVERSAL[:25], wick=0.3)
@@ -398,7 +398,7 @@ def test_analysis_api_htf():
     assert {p["name"] for p in specs["bos"]} == {"clean_efficiency", "max_linger", "strong_score"}
 
 
-# ---------- liquidity pools and sweeps (video 11) ----------
+# ---------- liquidity pools and sweeps ----------
 
 def ladder(highs, sweep_at=None, sweep=None):
     """Tight candles: high as given, open 1.5 below, close 1 below, low 2 below."""
@@ -478,7 +478,7 @@ def test_analysis_api_liquidity():
     assert {p["name"] for p in specs["liquidity"]} >= {"equal_tolerance_pct", "sweep_wick_pct", "round_step"}
 
 
-# ---------- order blocks (video 12) ----------
+# ---------- order blocks ----------
 
 def ob_candles(touch=None, after=None, leg_volume=3000):
     """Flat base, a bearish OB candle (index 10, zone 99.2-100.8), a two-candle bullish
@@ -553,7 +553,7 @@ def test_analysis_api_order_blocks():
     assert {p["name"] for p in specs["order_blocks"]} >= {"displacement_ratio", "volume_ratio", "min_criteria"}
 
 
-# ---------- fair value gaps (video 13) ----------
+# ---------- fair value gaps ----------
 
 def gap_at(gaps, index):
     return next(g for g in gaps if g.index == index)
@@ -614,7 +614,7 @@ def test_analysis_api_fvgs():
     assert {p["name"] for p in specs["fvg"]} >= {"min_size_ratio", "displacement_ratio", "min_timeframe_minutes"}
 
 
-# ---------- volume (video 14) ----------
+# ---------- volume ----------
 
 from app.analysis.volume import (VolumeParams, analyze_volume, classify_candles, tag_event, tag_fvg, tag_sweep,
                                  volume_profile)
@@ -705,7 +705,7 @@ def test_analysis_api_volume():
     assert {p["name"] for p in specs["volume"]} >= {"lookback", "high_ratio", "low_ratio", "hvn_ratio", "lvn_ratio"}
 
 
-# ---------- sessions (video 15, NSE) ----------
+# ---------- sessions ----------
 
 from app.analysis.sessions import IST, SessionParams, analyze_sessions, day_ranges, segment_of, segments
 from app.analysis.structure import Swing
@@ -782,7 +782,7 @@ def test_sessions_only_intraday_and_api():
     assert {p["name"] for p in specs["sessions"]} >= {"opening_range_minutes", "setup_until", "min_rr", "lull_start"}
 
 
-# ---------- multi-timeframe (video 16) ----------
+# ---------- multi-timeframe ----------
 
 from app.analysis.mtf import MtfParams, Zone, find_setups, ratio_check, resample
 from app.analysis.pipeline import AnalysisRequest, build_analysis
@@ -872,26 +872,7 @@ def test_zone_closed_through_or_not_reached_gives_no_entry():
     assert find_setups(lo, lc, h, hc, m, mc, tight, MtfParams()) == []
 
 
-def test_mtf_api_presets_and_validation():
-    r = client.post("/api/mtf", json={"symbol": "TCS", "preset": "intraday", "lower": "15m", "bars": 200}).json()
-    assert r["tiers"] == ["1d", "4h", "15m"] and "two session blocks" in r["four_hour_note"]
-    assert len(r["lower"]["candles"]) == 200 and len(r["ratios"]) == 2
-    assert all(s["status"] in ("taken", "skipped") and 0 <= s["score"] <= 3 for s in r["setups"])
-    sw = client.post("/api/mtf", json={"symbol": "TCS", "preset": "swing"}).json()
-    assert sw["tiers"] == ["1w", "1d", "4h"] and sw["ratios"][0]["ratio"] == 5
-    assert client.post("/api/mtf", json={"symbol": "TCS", "preset": "scalp", "lower": "1h"}).status_code == 400
-    assert client.post("/api/mtf", json={"symbol": "TCS", "preset": "custom", "tiers": ["1h", "1d", "15m"]}).status_code == 400
-    c = client.post("/api/mtf", json={"symbol": "TCS", "preset": "custom", "tiers": ["1d", "1h", "15m"]}).json()
-    assert c["four_hour_note"] == "" and c["ratios"][1]["ok"]
-    assert {p["name"] for p in client.get("/api/analysis/params").json()["mtf"]} >= {"four_hour_split", "min_rr", "confirm_window"}
-
-
-def test_mtf_defaults_to_swing():
-    r = client.post("/api/mtf", json={"symbol": "INFY"}).json()
-    assert r["preset"] == "swing" and r["tiers"] == ["1w", "1d", "4h"]
-
-
-# ---------- order flow (video 17) ----------
+# ---------- order flow ----------
 
 from app.analysis.orderblocks import OrderBlock
 from app.analysis.orderflow import OrderFlowParams, analyze_order_flow, find_absorptions, key_levels, read_candles
@@ -964,7 +945,7 @@ def test_analysis_api_order_flow_and_4h():
     assert {p["name"] for p in specs["order_flow"]} >= {"absorption_min_candles", "level_tolerance", "tiny_wick_pct"}
 
 
-# ---------- supply and demand zones (video 18) ----------
+# ---------- supply and demand zones ----------
 
 from app.analysis.supplydemand import SupplyDemandParams, analyze_supply_demand, find_zones
 
@@ -1021,7 +1002,7 @@ def test_analysis_api_supply_demand():
     assert {p["name"] for p in client.get("/api/analysis/params").json()["supply_demand"]} >= {"displacement_ratio", "weakened_visits"}
 
 
-# ---------- confluence (video 19) ----------
+# ---------- confluence ----------
 
 from app.analysis.confluence import ConfluenceParams, score_setup
 from app.analysis.liquidity import LiquidityResult, Sweep

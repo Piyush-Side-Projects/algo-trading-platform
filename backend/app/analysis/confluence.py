@@ -1,7 +1,7 @@
-"""Confluence scoring (video 19): stack independent evidence on one setup at a zone.
+"""Confluence scoring: stack independent evidence on one setup at a zone.
 
-Candidates are confirmed tests of a zone: supply/demand zones (video 18), valid order blocks (video 12) and
-fair value gaps (video 13). Each is scored on the video's five core factors, one per independent framework:
+Candidates are confirmed tests of a zone: supply/demand zones, valid order blocks and
+fair value gaps. Each is scored on the five core factors, one per independent framework:
 
   1. Structure  - higher-timeframe trend vs the trade direction.
   2. Level      - is the zone itself significant (quality S/D zone, valid OB, strong or high-volume FVG)?
@@ -9,7 +9,7 @@ fair value gaps (video 13). Each is scored on the video's five core factors, one
   4. Time       - NSE opening or closing hour, for intraday entries only; not applicable on 4H / Daily.
   5. Reaction   - a confirmation candle that actually closed in the trade direction with a real body.
 
-Independence: the 8-factor checklist from the video is shown too, but its items are grouped into those five
+Independence: the 8-factor checklist from the source is shown too, but its items are grouped into those five
 frameworks and each framework counts at most once. The nested order block and discount/premium pricing are
 part of the Level framework (same zone and swing data); the LTF CHoCH/BOS and the rejection close are both
 the Reaction framework (same candles); a zone born from a BOS displacement is Structure on the chart itself,
@@ -42,16 +42,16 @@ INTRADAY_MAX_MINUTES = 60  # entries on 1H and below get the session factor; 4H 
 
 
 class ConfluenceParams(BaseModel):
-    min_factors: int = Field(3, ge=1, le=5, description="Independent factors needed for meaningful confluence (video: 3).")
+    min_factors: int = Field(3, ge=1, le=5, description="Independent factors needed for meaningful confluence (typical: 3).")
     sweep_lookback: int = Field(10, ge=1, le=100, description="Candles before the entry in which a sweep counts as 'before the zone'.")
     bos_window: int = Field(5, ge=0, le=50, description="8-factor item 2: a BOS within this many candles of the zone's departure.")
     weak_body_pct: float = Field(0.4, ge=0, le=1, description="Weak reaction: the confirming candle's body is below this share of its range.")
     stale_visit: int = Field(2, ge=2, le=10, description="A setup on this visit or later counts as a tested / stale zone.")
-    min_rr: float = Field(3.0, ge=0.5, le=20, description="Risk:reward at or above this is flagged (video: 1:3 or better).")
+    min_rr: float = Field(3.0, ge=0.5, le=20, description="Risk:reward at or above this is flagged (typical: 1:3 or better).")
     stop_buffer_pct: float = Field(0.05, ge=0, le=2, description="Stop this % beyond the whole zone and the sweep wick.")
     include_obs: int = Field(1, ge=0, le=1, description="1 = score confirmed order block tests too, not only supply/demand zones.")
     include_fvgs: int = Field(1, ge=0, le=1, description="1 = score confirmed fair value gap tests too.")
-    include_breakers: int = Field(1, ge=0, le=1, description="1 = score breaker / mitigation block returns too (video 26).")
+    include_breakers: int = Field(1, ge=0, le=1, description="1 = score breaker / mitigation block returns too.")
 
 
 class Factor(BaseModel):
@@ -73,7 +73,7 @@ class ConfluenceSetup(BaseModel):
     factors: list[Factor]
     met: int  # independent factors met
     applicable: int
-    checklist: list[QualityCheck]  # the video's 8-factor example (mirrored for bearish); n/a = passed None
+    checklist: list[QualityCheck]  # the 8-factor example (mirrored for bearish); n/a = passed None
     reducers: list[str]
     grade: str  # "A" | "B" | "C" | "D"
     verdict: str  # "meaningful confluence" | "cut size or pass"
@@ -87,19 +87,19 @@ class ConfluenceSetup(BaseModel):
     outcome_index: int | None = None
     result_r: float | None = None
     note: str = ""
-    # video 24: where the zone sits in the impulse range live at the entry
+    # where the zone sits in the impulse range live at the entry
     location: str | None = None  # "discount" | "premium" | "straddles"
     range_low: float | None = None
     range_high: float | None = None
     equilibrium: float | None = None
     position_pct: float | None = None  # entry as % of the range (0 = low, 100 = high)
-    pd_checklist: list[QualityCheck] = []  # the video's 5 questions
-    inducement_level: float | None = None  # video 25: inducement swept before the zone, or the bait the zone sits on
+    pd_checklist: list[QualityCheck] = []  # the 5 questions
+    inducement_level: float | None = None  # inducement swept before the zone, or the bait the zone sits on
     inducement_swept: bool | None = None  # True = swept before entry, False = the zone is the bait, None = none found
-    break_verdict: str | None = None  # video 28: latest key-level break before the entry: sweep / breakout / mixed
+    break_verdict: str | None = None  # latest key-level break before the entry: sweep / breakout / mixed
     break_level: float | None = None
-    amd_note: str | None = None  # video 29: entry vs the week / day open when the AMD bias agrees
-    ote_note: str | None = None  # video 30: where the entry sits in the latest qualifying leg's 62-79% zone (note only)
+    amd_note: str | None = None  # entry vs the week / day open when the AMD bias agrees
+    ote_note: str | None = None  # where the entry sits in the latest qualifying leg's 62-79% zone (note only)
 
 
 class WorkflowStep(BaseModel):
@@ -130,7 +130,7 @@ def _pseudo_zones(candles: list[Candle], obs: list[OrderBlock], fvgs: list[Fvg],
                               base_end=g.index, departure_end=g.known_index, known_index=g.known_index, ts=g.start_ts,
                               base_candles=1, move_ratio=g.size_ratio, checks=[], score=g.strength_score,
                               quality="high" if g.strength == "strong" else "low"))
-    if p.include_breakers:  # video 26: failed order blocks that flipped sides
+    if p.include_breakers:  # failed order blocks that flipped sides
         for b in breakers or []:
             out.append(SdZone(id=b.id, kind="BB" if b.kind == "breaker" else "MB", direction=b.direction, top=b.top, bottom=b.bottom,
                               base_start=b.ob_index, base_end=b.ob_index, departure_end=b.break_index, known_index=b.known_index,
@@ -204,7 +204,7 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
         why = f"FVG {'strong' if g and g.strength == 'strong' else 'weak'}{', high-volume displacement' if hv else ''}"
     f2 = Factor(key="level", status="met" if sig else "not_met", detail=why.capitalize() + ".")
     # 3. Liquidity: a sweep in the trade direction before the entry.
-    # Video 28: breaks of key levels judged on the five signs, as known at the entry (verdict final by then).
+    # breaks of key levels judged on the five signs, as known at the entry (verdict final by then).
     recent = [b for b in (breaks or []) if e - p.sweep_lookback <= b.index and b.known_index <= e]
     accepted = {b.pool_id for b in recent if b.verdict == "breakout"}
     sw = [x for x in liquidity.sweeps if x.direction == z.direction and e - p.sweep_lookback <= x.index <= e
@@ -213,7 +213,7 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
     swept_brk = [b for b in recent if b.verdict == "sweep" and b.side == ("down" if bull else "up")]
     if not sw and swept_brk:
         sw = [x for x in liquidity.sweeps if x.pool_id == swept_brk[-1].pool_id] or []
-    # Video 25: a swept inducement in front of the zone is the same framework (a liquidity grab), not a new factor.
+    # a swept inducement in front of the zone is the same framework (a liquidity grab), not a new factor.
     idm = [i for i in (inducements or []) if i.labelled and i.direction == z.direction and i.swept_index is not None
            and e - 3 * p.sweep_lookback <= i.swept_index <= e and ((i.level > z.top) if bull else (i.level < z.bottom))]
     f3 = Factor(key="liquidity", status="met" if sw or idm or swept_brk else "not_met",
@@ -236,10 +236,10 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
     met = sum(f.status == "met" for f in factors)
     applicable = sum(f.status != "n/a" for f in factors)
 
-    # The video's 8-factor checklist, mirrored for bearish.
+    # The 8-factor checklist, mirrored for bearish.
     bos = [ev for ev in ext.events if ev.kind == "BOS" and ev.direction == z.direction
            and z.base_end <= ev.index <= z.departure_end + p.bos_window]
-    # Discount / premium (video 24): the impulse range that broke structure, as known at the entry candle.
+    # Discount / premium: the impulse range that broke structure, as known at the entry candle.
     pdp = pdp or PdParams()
     prng = location_at(candles, pd_ranges, e, pdp.equilibrium_pct) if pd_ranges is not None else None
     loc = None
@@ -285,7 +285,7 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
         reducers.append(f"Low-volume period ({'midday lull, ' if seg == 'lull' and interval_minutes <= INTRADAY_MAX_MINUTES else ''}volume {vr:.1f}x average).")
     if not strong_react:
         reducers.append("Weak or ambiguous reaction.")
-    # Video 25: the zone itself looks like inducement (bait) when it holds a labelled inducement level with a
+    # the zone itself looks like inducement (bait) when it holds a labelled inducement level with a
     # better untouched zone beyond it.
     bait = [i for i in (inducements or []) if i.labelled and i.direction == z.direction and i.confirmed_index <= e
             and z.bottom <= i.level <= z.top]
@@ -299,7 +299,7 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
         reducers.append(f"Price was accepted {'below' if bull else 'above'} {against[-1].level:,.2f} (real break): don't fade it.")
     if z.kind == "MB":
         reducers.append("Mitigation block (no sweep before the break): lower confidence, half size.")
-    # Video 29: AMD on the parent candle (week / day). The sweep and FVG already count elsewhere, so only reducers:
+    # AMD on the parent candle (week / day). The sweep and FVG already count elsewhere, so only reducers:
     # buying inside the accumulation range, or on the wrong side of the period open while its bias agrees.
     per = next((a for a in (amd_periods or []) if a.start_index <= e <= a.end_index), None)
     amd_note = None
@@ -307,14 +307,14 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
         if e > per.accum_end and per.accum_low <= c.close <= per.accum_high and per.manipulation_index is None:
             reducers.append(f"Inside the accumulation range {per.accum_low:,.2f}–{per.accum_high:,.2f} before any manipulation: no edge.")
         wrong_side = c.close > per.open if bull else c.close < per.open
-        amd_note = (f"{'Above' if bull else 'Below'} the period open {per.open:,.2f}: lower probability (video 29)." if wrong_side
-                    else f"{'Below' if bull else 'Above'} the period open {per.open:,.2f}, in the manipulation zone (video 29).")
+        amd_note = (f"{'Above' if bull else 'Below'} the period open {per.open:,.2f}: lower probability." if wrong_side
+                    else f"{'Below' if bull else 'Above'} the period open {per.open:,.2f}, in the manipulation zone.")
     wrong = "premium" if bull else "discount"
     if prng and pdp.wrong_half_reducer and loc == wrong:
         reducers.append(f"Zone in {wrong} of the range ({'buying expensive' if bull else 'selling cheap'}).")
     grade = ("A" if met >= 4 and not reducers else "B" if met >= p.min_factors and len(reducers) <= 1
              else "C" if met >= 2 and len(reducers) <= 1 else "D")
-    in_wrong_half = bool(prng and pdp.wrong_half_reducer and loc == wrong)  # video 24: wrong half = wait
+    in_wrong_half = bool(prng and pdp.wrong_half_reducer and loc == wrong)  # wrong half = wait
     verdict = ("meaningful confluence" if met >= p.min_factors and len(reducers) <= 1 and ht != opp and not in_wrong_half
                else "cut size or pass")
 
@@ -349,15 +349,15 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
     if recent:
         out.break_verdict, out.break_level = recent[-1].verdict, recent[-1].level
     out.amd_note = amd_note
-    # Video 30: OTE is a refinement of the same level and sweep already counted, so it is a note, never a factor.
+    # OTE is a refinement of the same level and sweep already counted, so it is a note, never a factor.
     leg = next((o for o in reversed(ote_setups or []) if o.direction == z.direction and o.known_index <= e
                 and e <= o.known_index + 30 and o.state not in ("against_bias", "forming")), None)
     if leg is not None:
         span = leg.extreme - leg.origin
         pct = (leg.extreme - c.close) / span * 100 if span else 0
         out.ote_note = (f"Entry at {pct:.0f}% of the leg {leg.origin:,.2f} → {leg.extreme:,.2f}: "
-                        + ("inside the 62–79% OTE zone (video 30)." if leg.zone[0] <= c.close <= leg.zone[1]
-                           else "outside the OTE zone (video 30)."))
+                        + ("inside the 62–79% OTE zone." if leg.zone[0] <= c.close <= leg.zone[1]
+                           else "outside the OTE zone."))
     out.pd_checklist = [
         QualityCheck(name="trend", passed=ht == z.direction if ht in ("bullish", "bearish") else None,
                      detail=f"Higher timeframe {ht or 'unknown'}; chart trend {ext.trend_by_bar[e]}."),

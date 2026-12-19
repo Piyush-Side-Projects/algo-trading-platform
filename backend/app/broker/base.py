@@ -1,31 +1,100 @@
-"""Broker interface. A live broker adapter would implement this same contract.
+"""Read-only broker account. Trades are placed by hand on Kite; the app only reads what happened.
 
-There is deliberately NO live implementation in this repo yet. A Kite adapter goes in app/broker/kite.py,
-implementing this contract; get_broker() wraps every broker in the RiskGate (app/risk/gate.py), so the
-video 20 checks apply to it unchanged.
+`BrokerAccount` is the contract the Kite adapter (app/broker/kite.py) implements: orders, fills (trades),
+positions, holdings and funds. Nothing here places, modifies or cancels an order.
 """
 from abc import ABC, abstractmethod
+from datetime import datetime
 
-from app.core.models import Funds, Order, OrderRequest, Position
+from pydantic import BaseModel
+
+from app.core.models import Side
 
 
-class Broker(ABC):
-    is_live: bool = False
+class BrokerNotConnected(Exception):
+    """Raised by every read while the broker session is not connected (no login today, or adapter not wired)."""
+
+
+class AccountStatus(BaseModel):
+    broker: str
+    connected: bool
+    message: str
+    user: str | None = None
+    login_url: str | None = None  # where the daily manual login starts, once the adapter is wired
+
+
+class BrokerOrder(BaseModel):
+    order_id: str
+    symbol: str
+    exchange: str = "NSE"
+    side: Side
+    order_type: str  # MARKET | LIMIT | SL | SL-M
+    product: str  # CNC (delivery) | MIS | ...
+    quantity: int
+    filled_quantity: int = 0
+    price: float | None = None
+    trigger_price: float | None = None
+    average_price: float | None = None
+    status: str  # COMPLETE | OPEN | CANCELLED | REJECTED | TRIGGER PENDING | ...
+    status_message: str | None = None
+    placed_at: datetime | None = None
+
+
+class Fill(BaseModel):
+    """One executed trade (a fill) of an order."""
+    trade_id: str
+    order_id: str
+    symbol: str
+    exchange: str = "NSE"
+    side: Side
+    quantity: int
+    price: float
+    product: str = "CNC"
+    filled_at: datetime | None = None
+
+
+class BrokerPosition(BaseModel):
+    symbol: str
+    exchange: str = "NSE"
+    product: str
+    quantity: int
+    average_price: float
+    last_price: float
+    pnl: float
+
+
+class Holding(BaseModel):
+    symbol: str
+    exchange: str = "NSE"
+    quantity: int  # settled plus T1 shares
+    average_price: float
+    last_price: float
+    pnl: float
+
+
+class AccountFunds(BaseModel):
+    cash: float  # available to trade
+    used: float
+    net: float
+
+
+class BrokerAccount(ABC):
+    name: str = ""
 
     @abstractmethod
-    def place_order(self, req: OrderRequest) -> Order: ...
+    def status(self) -> AccountStatus: ...
 
     @abstractmethod
-    def cancel_order(self, order_id: str) -> Order: ...
+    def orders(self) -> list[BrokerOrder]: ...
 
     @abstractmethod
-    def orders(self) -> list[Order]: ...
+    def trades(self) -> list[Fill]: ...
 
     @abstractmethod
-    def positions(self) -> list[Position]: ...
+    def positions(self) -> list[BrokerPosition]: ...
 
     @abstractmethod
-    def funds(self) -> Funds: ...
+    def holdings(self) -> list[Holding]: ...
 
     @abstractmethod
-    def reset(self) -> None: ...
+    def funds(self) -> AccountFunds: ...

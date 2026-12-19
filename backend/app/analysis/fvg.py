@@ -1,4 +1,4 @@
-"""Fair value gaps (video 13).
+"""Fair value gaps.
 
 * Bullish FVG: candle 3's low is above candle 1's high; zone = candle 1 high .. candle 3 low.
   Bearish FVG: candle 3's high is below candle 1's low; zone = candle 3 high .. candle 1 low.
@@ -58,7 +58,7 @@ class Fvg(BaseModel):
     strength_score: int = 0
     strength: str = "weak"  # "strong" | "weak"
     status: str = "fresh"  # "fresh" | "entered" | "partial" | "mitigated" | "invalidated"
-    pd_location: str | None = None  # video 24, see OrderBlock.pd_location
+    pd_location: str | None = None  #, see OrderBlock.pd_location
     pd_weight: str | None = None
     touch_index: int | None = None
     depth: float | None = None  # deepest entry into the zone so far, 0 = edge, 1 = far edge
@@ -68,7 +68,7 @@ class Fvg(BaseModel):
     htf_trend: str | None = None
     htf_alignment: str | None = None
     ob_id: int | None = None  # order block it overlaps (confluence)
-    volume: VolumeTag | None = None  # video 14: displacement volume read
+    volume: VolumeTag | None = None  # displacement volume read
 
 
 def find_fvgs(candles: list[Candle], p: FvgParams | None = None) -> list[Fvg]:
