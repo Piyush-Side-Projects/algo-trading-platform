@@ -28,6 +28,8 @@ npm run dev
 
 Tests: `cd backend && pytest`
 
+Deploying the UI (Cloudflare Pages behind Cloudflare Access): see [docs/DEPLOY.md](docs/DEPLOY.md).
+
 ## What the UI does
 
 - **Cockpit**: one screen with a 44px top bar (symbol, Weekly / Daily / 4H switcher, daily and weekly R-loss meters, Kite status), the NSE scanner on the left (Opportunity / Radar / Universe, sorted by 7-stage readiness), the full-height chart with SMC overlay toggles in the middle, and the 7-stage checklist, risk gate verdict and tilt / journal on the right. The tools below open as workspace views in the middle pane. On iPad the side panels become drawers.

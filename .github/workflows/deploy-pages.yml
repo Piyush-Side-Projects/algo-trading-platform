@@ -1,0 +1,113 @@
+name: Deploy UI to Cloudflare Pages
+
+# Production deploy on every push to main; run it by hand (Actions tab > Run workflow) to deploy
+# any branch as a preview at https://<branch>.algo-trading-ui.pages.dev.
+#
+# Order matters: Cloudflare Access is put in front of the site FIRST, and the job fails if the
+# deployed URL answers without a login, so the trading UI is never left public.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   CLOUDFLARE_API_TOKEN   Account > Cloudflare Pages: Edit, Account > Access: Apps and Policies: Edit
+#   CLOUDFLARE_ACCOUNT_ID
+#   ACCESS_ALLOWED_EMAILS  comma-separated emails allowed in
+# The job is skipped (not failed) until these exist, so CI on PRs stays green.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch to deploy (main = production, anything else = preview)"
+        required: true
+        default: main
+
+concurrency:
+  group: deploy-pages-${{ inputs.ref || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PAGES_PROJECT: algo-trading-ui
+
+jobs:
+  deploy:
+    name: Protect with Access, build, deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check Cloudflare secrets are set
+        id: secrets
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EMAILS: ${{ secrets.ACCESS_ALLOWED_EMAILS }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ] && [ -n "$EMAILS" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Cloudflare secrets not set yet; skipping deploy. See docs/DEPLOY.md."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.ok == 'true'
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - uses: actions/setup-node@v4
+        if: steps.secrets.outputs.ok == 'true'
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Put Cloudflare Access in front of the site
+        if: steps.secrets.outputs.ok == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ACCESS_ALLOWED_EMAILS: ${{ secrets.ACCESS_ALLOWED_EMAILS }}
+        run: node scripts/cloudflare/ensure-access.mjs
+
+      - name: Build
+        if: steps.secrets.outputs.ok == 'true'
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Create the Pages project if missing, then deploy
+        if: steps.secrets.outputs.ok == 'true'
+        id: deploy
+        working-directory: frontend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          REF: ${{ inputs.ref || github.ref_name }}
+        run: |
+          npx --yes wrangler@4 pages project list | grep -qw "$PAGES_PROJECT" \
+            || npx --yes wrangler@4 pages project create "$PAGES_PROJECT" --production-branch=main
+          npx --yes wrangler@4 pages deploy dist --project-name="$PAGES_PROJECT" --branch="$REF" --commit-dirty=true
+          if [ "$REF" = "main" ]; then
+            echo "url=https://$PAGES_PROJECT.pages.dev" >> "$GITHUB_OUTPUT"
+          else
+            alias=$(echo "$REF" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+//; s/-+$//' | cut -c1-28 | sed -E 's/-+$//')
+            echo "url=https://$alias.$PAGES_PROJECT.pages.dev" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check the site asks for a login
+        if: steps.secrets.outputs.ok == 'true'
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          sleep 20
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/")
+          where=$(curl -s -o /dev/null -w '%{redirect_url}' "$URL/")
+          echo "$URL answered $code ${where:+-> $where}"
+          if [ "$code" = "200" ]; then
+            echo "::error::$URL is reachable without a login. Check the Access application in Cloudflare Zero Trust."
+            exit 1
+          fi
+          echo "### Deployed: $URL (behind Cloudflare Access)" >> "$GITHUB_STEP_SUMMARY"
