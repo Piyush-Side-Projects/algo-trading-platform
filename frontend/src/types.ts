@@ -71,6 +71,7 @@ export interface AnalysisResult {
   breaks: BreakResult;
   breakers: BreakerResult;
   amd: AmdResult;
+  ote: OteResult;
 }
 // Video 26: breaker and mitigation blocks
 export interface BreakerSetup {
@@ -119,6 +120,7 @@ export interface LocationExamples {
     rows: { case: string; entry: number; stop: number; target: number; r_multiple: number; risk_pct: number; shares: number; capped_shares: number; result_r: number }[]; note: string };
   breaks: BreakExamples;
   amd: AmdExample;
+  ote: OteExample;
 }
 export interface Fvg {
   id: number; direction: Direction; index: number; ts: string; start_ts: string; known_index: number; bottom: number; top: number;
@@ -151,7 +153,7 @@ export interface Sweep {
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[]; inducement: ParamSpec[]; breakers: ParamSpec[]; breaks: ParamSpec[]; amd: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[]; inducement: ParamSpec[]; breakers: ParamSpec[]; breaks: ParamSpec[]; amd: ParamSpec[]; ote: ParamSpec[] }
 
 // ---- Volume (video 14): confirms or questions structure, never a standalone signal ----
 export type VolumeLevel = "high" | "average" | "low";
@@ -246,6 +248,7 @@ export interface ConfluenceSetup {
   inducement_level: number | null; inducement_swept: boolean | null;
   break_verdict: string | null; break_level: number | null;
   amd_note: string | null;
+  ote_note: string | null;
 }
 export interface WorkflowStep { step: number; title: string; status: "ok" | "wait" | "warn" | "n/a"; detail: string }
 export interface ConfluenceResult { setups: ConfluenceSetup[]; workflow: WorkflowStep[] }
@@ -277,7 +280,7 @@ export interface ManagementRules {
   timeframe: string; stop_mode: "leave" | "breakeven_after_bos" | "trail_structure"; breakeven_level: number | null; trail_buffer_pct: number;
   exit_zone_close: number | null; exit_on_opposing_choch: boolean; news_dates: string[]; time_stop_candles: number; time_stop_progress_r: number;
 }
-export interface TradePlan { id: string; symbol: string; direction: string; entry: number; stop: number; targets: TargetLeg[]; rules: ManagementRules; note: string; status: string; locked: boolean; created_at: string | null; range_low?: number | null; range_high?: number | null; inducement_level?: number | null; zone_kind?: string | null; break_side?: "up" | "down" | null; break_verdict?: string | null; period_open?: number | null; manipulation_low?: number | null }
+export interface TradePlan { id: string; symbol: string; direction: string; entry: number; stop: number; targets: TargetLeg[]; rules: ManagementRules; note: string; status: string; locked: boolean; created_at: string | null; range_low?: number | null; range_high?: number | null; inducement_level?: number | null; zone_kind?: string | null; break_side?: "up" | "down" | null; break_verdict?: string | null; period_open?: number | null; manipulation_low?: number | null; ote_origin?: number | null; ote_extreme?: number | null; entry_method?: "limit" | "confirm" | null }
 export interface AmendResult { accepted: boolean; errors: string[]; warnings: string[]; plan: TradePlan }
 export interface PartialCase { case: string; full_r: number; partial_r: number }
 export interface LifeEvent { index: number; ts: string; kind: string; price: number; shares: number; r: number; detail: string }
@@ -374,6 +377,24 @@ export interface AmdPeriod {
   outcome: "open" | "target" | "stopped"; outcome_index: number | null; result_r: number | null; candle: AmdCandleRead | null; cash_note: string | null; note: string;
 }
 export interface AmdResult { parent: string | null; periods: AmdPeriod[]; current: AmdPeriod | null; plan: string[]; mistakes: string[] }
+// Video 30: Optimal Trade Entry
+export interface OteFactor { key: "fvg" | "order_block" | "period_open" | "session"; met: boolean | null; detail: string }
+export interface OteSetup {
+  id: number; direction: Direction; sweep_index: number; origin_index: number; origin: number; break_index: number; break_kind: string;
+  end_index: number; extreme: number; known_index: number; leg_ranges: number; levels: Record<"50" | "62" | "70.5" | "79", number>; zone: [number, number];
+  bias: "aligned" | "against" | "unclear"; htf_trend: string | null; factors: OteFactor[]; factor_count: number; quality: "high" | "thin";
+  deepest_pct: number | null; state: "forming" | "waiting" | "entry" | "missed" | "shallow" | "invalidated" | "against_bias"; entry_mode: "limit" | "confirm";
+  limit_entry: number; zone_index: number | null; entry_index: number | null; entry: number | null; stop: number; t1: number; final: number | null; final_source: string | null;
+  r_t1: number | null; r_final: number | null; meets_rr: boolean; outcome: "open" | "t1_then_be" | "final" | "stopped" | "t1_open"; outcome_index: number | null;
+  result_r: number | null; cash_note: string | null; note: string;
+}
+export interface OteResult { setups: OteSetup[]; current: OteSetup | null; checklist: string[]; mistakes: string[] }
+export interface OteExample {
+  original: { market: string; story: string[]; entry: number; stop: number; t1: number; final: number; r_t1: number; r_final: number; levels: Record<string, number> };
+  nse: { market: string; why_changed: string; steps: string[]; levels: Record<string, number>; entry: number; stop: number; t1: number; final: number; risk_per_share: number;
+    r_t1: number; r_final: number; shares: number; position: number; risk_rupees: number; t1_rupees: number; final_rupees: number; both_r: number };
+  stop_at_79: { stop: number; note: string }; one_r: number;
+}
 export interface AmdExample {
   original: { market: string; story: string[]; entry: number; stop: number; target: number; rr: number };
   nse: { market: string; why_changed: string; steps: string[]; entry: number; stop: number; target: number; rr: number; shares: number; position: number; risk_rupees: number; win_rupees: number };

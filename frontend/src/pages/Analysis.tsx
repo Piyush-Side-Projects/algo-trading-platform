@@ -46,6 +46,7 @@ export const DEFAULT_LAYERS: Layers = {
   breaks: true,
   breakers: true,
   amd: true,
+  ote: true,
 };
 const CHECK_NAMES: Record<string, string> = {
   break_candle: "Break candle", volume: "Volume", trend_maturity: "Trend maturity", held_beyond: "Held beyond",
@@ -88,6 +89,7 @@ export default function Analysis() {
   const [brP, setBrP] = useState<Record<string, number>>({});
   const [bkP, setBkP] = useState<Record<string, number>>({});
   const [amP, setAmP] = useState<Record<string, number>>({});
+  const [otP, setOtP] = useState<Record<string, number>>({});
   const [htf, setHtf] = useState("auto");
   const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
   const [data, setData] = useState<AnalysisResult | null>(null);
@@ -98,7 +100,7 @@ export default function Analysis() {
 
   useEffect(() => {
     api.watchlist().then((q) => { setQuotes(q); if (q.length) setSymbol(q[0].symbol); }).catch((e) => setError(e.message));
-    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); setFvgP(defaults(s.fvg)); setVolP(defaults(s.volume)); setSesP(defaults(s.sessions)); setOfP(defaults(s.order_flow)); setSdP(defaults(s.supply_demand)); setCfP(defaults(s.confluence)); setPdP(defaults(s.premium_discount)); setIdP(defaults(s.inducement)); setBkP(defaults(s.breakers)); setBrP(defaults(s.breaks)); setAmP(defaults(s.amd)); })
+    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); setFvgP(defaults(s.fvg)); setVolP(defaults(s.volume)); setSesP(defaults(s.sessions)); setOfP(defaults(s.order_flow)); setSdP(defaults(s.supply_demand)); setCfP(defaults(s.confluence)); setPdP(defaults(s.premium_discount)); setIdP(defaults(s.inducement)); setBkP(defaults(s.breakers)); setBrP(defaults(s.breaks)); setAmP(defaults(s.amd)); setOtP(defaults(s.ote)); })
       .catch((e) => setError(e.message));
   }, []);
 
@@ -106,12 +108,12 @@ export default function Analysis() {
   useEffect(() => {
     if (!symbol || !specs) return;
     const t = setTimeout(() => {
-      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, fvg: fvgP, volume: volP, sessions: sesP, order_flow: ofP, supply_demand: sdP, confluence: cfP, premium_discount: pdP, inducement: idP, breakers: bkP, breaks: brP, amd: amP, htf })
+      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, fvg: fvgP, volume: volP, sessions: sesP, order_flow: ofP, supply_demand: sdP, confluence: cfP, premium_discount: pdP, inducement: idP, breakers: bkP, breaks: brP, amd: amP, ote: otP, htf })
         .then((d) => { setData(d); setError(""); setPinned(null); })
         .catch((e) => setError(e.message));
     }, 250);
     return () => clearTimeout(t);
-  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, fvgP, volP, sesP, ofP, sdP, cfP, pdP, idP, bkP, brP, amP, htf, specs]);
+  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, fvgP, volP, sesP, ofP, sdP, cfP, pdP, idP, bkP, brP, amP, otP, htf, specs]);
 
   const shown = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
   const onScreen = data && range
@@ -173,6 +175,7 @@ export default function Analysis() {
         <Check on={layers.breaks} set={() => toggle("breaks")} text="Key-level breaks: sweep vs real breakout, retest / reversal entries" />
         <Check on={layers.breakers} set={() => toggle("breakers")} text="Breaker (BB) / mitigation (MB) blocks" />
         <Check on={layers.amd} set={() => toggle("amd")} text="Power of 3: week / day open, accumulation, manipulation, AMD entries" />
+        <Check on={layers.ote} set={() => toggle("ote")} text="OTE: 62–79% zone of qualifying legs, 70.5% line, entries with T1 / final" />
         <Check on={layers.cfGrades} set={() => toggle("cfGrades")} text="Confluence grades A / B at zone entries" />
         <Check on={layers.cfAll} set={() => toggle("cfAll")} text="Also weak confluence (C / D: cut size or pass)" />
         <Check on={layers.sdZones} set={() => toggle("sdZones")} text="Supply and demand zones" />
@@ -205,6 +208,7 @@ export default function Analysis() {
           <ParamGroup title="Sweep vs breakout (video 28)" specs={specs.breaks} values={brP} set={setBrP} />
           <ParamGroup title="Breaker / mitigation blocks (video 26)" specs={specs.breakers} values={bkP} set={setBkP} />
           <ParamGroup title="Power of 3 / AMD (video 29)" specs={specs.amd} values={amP} set={setAmP} />
+          <ParamGroup title="Optimal Trade Entry (video 30)" specs={specs.ote} values={otP} set={setOtP} />
           <ParamGroup title="Order flow (video 17)" specs={specs.order_flow} values={ofP} set={setOfP} />
           <ParamGroup title="Supply and demand zones (video 18)" specs={specs.supply_demand} values={sdP} set={setSdP} />
           <ParamGroup title="NSE sessions (video 15, optional, intraday)" specs={specs.sessions} values={sesP} set={setSesP} />
@@ -213,7 +217,7 @@ export default function Analysis() {
           <ParamGroup title="BOS quality (video 10, plus the shared CHoCH settings below)" specs={specs.bos} values={bosP} set={setBosP} />
           <ParamGroup title="CHoCH quality (video 9; lookback, body, beyond, volume and retest also apply to BOS)" specs={specs.choch} values={chochP} set={setChochP} />
           <ParamGroup title="Candle thresholds" specs={specs.candle} values={candleP} set={setCandleP} />
-          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setFvgP(defaults(specs.fvg)); setVolP(defaults(specs.volume)); setSesP(defaults(specs.sessions)); setOfP(defaults(specs.order_flow)); setSdP(defaults(specs.supply_demand)); setCfP(defaults(specs.confluence)); setPdP(defaults(specs.premium_discount)); setIdP(defaults(specs.inducement)); setBkP(defaults(specs.breakers)); setBrP(defaults(specs.breaks)); setAmP(defaults(specs.amd)); setHtf("auto"); }}>Reset to defaults</button>
+          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setFvgP(defaults(specs.fvg)); setVolP(defaults(specs.volume)); setSesP(defaults(specs.sessions)); setOfP(defaults(specs.order_flow)); setSdP(defaults(specs.supply_demand)); setCfP(defaults(specs.confluence)); setPdP(defaults(specs.premium_discount)); setIdP(defaults(specs.inducement)); setBkP(defaults(specs.breakers)); setBrP(defaults(specs.breaks)); setAmP(defaults(specs.amd)); setOtP(defaults(specs.ote)); setHtf("auto"); }}>Reset to defaults</button>
         </>}
       </section>
 
@@ -278,6 +282,7 @@ export default function Analysis() {
         {data && <BreaksPanel data={data} />}
         {data && <BreakerPanel data={data} />}
         {data && <AmdPanel data={data} />}
+        {data && <OtePanel data={data} />}
         {data && <ConfluencePanel data={data} onPick={setPinned} showWeak={layers.cfAll} />}
         {data && <EventsTable data={data} onPick={setPinned} />}
       </div>
@@ -805,6 +810,7 @@ function ConfluenceDetail({ c }: { c: ConfluenceSetup }) {
       </ul>
       {c.break_verdict && <p className={`small ${c.break_verdict === "mixed" ? "down" : ""}`}>Last key-level break before the entry (video 28): {c.break_verdict} at {money(c.break_level!)}.</p>}
       {c.amd_note && <p className="small">{c.amd_note}</p>}
+      {c.ote_note && <p className="small">{c.ote_note}</p>}
       {c.inducement_level !== null && <p className={`small ${c.inducement_swept ? "up" : "down"}`}>Inducement (video 25): {c.inducement_swept ? `the bait at ${money(c.inducement_level)} was swept before price reached this zone.` : `this zone sits on the bait at ${money(c.inducement_level)}; a better zone is beyond it.`}</p>}
       {c.reducers.length > 0 && <p className="small down">Reducers: {c.reducers.join(" ")}</p>}
       <p className="small">Entry {money(c.entry)}, stop {money(c.stop)} beyond the whole zone and sweep wick
@@ -1024,6 +1030,57 @@ function AmdPanel({ data }: { data: AnalysisResult }) {
       <ol className="checklist">{a.plan.map((q) => <li key={q}>{q}</li>)}</ol>
       <h3>Four mistakes</h3>
       <ol className="checklist">{a.mistakes.map((m) => <li key={m}>{m}</li>)}</ol>
+    </section>
+  );
+}
+
+// ---- Optimal Trade Entry (video 30) ----
+const OTE_STATE: Record<string, string> = {
+  forming: "leg still forming", waiting: "waiting for the pullback into the zone", entry: "entry", missed: "missed: let it go",
+  shallow: "shallow reversal: not an OTE", invalidated: "invalidated: broke the origin", against_bias: "against the trend: not traded",
+};
+const OTE_FACTOR: Record<string, string> = { fvg: "FVG in the zone", order_block: "Order block in the zone", period_open: "Right side of the week / day open", session: "Active session" };
+const OTE_OUTCOME: Record<string, string> = { open: "open", t1_open: "T1 hit, rest running at breakeven", t1_then_be: "T1 hit, rest out at breakeven", final: "final target hit", stopped: "stopped" };
+
+function OtePanel({ data }: { data: AnalysisResult }) {
+  const o = data.ote;
+  const [pick, setPick] = useState<number | null>(null);
+  const list = [...o.setups].reverse();
+  const cur = list.find((s) => s.id === pick) ?? list.find((s) => s.state === "entry" || s.state === "waiting") ?? list[0];
+  const done = o.setups.filter((s) => s.result_r != null);
+  const total = done.reduce((a, s) => a + (s.result_r ?? 0), 0);
+  return (
+    <section className="card">
+      <h2>Optimal Trade Entry (OTE) <span className="muted small">(video 30; 62–79% of a leg that swept, displaced and broke structure; 70.5% the sweet spot)</span></h2>
+      <div className="stats">
+        <div className="stat"><div className="k">Qualifying legs</div><div className="v">{o.setups.length}</div></div>
+        <div className="stat"><div className="k">With the trend</div><div className="v">{o.setups.filter((s) => s.bias !== "against").length}</div></div>
+        {done.length > 0 && <div className="stat"><div className="k">OTE entries (hypothetical, half at T1)</div><div className={`v ${total >= 0 ? "up" : "down"}`}>{total >= 0 ? "+" : ""}{total.toFixed(1)}R over {done.length}</div></div>}
+      </div>
+      {!cur ? <p className="muted">No qualifying leg (sweep + displacement + break of structure) in this window. No leg, no fib.</p> : (
+        <>
+          <label className="small">Leg
+            <select value={cur.id} onChange={(e) => setPick(Number(e.target.value))}>
+              {list.map((s) => <option key={s.id} value={s.id}>{day(data.candles[s.end_index].ts)}: {s.direction} {money(s.origin)} → {money(s.extreme)} → {OTE_STATE[s.state]}</option>)}
+            </select></label>
+          <table className="small"><tbody>
+            <tr><td>Leg (wick to wick)</td><td>{money(cur.origin)} → {money(cur.extreme)}</td><td>Sweep {day(data.candles[cur.sweep_index].ts)}, {cur.break_kind} {day(data.candles[cur.break_index].ts)}, {cur.leg_ranges} average candle ranges.</td></tr>
+            <tr><td>Levels</td><td colSpan={2}>50% {money(cur.levels["50"])} · <b>62% {money(cur.levels["62"])} · 70.5% {money(cur.levels["70.5"])} · 79% {money(cur.levels["79"])}</b></td></tr>
+            <tr><td>Bias</td><td className={cur.bias === "aligned" ? "up" : cur.bias === "against" ? "down" : "muted"}>{cur.bias}</td><td>Higher timeframe {cur.htf_trend ?? "n/a"}.</td></tr>
+            {cur.factors.map((f) => <tr key={f.key}><td>{OTE_FACTOR[f.key]}</td><td>{mark(f.met)}</td><td>{f.detail}</td></tr>)}
+            <tr><td>Plan</td><td colSpan={2}>Entry {cur.entry != null ? money(cur.entry) : `limit ${money(cur.limit_entry)}`} ({cur.entry_mode === "limit" ? "70.5% limit" : "CHoCH inside the zone"}), stop {money(cur.stop)} beyond the origin,
+              T1 {money(cur.t1)}{cur.r_t1 != null ? ` (${cur.r_t1}R)` : ""}{cur.final != null ? `, final ${money(cur.final)} (${cur.r_final}R, ${cur.final_source})` : ", no final target"}.</td></tr>
+          </tbody></table>
+          <p className="small"><b>{OTE_STATE[cur.state]}{cur.quality === "high" ? "" : " (thin confluence)"}.</b> {cur.note}
+            {cur.state === "entry" && <> Outcome: {OTE_OUTCOME[cur.outcome]}{cur.result_r != null && <>, <b className={cur.result_r > 0 ? "up" : cur.result_r < 0 ? "down" : ""}>{cur.result_r > 0 ? "+" : ""}{cur.result_r}R</b></>}.</>}
+            {cur.cash_note && <span className="muted"> {cur.cash_note}</span>}</p>
+        </>
+      )}
+      <h3>The 7-step OTE checklist</h3>
+      <ol className="checklist">{o.checklist.map((q) => <li key={q}>{q}</li>)}</ol>
+      <p className="muted small">A buy plan can carry the leg (Trade management tab): the risk gate then refuses a buy above the 62% level and a stop that isn't beyond the origin.</p>
+      <h3>Four mistakes</h3>
+      <ol className="checklist">{o.mistakes.map((m) => <li key={m}>{m}</li>)}</ol>
     </section>
   );
 }

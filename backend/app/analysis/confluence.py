@@ -99,6 +99,7 @@ class ConfluenceSetup(BaseModel):
     break_verdict: str | None = None  # video 28: latest key-level break before the entry: sweep / breakout / mixed
     break_level: float | None = None
     amd_note: str | None = None  # video 29: entry vs the week / day open when the AMD bias agrees
+    ote_note: str | None = None  # video 30: where the entry sits in the latest qualifying leg's 62-79% zone (note only)
 
 
 class WorkflowStep(BaseModel):
@@ -177,7 +178,8 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
                 sessions: SessionResult, sd_zones: list[SdZone], htf_trend_at: Callable[[datetime], str | None] | None,
                 htf: tuple[StructureResult, list[Candle], Callable[[int], int]] | None, low_volume_ratio: float,
                 p: ConfluenceParams, pd_ranges: list[PdRange] | None = None, pdp: PdParams | None = None,
-                inducements: list | None = None, breaks: list | None = None, amd_periods: list | None = None) -> ConfluenceSetup:
+                inducements: list | None = None, breaks: list | None = None, amd_periods: list | None = None,
+                ote_setups: list | None = None) -> ConfluenceSetup:
     bull = z.direction == "bullish"
     t, e = s.touch_index, s.entry_index
     c = candles[e]
@@ -347,6 +349,15 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
     if recent:
         out.break_verdict, out.break_level = recent[-1].verdict, recent[-1].level
     out.amd_note = amd_note
+    # Video 30: OTE is a refinement of the same level and sweep already counted, so it is a note, never a factor.
+    leg = next((o for o in reversed(ote_setups or []) if o.direction == z.direction and o.known_index <= e
+                and e <= o.known_index + 30 and o.state not in ("against_bias", "forming")), None)
+    if leg is not None:
+        span = leg.extreme - leg.origin
+        pct = (leg.extreme - c.close) / span * 100 if span else 0
+        out.ote_note = (f"Entry at {pct:.0f}% of the leg {leg.origin:,.2f} → {leg.extreme:,.2f}: "
+                        + ("inside the 62–79% OTE zone (video 30)." if leg.zone[0] <= c.close <= leg.zone[1]
+                           else "outside the OTE zone (video 30)."))
     out.pd_checklist = [
         QualityCheck(name="trend", passed=ht == z.direction if ht in ("bullish", "bearish") else None,
                      detail=f"Higher timeframe {ht or 'unknown'}; chart trend {ext.trend_by_bar[e]}."),
@@ -424,7 +435,7 @@ def analyze_confluence(candles: list[Candle], interval_minutes: int, ext: Struct
                        sdp: SupplyDemandParams, p: ConfluenceParams | None = None,
                        pd_ranges: list[PdRange] | None = None, pdp: PdParams | None = None,
                        inducements: list | None = None, breaks: list | None = None, breakers: list | None = None,
-                       amd_periods: list | None = None) -> ConfluenceResult:
+                       amd_periods: list | None = None, ote_setups: list | None = None) -> ConfluenceResult:
     p = p or ConfluenceParams()
     pseudo = _pseudo_zones(candles, obs, fvgs, p, breakers)
     track(candles, pseudo, ext.swings, internal.events, [], sdp)
@@ -432,7 +443,7 @@ def analyze_confluence(candles: list[Candle], interval_minutes: int, ext: Struct
     for z in sd_zones + pseudo:
         for s in z.setups:
             out.append(score_setup(z, s, candles, interval_minutes, ext, internal, liquidity, fvgs, volume, sessions,
-                                   sd_zones, htf_trend_at, htf, low_volume_ratio, p, pd_ranges, pdp, inducements, breaks, amd_periods))
+                                   sd_zones, htf_trend_at, htf, low_volume_ratio, p, pd_ranges, pdp, inducements, breaks, amd_periods, ote_setups))
     out.sort(key=lambda x: (x.entry_index, x.zone_kind))
     return ConfluenceResult(setups=out, workflow=workflow(candles, interval_minutes, ext, htf_trend, liquidity, sessions,
                                                           sd_zones, obs, out))
