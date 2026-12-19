@@ -1,7 +1,8 @@
 from app.data.base import MarketDataProvider
 from app.data.simulated import SimulatedDataProvider
+from app.data.stored import StoredDataProvider
 
-PROVIDERS: dict[str, type[MarketDataProvider]] = {"simulated": SimulatedDataProvider}
+PROVIDERS: dict[str, type[MarketDataProvider]] = {"simulated": SimulatedDataProvider, "stored": StoredDataProvider}
 
 
 def get_provider(name: str) -> MarketDataProvider:

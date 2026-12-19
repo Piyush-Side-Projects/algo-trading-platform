@@ -8,3 +8,7 @@ dist/
 .DS_Store
 .wrangler/
 .dev.vars
+
+# AWS SAM build output
+.aws-sam/
+samconfig.toml

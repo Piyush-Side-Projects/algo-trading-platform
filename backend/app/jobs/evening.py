@@ -1,0 +1,268 @@
+"""The evening job (6:30 PM IST on weekdays, EventBridge Scheduler on AWS).
+
+1. Universe (weekly, or when none is stored): the Nifty 200 list from NSE (symbol, ISIN, sector), the Kite and Upstox
+   instrument masters joined on ISIN, then the hard filters in app/scan/universe.py.
+2. Daily candles for every Nifty 200 stock from today's NSE bhavcopy (one file covers all). A stock seen for the first
+   time, or with a gap in its history, is backfilled from Yahoo (split-adjusted). A new NSE bar that gaps more than 35%
+   from the last close looks like a split / bonus, so the adjusted history is refetched from Yahoo. If NSE can't be
+   reached, Yahoo's daily bar is used and flagged.
+3. 1h candles from Yahoo for universe members only (about 730 days on first load, then the last few days); 4H is built
+   from them (9:15-13:15 and 13:15-15:30).
+4. Daily analysis (Weekly as the higher timeframe) and the 7-stage model -> Universe / Radar / Opportunity. Radar and
+   Opportunity stocks also get a 4H read; with no 4H data the row says "Daily-only". Badges: sector, results soon,
+   F&O ban.
+5. Save the scan; write a call + alert for each new Opportunity (de-duplicated per stock and setup, so a retried job
+   never alerts twice); a digest alert; a data alert when sources failed.
+
+Candles are stored per ISIN as Parquet (S3); everything else is state in DynamoDB.
+Every series carries a data-quality flag: {"status": "ok" | "stale" | "missing", "source", "last", "note"}.
+"""
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+
+from app.analysis.pipeline import AnalysisRequest
+from app.cloud.candles import CandleStore
+from app.cloud.store import Store
+from app.config import settings
+from app.core.models import Candle
+from app.data import instruments, nse_eod, yahoo
+from app.data.nse_eod import BhavRow
+from app.data.stored import StoredDataProvider
+from app.scan import universe as uni
+from app.scan.scanner import classify
+
+log = logging.getLogger(__name__)
+IST = timezone(timedelta(hours=5, minutes=30))
+SPLIT_GAP = 0.35
+
+
+@dataclass
+class Sources:
+    """Every outside fetch, so tests (and a future Upstox / Kite data source) can swap them."""
+    bhavcopy: Callable[[date], dict[str, BhavRow]] = nse_eod.fetch_bhavcopy
+    yahoo: Callable[..., list[Candle]] = yahoo.fetch
+    index_list: Callable[[], list[dict]] = nse_eod.fetch_index_list
+    surveillance: Callable[[], set[str]] = nse_eod.fetch_surveillance
+    results: Callable[[], dict[str, str]] = nse_eod.fetch_results_calendar
+    fo_ban: Callable[[date], set[str]] = nse_eod.fetch_fo_ban
+    kite_master: Callable[[], dict[str, dict]] = instruments.fetch_kite
+    upstox_master: Callable[[], dict[str, dict]] = instruments.fetch_upstox
+
+
+def ist_date(ts: datetime) -> date:
+    return ts.astimezone(IST).date()
+
+
+def _try(fn, *args, label: str, notes: dict[str, str]):
+    try:
+        out = fn(*args)
+        notes[label] = "ok"
+        return out
+    except nse_eod.NotPublished as e:
+        notes[label] = f"not published: {e}"
+    except (nse_eod.NseError, instruments.InstrumentError, yahoo.YahooError, OSError) as e:
+        notes[label] = f"not checked: {e}"
+    return None
+
+
+class EveningJob:
+    def __init__(self, store: Store, candles: CandleStore, today: date | None = None, sources: Sources | None = None) -> None:
+        self.store, self.candles, self.src = store, candles, sources or Sources()
+        self.today = today or datetime.now(IST).date()
+        self.provider = StoredDataProvider(store, candles)
+        self.bhav: dict[str, BhavRow] = {}
+        self.notes: dict[str, str] = {}
+        self.rules = uni.FilterRules(settings.min_turnover_cr, settings.min_price, settings.min_history_days)
+
+    # ---------- universe ----------
+    def candidates(self) -> list[dict]:
+        """Nifty 200 (or ALGO_UNIVERSE symbols), each with its ISIN; saved as instruments."""
+        custom = [s.strip().upper() for s in settings.universe.split(",") if s.strip()]
+        rows = None if custom else _try(self.src.index_list, label="nifty200_list", notes=self.notes)
+        if rows is None:
+            prev = self.store.universe()
+            if prev and not custom:
+                return prev["candidates"]
+            by_sym = {s: r.isin for s, r in self.bhav.items()}
+            rows = [{"symbol": s, "isin": by_sym.get(s) or self.store.isin_for(s) or s, "name": "", "sector": ""}
+                    for s in (custom or uni.STARTER)]
+        for r in rows:
+            self.store.save_instrument(r["isin"], symbol=r["symbol"], name=r.get("name") or None, sector=r.get("sector") or None)
+        return [{k: r.get(k, "") for k in ("symbol", "isin", "name", "sector")} for r in rows]
+
+    def sync_instruments(self, cands: list[dict]) -> None:
+        sym_isin = {s: r.isin for s, r in self.bhav.items() if r.isin} | {c["symbol"]: c["isin"] for c in cands}
+        kite = _try(self.src.kite_master, label="kite_instruments", notes=self.notes) or {}
+        upstox = _try(self.src.upstox_master, label="upstox_instruments", notes=self.notes) or {}
+        joined = instruments.join_on_isin(sym_isin, kite, upstox)
+        for c in cands:
+            if c["isin"] in joined:
+                self.store.save_instrument(c["isin"], **joined[c["isin"]])
+
+    def refresh_universe(self, cands: list[dict], force: bool = False) -> dict:
+        prev = self.store.universe()
+        due = force or not prev or (self.today - date.fromisoformat(prev["refreshed"])).days >= settings.universe_refresh_days
+        if not due and prev.get("candidates") == cands:
+            return prev
+        self.sync_instruments(cands)
+        surv = _try(self.src.surveillance, label="asm_gsm", notes=self.notes)
+        series = {s: r.series for s, r in self.bhav.items()} if self.bhav else None
+        daily = {c["isin"]: self.candles.load(c["isin"], "1d") for c in cands}
+        members, excluded = uni.apply_filters(cands, daily, uni.FilterInputs(series, surv), self.rules)
+        state = {"refreshed": self.today.isoformat(), "candidates": cands, "members": members, "excluded": excluded,
+                 "checks": {"series": "ok" if series is not None else "not checked: no bhavcopy today",
+                            "asm_gsm": self.notes.get("asm_gsm", "not checked")},
+                 "rules": vars(self.rules)}
+        self.store.save_universe(state)
+        return state
+
+    # ---------- candles ----------
+    def update_daily(self, c: dict) -> dict:
+        isin, sym = c["isin"], c["symbol"]
+        stored = self.candles.load(isin, "1d")
+        row = self.bhav.get(sym)
+        new = row.candle if row and row.series == "EQ" else None
+        source, note = "nse", ""
+        # gap check: a new NSE bar more than a week after the last stored bar means missing history
+        gap = bool(stored) and (self.today - ist_date(stored[-1].ts)).days > 7
+        if len(stored) < self.rules.min_history_days or gap:
+            try:
+                stored = self.candles.save(isin, "1d", self.src.yahoo(sym, "1d"), replace=not gap)
+                source, note = "yahoo", "history backfilled from Yahoo (split-adjusted)"
+            except yahoo.YahooError as e:
+                note = f"backfill failed: {e}"
+        if new and (not stored or ist_date(new.ts) > ist_date(stored[-1].ts)):
+            last = stored[-1] if stored else None
+            jump = abs(new.open / last.close - 1) if last and last.close else 0
+            if jump > SPLIT_GAP:
+                try:
+                    stored = self.candles.save(isin, "1d", self.src.yahoo(sym, "1d"), replace=True)
+                    source, note = "yahoo", f"{jump:.0%} gap: split/bonus suspected, adjusted history refetched"
+                except yahoo.YahooError as e:
+                    stored = self.candles.save(isin, "1d", [new])
+                    note = f"{jump:.0%} gap looks like a split/bonus but Yahoo failed ({e}); history unadjusted"
+            else:
+                stored = self.candles.save(isin, "1d", [new])
+        elif not new and not self.notes.get("bhavcopy", "").startswith(("ok", "not published")):
+            try:  # NSE unreachable: take Yahoo's last few daily bars instead
+                stored = self.candles.save(isin, "1d", self.src.yahoo(sym, "1d", "5d"))
+                source, note = "yahoo", "NSE unreachable; Yahoo daily bar used"
+            except yahoo.YahooError as e:
+                note = f"NSE and Yahoo both failed ({e})"
+        if not stored:
+            q = {"status": "missing", "source": source, "last": None, "note": note or "no daily data"}
+        else:
+            last_day = ist_date(stored[-1].ts)
+            holiday = self.notes.get("bhavcopy", "").startswith("not published")
+            q = {"status": "ok" if last_day >= self.today or holiday else "stale", "source": source, "last": last_day.isoformat(),
+                 "note": note or ("no bhavcopy today (holiday?)" if holiday and last_day < self.today else "")}
+        self.store.set_quality(isin, "1d", q)
+        return q
+
+    def update_hourly(self, c: dict, daily_last: str | None) -> dict:
+        isin, sym = c["isin"], c["symbol"]
+        stored = self.candles.load(isin, "1h")
+        rng = None  # the full ~730 days
+        if stored:
+            gap = (self.today - ist_date(stored[-1].ts)).days
+            rng = "5d" if gap <= 4 else "60d" if gap <= 55 else None
+        note = ""
+        try:
+            stored = self.candles.save(isin, "1h", self.src.yahoo(sym, "1h", rng))
+        except yahoo.YahooError as e:
+            note = f"Yahoo 1h failed: {e}"
+        if not stored:
+            q = {"status": "missing", "source": "yahoo", "last": None, "note": note or "no 1h data"}
+        else:
+            last = ist_date(stored[-1].ts).isoformat()
+            ok = daily_last is None or last >= daily_last
+            q = {"status": "ok" if ok else "stale", "source": "yahoo", "last": last,
+                 "note": note or ("" if ok else f"1h bars end {last}, daily ends {daily_last}")}
+        self.store.set_quality(isin, "4h", q)
+        return q
+
+    # ---------- analysis ----------
+    def analyse(self, sym: str, interval: str):
+        from app.api.routes import analysis  # the same code path as the UI's /api/analysis
+        return analysis(AnalysisRequest(symbol=sym, interval=interval, bars=250), self.provider)
+
+    def scan_member(self, m: dict, dq: dict, results, fo_ban) -> dict:
+        sym = m["symbol"]
+        hq = self.update_hourly(m, dq.get("last"))
+        base = {"isin": m["isin"], "sector": m.get("sector"), "badges": uni.badges(sym, m.get("sector"), self.today, results, fo_ban)}
+        if dq["status"] == "missing":
+            return {"symbol": sym, "list": "universe", "reason": "No daily data.", "data": {"1d": dq, "4h": hq}, **base}
+        row = {**classify(self.analyse(sym, "1d")), **base, "data": {"1d": dq, "4h": hq}}
+        if row["list"] != "universe":
+            if hq["status"] == "missing":
+                row["h4"] = {"note": "4H data missing: Daily-only call."}
+            else:
+                try:
+                    cur = self.analyse(sym, "4h").seven_stage.current
+                    row["h4"] = {"passed": cur.passed if cur else 0, "first_failed": cur.first_failed if cur else None,
+                                 "note": (cur.note if cur else "No 4H sweep yet.") + (" (4H data stale)" if hq["status"] == "stale" else "")}
+                except Exception as e:  # a bad 4H series must not drop the Daily call
+                    row["h4"] = {"note": f"4H read failed ({e}): Daily-only call."}
+        return row
+
+    # ---------- run ----------
+    def run(self, refresh_universe: bool = False) -> dict:
+        self.bhav = _try(self.src.bhavcopy, self.today, label="bhavcopy", notes=self.notes) or {}
+        cands = self.candidates()
+        dq = {}
+        for c in cands:  # daily bars for every candidate (one bhavcopy), so next week's filter has data
+            try:
+                dq[c["isin"]] = self.update_daily(c)
+            except Exception as e:
+                log.exception("daily update failed for %s", c["symbol"])
+                dq[c["isin"]] = {"status": "missing", "source": "", "last": None, "note": f"error: {e}"}
+        uni_state = self.refresh_universe(cands, force=refresh_universe)
+        results = _try(self.src.results, label="results_calendar", notes=self.notes)
+        fo_ban = _try(self.src.fo_ban, self.today, label="fo_ban", notes=self.notes)
+        if fo_ban is None and self.notes["fo_ban"].startswith("not published"):
+            fo_ban = set()  # no file = no stocks in ban (holiday / none listed)
+
+        rows: list[dict] = []
+        for m in uni_state["members"]:
+            try:
+                rows.append(self.scan_member(m, dq.get(m["isin"], {"status": "missing"}), results, fo_ban))
+            except Exception as e:
+                log.exception("scan failed for %s", m["symbol"])
+                rows.append({"symbol": m["symbol"], "isin": m["isin"], "list": "universe", "reason": f"Scan error: {e}"})
+        counts = {k: sum(1 for r in rows if r.get("list") == k) for k in ("opportunity", "radar", "universe")}
+        bad = [r["symbol"] for r in rows if any((q or {}).get("status") != "ok" for q in (r.get("data") or {}).values())]
+        as_of = self.today.isoformat()
+        summary = {"counts": counts, "sources": self.notes, "data_issues": len(bad), "members": len(uni_state["members"]),
+                   "excluded": len(uni_state["excluded"]), "universe_refreshed": uni_state["refreshed"],
+                   "finished": datetime.now(IST).isoformat(timespec="seconds")}
+        self.store.save_scan(as_of, rows, summary)
+
+        for r in rows:
+            if r.get("list") != "opportunity":
+                continue
+            key = f"opportunity#{r['isin']}#{r.get('entry')}#{r.get('stop')}"  # one alert per setup, however often it's seen
+            alert = self.store.add_alert(
+                "opportunity", f"{r['symbol']} in the buy zone",
+                f"₹{r['zone_low']:,.2f}–{r['zone_high']:,.2f}, stop ₹{r['stop']:,.2f}, T1 ₹{r['t1']:,.2f}"
+                + (f", final ₹{r['final']:,.2f} ({r['r_final']}R)" if r.get("final") else "") + "."
+                + "".join(f" {b['label']}." for b in r.get("badges", []) if b.get("level") == "warn"),
+                symbol=r["symbol"], dedupe=key)
+            if alert:
+                call = {k: r.get(k) for k in ("symbol", "isin", "entry", "zone_low", "zone_high", "stop", "t1", "final", "r_final", "reason")}
+                self.store.add_call({**call, "kind": "entry", "as_of": as_of, "h4": (r.get("h4") or {}).get("note")})
+        opp = [r["symbol"] for r in rows if r.get("list") == "opportunity"]
+        radar = [r["symbol"] for r in rows if r.get("list") == "radar"]
+        self.store.add_alert("digest", f"Evening scan {as_of}: {counts['opportunity']} in buy zone, {counts['radar']} on radar",
+                             ("Buy zone: " + ", ".join(opp) + ". " if opp else "") + ("Radar: " + ", ".join(radar) + "." if radar else "No setups today."),
+                             dedupe=f"digest#{as_of}")
+        failed = {k: v for k, v in self.notes.items() if not v.startswith(("ok", "not published"))}
+        if bad or failed:
+            self.store.add_alert("data", f"Data issues: {len(bad)} stock(s), {len(failed)} source(s)",
+                                 "; ".join(f"{k}: {v}" for k, v in failed.items())
+                                 + (f". Stocks: {', '.join(bad[:15])}{' …' if len(bad) > 15 else ''}." if bad else ""),
+                                 dedupe=f"data#{as_of}")
+        return {"as_of": as_of, **summary}

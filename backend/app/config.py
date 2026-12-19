@@ -19,6 +19,19 @@ class Settings(BaseSettings):
     currency: str = "INR"
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     watchlist: list[str] = ["RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK", "SBIN"]
+    # Evening scan universe (app/scan/universe.py): Nifty 200 by default, or a comma-separated symbol list here.
+    universe: str = ""
+    universe_refresh_days: int = 7  # hard filters are re-applied weekly
+    min_turnover_cr: float = 25.0  # 20-day average daily turnover, crore (suggested range 25-50)
+    min_price: float = 100.0
+    min_history_days: int = 200
+
+    # Cloudflare Access check (app/cloud/auth.py). On AWS, require_auth is on and every /api request must carry a
+    # valid Access login token for one of access_emails; locally it is off. All three values are comma-separated.
+    require_auth: bool = False
+    access_team_domain: str = ""  # e.g. piyush-trading.cloudflareaccess.com
+    access_aud: str = ""  # the Access application's audience tag(s)
+    access_emails: str = ""
 
 
 settings = Settings()

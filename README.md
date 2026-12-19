@@ -17,7 +17,7 @@ A starting point for a new stock market strategy and setup: a web UI plus a modu
 # 1. Backend  (http://127.0.0.1:8000, API docs at /docs)
 cd backend
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 uvicorn app.main:app --reload
 
 # 2. Frontend (http://localhost:5173), in a second terminal

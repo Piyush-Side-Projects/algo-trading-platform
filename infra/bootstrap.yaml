@@ -1,0 +1,134 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  One-time setup, run by hand in the AWS console (CloudFormation > Create stack > Upload this file), in the
+  Mumbai region (ap-south-1). Creates: the GitHub OIDC login, a deploy role that only GitHub Actions on this repo's
+  main branch can use (no AWS keys stored anywhere), an S3 bucket for deploy packages, and a monthly budget alarm.
+  Output DeployRoleArn goes into the GitHub repository variable AWS_DEPLOY_ROLE_ARN (it is not a secret).
+
+Parameters:
+  GitHubRepo:
+    Type: String
+    Default: Piyush-Side-Projects/algo-trading-platform
+    Description: owner/repo allowed to deploy.
+  StackName:
+    Type: String
+    Default: algo-trading
+    Description: Name of the app stack the deploy workflow creates (the role may only manage resources with this prefix).
+  CreateOidcProvider:
+    Type: String
+    Default: "yes"
+    AllowedValues: ["yes", "no"]
+    Description: '"no" only if this AWS account already has the token.actions.githubusercontent.com identity provider.'
+  BudgetEmail:
+    Type: String
+    Description: Email that gets the budget alarm.
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 2
+
+Conditions:
+  MakeOidc: !Equals [!Ref CreateOidcProvider, "yes"]
+
+Resources:
+  GitHubOidc:
+    Type: AWS::IAM::OIDCProvider
+    Condition: MakeOidc
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  ArtifactsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]
+      LifecycleConfiguration:
+        Rules: [{Id: expire-old-packages, Status: Enabled, ExpirationInDays: 30}]
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${StackName}-github-deploy"
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub "arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubRepo}:ref:refs/heads/main"
+      Policies:
+        - PolicyName: deploy-app-stack
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: CloudFormation
+                Effect: Allow
+                Action: cloudformation:*
+                Resource:
+                  - !Sub "arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${StackName}/*"
+                  - !Sub "arn:aws:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31"
+              - Sid: CloudFormationRead
+                Effect: Allow
+                Action: [cloudformation:ValidateTemplate, cloudformation:GetTemplateSummary, cloudformation:ListStacks]
+                Resource: "*"
+              - Sid: Packages
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:ListBucket, s3:GetBucketLocation]
+                Resource: [!GetAtt ArtifactsBucket.Arn, !Sub "${ArtifactsBucket.Arn}/*"]
+              - Sid: AppResources
+                Effect: Allow
+                Action: [lambda:*, dynamodb:*, logs:*, scheduler:*]
+                Resource:
+                  - !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${StackName}-*"
+                  - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${StackName}-*"
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${StackName}-*"
+                  - !Sub "arn:aws:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/*/${StackName}-*"
+              - Sid: CandlesBucket
+                Effect: Allow
+                Action: [s3:CreateBucket, s3:DeleteBucket, s3:ListBucket, "s3:GetBucket*", "s3:PutBucket*",
+                         s3:GetEncryptionConfiguration, s3:PutEncryptionConfiguration, s3:GetLifecycleConfiguration,
+                         s3:PutLifecycleConfiguration]
+                Resource: !Sub "arn:aws:s3:::${StackName}-candles-*"
+              - Sid: ReadOnlyLookups
+                Effect: Allow
+                Action: [lambda:GetFunctionUrlConfig, logs:DescribeLogGroups, dynamodb:DescribeTable, dynamodb:ListTables,
+                         scheduler:GetSchedule, scheduler:ListSchedules, ssm:GetParameters]
+                Resource: "*"
+              - Sid: AppRoles
+                Effect: Allow
+                Action: [iam:CreateRole, iam:DeleteRole, iam:GetRole, iam:TagRole, iam:UntagRole, iam:UpdateAssumeRolePolicy,
+                         iam:PutRolePolicy, iam:DeleteRolePolicy, iam:GetRolePolicy, iam:AttachRolePolicy, iam:DetachRolePolicy,
+                         iam:ListRolePolicies, iam:ListAttachedRolePolicies, iam:PassRole]
+                Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/${StackName}-*"
+
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub "${StackName}-monthly"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: {Amount: !Ref MonthlyBudgetUsd, Unit: USD}
+      NotificationsWithSubscribers:
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50, ThresholdType: PERCENTAGE}
+          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref BudgetEmail}]
+        - Notification: {NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE}
+          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref BudgetEmail}]
+
+Outputs:
+  DeployRoleArn:
+    Description: Put this in GitHub > Settings > Secrets and variables > Actions > Variables as AWS_DEPLOY_ROLE_ARN.
+    Value: !GetAtt DeployRole.Arn
+  ArtifactsBucketName:
+    Description: Put this in the same place as AWS_ARTIFACTS_BUCKET.
+    Value: !Ref ArtifactsBucket
