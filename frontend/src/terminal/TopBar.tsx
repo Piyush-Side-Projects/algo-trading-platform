@@ -7,8 +7,8 @@ import { TIMEFRAMES, useDesk } from "./desk";
 
 const ICON = { size: 15, strokeWidth: 1.5 } as const;
 
-export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpen }: {
-  onToggleLeft: () => void; onToggleRight: () => void; leftOpen: boolean; rightOpen: boolean;
+export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpen, leftDocked, rightDocked }: {
+  onToggleLeft: () => void; onToggleRight: () => void; leftOpen: boolean; rightOpen: boolean; leftDocked: boolean; rightDocked: boolean;
 }) {
   const { quotes, symbol, setSymbol, interval, setInterval, gate, health, offline } = useDesk();
   const [showMoney, setShowMoney] = useShowMoney();
@@ -18,10 +18,10 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
 
   return (
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-hairline bg-panel px-3">
-      <button type="button" onClick={onToggleLeft} aria-label="Toggle scanner" aria-pressed={leftOpen}
-        className={cn("grid size-7 place-items-center rounded-sm text-fg-2 transition-colors hover:bg-elevated hover:text-fg min-[900px]:hidden", leftOpen && "bg-elevated text-fg")}>
+      {!leftDocked && <button type="button" onClick={onToggleLeft} aria-label="Toggle scanner" aria-pressed={leftOpen}
+        className={cn("grid size-7 place-items-center rounded-sm text-fg-2 transition-colors hover:bg-elevated hover:text-fg", leftOpen && "bg-elevated text-fg")}>
         <ListFilter {...ICON} />
-      </button>
+      </button>}
 
       <label className="flex items-center gap-2">
         <span className="sr-only">Symbol</span>
@@ -78,10 +78,10 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
           <TooltipContent side="bottom">Video 22: think in R, not money. Rupee P&L is {showMoney ? "shown" : "hidden"}.</TooltipContent>
         </Tooltip>
 
-        <button type="button" onClick={onToggleRight} aria-label="Toggle trade panel" aria-pressed={rightOpen}
-          className={cn("grid size-7 place-items-center rounded-sm text-fg-2 transition-colors hover:bg-elevated hover:text-fg min-[1280px]:hidden", rightOpen && "bg-elevated text-fg")}>
+        {!rightDocked && <button type="button" onClick={onToggleRight} aria-label="Toggle trade panel" aria-pressed={rightOpen}
+          className={cn("grid size-7 place-items-center rounded-sm text-fg-2 transition-colors hover:bg-elevated hover:text-fg", rightOpen && "bg-elevated text-fg")}>
           <PanelRight {...ICON} />
-        </button>
+        </button>}
       </div>
     </header>
   );

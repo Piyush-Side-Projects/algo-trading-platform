@@ -18,13 +18,13 @@ const Risk = lazy(() => import("./pages/Risk"));
 const TradeManagement = lazy(() => import("./pages/TradeManagement"));
 const Psychology = lazy(() => import("./pages/Psychology"));
 
-const VIEWS: { key: View; label: string; icon: typeof BarChart3 }[] = [
+const VIEWS: { key: View; label: string; short?: string; icon: typeof BarChart3 }[] = [
   { key: "chart", label: "Chart", icon: CandlestickChart },
   { key: "lab", label: "Chart lab", icon: FlaskConical },
-  { key: "mtf", label: "Multi-timeframe", icon: Layers3 },
+  { key: "mtf", label: "Multi-timeframe", short: "MTF", icon: Layers3 },
   { key: "backtest", label: "Backtest", icon: BarChart3 },
   { key: "risk", label: "Risk", icon: Scale },
-  { key: "manage", label: "Trade management", icon: ListChecks },
+  { key: "manage", label: "Trade management", short: "Manage", icon: ListChecks },
   { key: "psych", label: "Psychology", icon: Brain },
   { key: "orders", label: "Orders", icon: Receipt },
 ];
@@ -59,7 +59,8 @@ function Cockpit() {
   const mid = useMinWidth(900);
   const [leftDrawer, setLeftDrawer] = useState(false);
   const [rightDrawer, setRightDrawer] = useState(false);
-  const leftDocked = mid, rightDocked = wide;
+  // On iPad widths the scanner stays docked only beside the chart; the deeper tools get the full width.
+  const leftDocked = mid && (wide || view === "chart"), rightDocked = wide;
 
   const open = (v: View) => { setView(v); if (!rightDocked) setRightDrawer(false); };
   // Gate, tilt and plans change in the workspace views; refresh them when going back to the chart.
@@ -72,7 +73,7 @@ function Cockpit() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <TopBar leftOpen={leftDrawer} rightOpen={rightDrawer}
+      <TopBar leftOpen={leftDrawer} rightOpen={rightDrawer} leftDocked={leftDocked} rightDocked={rightDocked}
         onToggleLeft={() => { setLeftDrawer((o) => !o); setRightDrawer(false); }}
         onToggleRight={() => { setRightDrawer((o) => !o); setLeftDrawer(false); }} />
 
@@ -85,11 +86,12 @@ function Cockpit() {
 
         <main className="flex min-w-0 flex-1 flex-col">
           <nav aria-label="Workspace" className="flex h-9 shrink-0 items-stretch overflow-x-auto border-b border-hairline bg-panel">
-            {VIEWS.map(({ key, label, icon: Icon }) => (
-              <button key={key} type="button" onClick={() => setView(key)} aria-current={view === key ? "page" : undefined}
-                className={cn("relative flex shrink-0 items-center gap-1.5 px-3 text-[12px] text-fg-2 transition-colors hover:text-fg",
+            {VIEWS.map(({ key, label, short, icon: Icon }) => (
+              <button key={key} type="button" onClick={() => { setView(key); setLeftDrawer(false); }} aria-current={view === key ? "page" : undefined}
+                className={cn("relative flex shrink-0 items-center gap-1.5 px-2.5 text-[12px] min-[1100px]:px-3 text-fg-2 transition-colors hover:text-fg",
                   view === key && "text-fg after:absolute after:inset-x-2 after:bottom-0 after:h-px after:bg-cta")}>
-                <Icon size={14} strokeWidth={1.5} />{label}
+                <Icon size={14} strokeWidth={1.5} className="hidden min-[1100px]:block" />
+                {short ? <><span className="min-[1100px]:hidden">{short}</span><span className="hidden min-[1100px]:inline">{label}</span></> : label}
               </button>
             ))}
           </nav>

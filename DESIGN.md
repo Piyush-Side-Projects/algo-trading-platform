@@ -44,7 +44,8 @@ Chart overlays reuse the same three signal colours plus the accent; zone fills u
 
 ## Typography
 - UI / Labels: "IBM Plex Sans" (self-hosted via `@fontsource`), 13px base, 11px uppercase labels tracked at 0.06em (`.label` utility).
-- Numbers / Prices / R-multiples / Timestamps: "JetBrains Mono" with `font-variant-numeric: tabular-nums` on every numeric cell (`.num` utility) so live prices and tables align without jitter.
+- Numbers / Prices / R-multiples / Timestamps: "JetBrains Mono" (`.num` utility). `font-variant-numeric: tabular-nums` is set on `body`, so every figure in the app, prose included, has fixed width and tables align without jitter.
+- Verdict and status copy names the failure, not the rule: `Blocked: stage 1 (bias) failed`, `Blocked: no written trade plan`.
 
 ## Motion
 - Transitions: 150ms `cubic-bezier(0.2, 0, 0, 1)` for panel switches, hover states and drawers. Colour and opacity only; no transforms.
@@ -54,10 +55,10 @@ Chart overlays reuse the same three signal colours plus the accent; zone fills u
 ## Layout Architecture (Trading Cockpit)
 - Compact single-row top bar (44px): symbol selector, HTF/MTF/LTF timeframe switcher (swing default Weekly / Daily / 4H), Daily/Weekly R-loss limit meter, **Kite status: `Kite live` or `Kite not connected`** (there is no paper mode: real trades go through Kite once the adapter is wired), and the ₹ P&L visibility toggle (hidden by default, video 22).
 - 3-pane desktop grid (collapsible on iPad):
-  1. Left rail (260px): NSE scanner in three lists, **Opportunity** (price in the buy zone), **Radar** (in range, waiting) and **Universe** (everything watched), each sorted by 7-stage readiness score. These lists are what will trigger calls.
+  1. Left rail (260px): NSE scanner in three lists, each sorted by 7-stage readiness (stages passed, 0–7). **Opportunity**: trap and confirmation passed, price at or coming into the OTE entry zone. **Radar**: higher-timeframe bias clear, waiting for levels / the sweep / confirmation. **Universe**: everything watched. These lists are what will trigger calls.
   2. Center workspace (flex-1): full-height Lightweight Charts v5 canvas with toggleable SMC overlays (BOS/CHoCH, OB, FVG, Breaker, P/D 50%, OTE 62–79%, Inducement, Liquidity). The deeper tools (chart lab with every parameter, multi-timeframe, backtest, risk, trade management, psychology, orders) open as workspace views in the same pane.
   3. Right panel (320px): tabs for [7-Stage] | [Risk Gate & Plan] | [Tilt & Journal].
-- iPad: below 1280px the right panel becomes a drawer opened from the top bar; below 900px the left rail does too. The chart always keeps the remaining width.
+- iPad: below 1280px the right panel becomes a drawer opened from the top bar, and the scanner stays docked only beside the chart (the deeper tools get the full width); below 900px the scanner is always a drawer. Short workspace labels (MTF, Manage) below 1100px.
 - Risk Gate states must be unmistakable: a blocked trade (missing plan, >1% risk, >50% position cap, daily or weekly loss limit hit, tilt cooldown) disables execution and lists the exact failed rule inline.
 
 ## Components and libraries (locked)

@@ -8,8 +8,8 @@ import { useDesk } from "./desk";
 import type { List, ScanRow } from "./scanner";
 
 const LISTS: { key: List; label: string; hint: string }[] = [
-  { key: "opportunity", label: "Opportunity", hint: "Bias set, price in discount and at an OB / FVG / zone or in the OTE band." },
-  { key: "radar", label: "Radar", hint: "Bias set and a live impulse range: waiting for price to reach the zone." },
+  { key: "opportunity", label: "Opportunity", hint: "Trap and confirmation passed: price is at or coming into the OTE entry zone." },
+  { key: "radar", label: "Radar", hint: "Higher-timeframe bias is clear: waiting for levels, the sweep or confirmation." },
   { key: "universe", label: "Universe", hint: "Every watched NSE symbol." },
 ];
 
@@ -62,7 +62,6 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
     universe: scanner.length,
   }), [scanner]);
   const rows = useMemo(() => (list === "universe" ? scanner : scanner.filter((r) => r.list === list)), [scanner, list]);
-  const provisional = scanner.some((r) => r.source === "provisional");
   const active = LISTS.find((l) => l.key === list)!;
 
   return (
@@ -88,12 +87,10 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
         <DataTable className="table-fixed" dense data={rows} columns={columns} rowKey={(r) => r.symbol} selectedKey={symbol}
           initialSort={[{ id: "score", desc: true }]}
           onRowClick={(r) => { setSymbol(r.symbol); onPick?.(); }}
-          empty={scanning ? "Scanning…" : list === "opportunity" ? "Nothing in a buy zone right now." : "No symbols in this list."} />
+          empty={scanning ? "Scanning…" : list === "opportunity" ? "Nothing has reached the entry zone." : list === "radar" ? "No symbol has a clear bias yet." : "No symbols watched."} />
       </div>
       <p className="shrink-0 border-t border-hairline px-3 py-2 text-[11px] leading-snug text-fg-3">
-        {provisional
-          ? "Readiness is provisional: 7 checks from the current engines until the 7-stage model is merged. Prices are simulated."
-          : "Readiness = stages passed in the 7-stage model."}
+        Readiness = stages passed in the 7-stage model (1D), each a hard filter. Prices are simulated until the data feed is wired.
       </p>
     </aside>
   );

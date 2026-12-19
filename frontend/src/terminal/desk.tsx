@@ -2,7 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { defaults } from "../pages/Analysis";
-import type { AnalysisParamSpecs, AnalysisResult, Funds, GateRisk, Health, PsychologyResult, Quote, TiltInfo, TradePlan } from "../types";
+import type { AnalysisParamSpecs, AnalysisResult, Funds, GateRisk, Health, ModelStatus, PsychologyResult, Quote, TiltInfo, TradePlan } from "../types";
 import { scan, type ScanRow } from "./scanner";
 
 // Swing default (Piyush trades swing): structure on Weekly, setup on Daily, entry on 4H.
@@ -37,6 +37,7 @@ interface Desk {
   psych: PsychologyResult | null;
   plans: TradePlan[];
   funds: Funds | null;
+  model: ModelStatus | null; // video 31 rollout: risk allowed now for 7-stage trades
   refreshAccount: () => void;
 }
 
@@ -63,6 +64,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [psych, setPsych] = useState<PsychologyResult | null>(null);
   const [plans, setPlans] = useState<TradePlan[]>([]);
   const [funds, setFunds] = useState<Funds | null>(null);
+  const [model, setModel] = useState<ModelStatus | null>(null);
 
   useEffect(() => {
     api.health().then(setHealth).catch(() => setOffline(true));
@@ -76,6 +78,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     api.psychology().then(setPsych).catch(() => {});
     api.plans().then(setPlans).catch(() => {});
     api.funds().then(setFunds).catch(() => {});
+    api.modelStatus().then(setModel).catch(() => {});
   }, []);
   useEffect(() => { refreshAccount(); }, [refreshAccount]);
 
@@ -105,7 +108,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
 
   const value: Desk = {
     health, offline, quotes, symbol, setSymbol, interval, setInterval, analysis, analysisError, scanner, scanning,
-    gate, tilt, psych, plans, funds, refreshAccount,
+    gate, tilt, psych, plans, funds, model, refreshAccount,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

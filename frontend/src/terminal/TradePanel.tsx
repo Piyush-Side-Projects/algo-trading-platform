@@ -10,50 +10,64 @@ import { api } from "../api";
 import { useEffect, useState } from "react";
 import { useDesk } from "./desk";
 import { Readiness } from "./ScannerRail";
-import type { Check as StageCheck, ScanRow } from "./scanner";
+import type { ScanRow } from "./scanner";
 
 const ICON = { size: 14, strokeWidth: 1.5 } as const;
 const fmt = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export type View = "chart" | "lab" | "mtf" | "backtest" | "risk" | "manage" | "psych" | "orders";
 
-export interface GateRule { key: string; title: string; ok: boolean | null; detail: string }
-interface Sizing { entry: number; stop: number; target: number | null; perShare: number; shares: number; riskPct: number; positionPct: number; rr: number | null }
+export interface GateRule { key: string; title: string; ok: boolean | null; detail: string; blocked: string } // blocked = verdict text when it fails
+interface Sizing { entry: number; stop: number; target: number | null; perShare: number; shares: number; cappedBy: string | null; riskPct: number; positionPct: number; rr: number | null }
 
-// Client-side mirror of the backend RiskGate rules, so the block reason is visible before an order is tried.
-// The backend gate stays the authority: every order still goes through it.
+// Client-side mirror of the backend RiskGate rules (app/risk/gate.py), so the block reason is visible before an order
+// is tried. The backend gate stays the authority: every order still goes through it.
 function useGate(row: ScanRow | undefined) {
-  const { gate, tilt, psych, plans, funds, symbol } = useDesk();
+  const { gate, tilt, psych, plans, funds, model, symbol } = useDesk();
   return useMemo(() => {
-    const riskCap = gate?.params.risk_pct ?? 1;
+    const fullRisk = gate?.params.risk_pct ?? 1;
+    // Video 31 rollout: 7-stage trades risk the reduced rollout % until live expectancy matches the backtest.
+    const riskCap = model ? Math.min(fullRisk, model.risk_pct_now) : fullRisk;
     const posCap = gate?.params.max_position_pct ?? 50;
     const equity = funds?.equity ?? 0;
+    const s = row?.setup;
     let sizing: Sizing | null = null;
-    if (row?.entry != null && row.stop != null && equity > 0 && row.entry !== row.stop) {
-      const perShare = Math.abs(row.entry - row.stop);
-      const shares = Math.floor((equity * riskCap) / 100 / perShare);
+    if (s?.entry != null && s.stop != null && equity > 0 && s.entry !== s.stop) {
+      const perShare = Math.abs(s.entry - s.stop);
+      const byRisk = Math.floor((equity * riskCap) / 100 / perShare);
+      const byCap = Math.floor((equity * posCap) / 100 / s.entry);
+      const shares = Math.min(byRisk, byCap); // whole shares, rounded down, capped by the position limit (video 20)
+      const target = s.final ?? s.t1;
       sizing = {
-        entry: row.entry, stop: row.stop, target: row.target, perShare, shares,
-        riskPct: (shares * perShare * 100) / equity, positionPct: (shares * row.entry * 100) / equity,
-        rr: row.target != null ? Math.abs(row.target - row.entry) / perShare : null,
+        entry: s.entry, stop: s.stop, target, perShare, shares, cappedBy: byCap < byRisk ? "position cap" : null,
+        riskPct: (shares * perShare * 100) / equity, positionPct: (shares * s.entry * 100) / equity,
+        rr: target != null ? Math.abs(target - s.entry) / perShare : null,
       };
     }
-    const plan = plans.find((p) => p.symbol === symbol && p.status === "planned");
-    const st = gate?.status;
+    const plan = plans.find((p) => p.symbol === symbol && (p.status === "planned" || p.status === "open"));
+    const st = gate?.status, g = psych?.guard, t = tilt?.status;
+    const passed = s?.passed ?? 0;
     const rules: GateRule[] = [
-      { key: "setup", title: "Setup with entry and stop", ok: sizing !== null, detail: sizing ? `Entry ${fmt(sizing.entry)}, stop ${fmt(sizing.stop)}.` : "No live setup with an entry and a stop on 1D." },
-      { key: "plan", title: "Written trade plan", ok: !!plan, detail: plan ? `${plan.id}: entry ${fmt(plan.entry)}, stop ${fmt(plan.stop)}.` : `No planned trade for ${symbol}. Write one in Trade management.` },
-      { key: "risk", title: `Risk ≤ ${riskCap}% of equity`, ok: sizing ? sizing.riskPct <= riskCap + 1e-9 : null, detail: sizing ? `${sizing.riskPct.toFixed(2)}% at ${sizing.shares} shares.` : "Needs a setup." },
-      { key: "cap", title: `Position ≤ ${posCap}% cap`, ok: sizing ? sizing.positionPct <= posCap : null, detail: sizing ? `${sizing.positionPct.toFixed(1)}% of equity in one position.` : "Needs a setup." },
-      { key: "day", title: "Daily loss limit", ok: st ? st.day_r > -st.daily_limit_r : null, detail: st ? `${st.day_r.toFixed(2)}R of −${st.daily_limit_r}R.` : "…" },
-      { key: "week", title: "Weekly loss limit", ok: st ? st.week_r > -st.weekly_limit_r : null, detail: st ? `${st.week_r.toFixed(2)}R of −${st.weekly_limit_r}R.` : "…" },
-      { key: "tilt", title: "No tilt cooldown", ok: tilt ? !tilt.status.blocked : null, detail: tilt?.status.blocked ? tilt.status.reason : `Tilt score ${tilt?.status.tilt_score ?? 0}.` },
-      { key: "guard", title: "Psychology guard", ok: psych ? !psych.guard.blocked : null, detail: psych?.guard.blocked ? psych.guard.reason : `${psych?.guard.new_trades_today ?? 0} new trades today.` },
+      { key: "stages", title: "All 7 stages passed", blocked: s ? `stage ${passed + 1} (${s.first_failed ?? "next"}) failed` : "no 7-stage setup", ok: !!s && passed === 7,
+        detail: s ? (passed === 7 ? `Rules version ${row?.rulesVersion}.` : `${passed} of 7: ${s.first_failed ?? "next stage"} failed. ${s.blocker ?? ""}`) : "No sweep to evaluate on 1D." },
+      { key: "plan", title: "Written trade plan, locked before entry", blocked: "no written trade plan", ok: !!plan,
+        detail: plan ? `${plan.id} ${plan.status}${plan.locked ? ", locked" : ""}: entry ${fmt(plan.entry)}, stop ${fmt(plan.stop)}${plan.stages_passed != null ? `, ${plan.stages_passed}/7 stages` : ""}.`
+          : `No planned trade for ${symbol}. Write one in Trade management.` },
+      { key: "risk", title: `Risk ≤ ${riskCap}% of equity`, blocked: `risk above ${riskCap}%`, ok: sizing ? sizing.riskPct <= riskCap + 1e-9 : null,
+        detail: sizing ? `${sizing.riskPct.toFixed(2)}% at ${sizing.shares} shares.${riskCap < fullRisk ? ` Rollout risk (full ${fullRisk}%).` : ""}` : "Needs an entry and a stop." },
+      { key: "cap", title: `Position ≤ ${posCap}% of equity`, blocked: `position above ${posCap}%`, ok: sizing ? sizing.positionPct <= posCap + 1e-9 : null,
+        detail: sizing ? `${sizing.positionPct.toFixed(1)}% in one position${sizing.cappedBy ? ", shares cut to the cap (risk below 1R)" : ""}.` : "Needs an entry and a stop." },
+      { key: "day", title: "Daily loss limit", blocked: "daily loss limit hit", ok: st ? st.day_r > -st.daily_limit_r : null, detail: st ? `${st.day_r.toFixed(2)}R of −${st.daily_limit_r}R.` : "…" },
+      { key: "week", title: "Weekly loss limit", blocked: "weekly loss limit hit", ok: st ? st.week_r > -st.weekly_limit_r : null, detail: st ? `${st.week_r.toFixed(2)}R of −${st.weekly_limit_r}R.` : "…" },
+      { key: "pause", title: "Break after losses", blocked: "break after losses", ok: g ? !g.blocked : null,
+        detail: g?.blocked ? g.reason : `${g?.losses_in_a_row_today ?? 0} losses in a row today, ${g?.new_trades_today ?? 0} new trades.` },
+      { key: "tilt", title: "No tilt cooldown", blocked: "tilt cooldown", ok: t ? !t.blocked : null,
+        detail: t?.blocked ? t.reason : `Tilt score ${t?.tilt_score ?? 0} of 7${t?.cooldown_until ? `, cooldown until ${new Date(t.cooldown_until).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}` : ""}.` },
     ];
-    if (st?.blocked && st.reason) rules.push({ key: "limits", title: "Loss limits", ok: false, detail: st.reason });
+    if (st?.blocked && st.reason) rules.push({ key: "limits", title: "Loss limits", blocked: "loss limits", ok: false, detail: st.reason });
     const failed = rules.filter((r) => r.ok === false);
-    return { rules, failed, sizing, plan, equity };
-  }, [gate, tilt, psych, plans, funds, symbol, row]);
+    return { rules, failed, sizing, plan, equity, riskCap, fullRisk, model };
+  }, [gate, tilt, psych, plans, funds, model, symbol, row]);
 }
 
 export default function TradePanel({ onOpen }: { onOpen: (v: View) => void }) {
@@ -79,7 +93,7 @@ export default function TradePanel({ onOpen }: { onOpen: (v: View) => void }) {
       <div className={cn("shrink-0 border-t px-3 py-2.5", blocked ? "border-bear/40 bg-bear-tint" : "border-bull/40 bg-bull-tint")} role="status" aria-live="polite">
         <div className={cn("flex items-center gap-2 text-[13px] font-medium", blocked ? "text-bear" : "text-bull")}>
           {blocked ? <OctagonX {...ICON} /> : <ShieldCheck {...ICON} />}
-          {blocked ? `Blocked: ${g.failed[0].title.toLowerCase()}` : "Gate clear"}
+          {blocked ? `Blocked: ${g.failed[0].blocked}` : "Gate clear"}
         </div>
         {blocked && <p className="mt-0.5 text-[11px] leading-snug text-fg-2">{g.failed[0].detail}{g.failed.length > 1 ? ` (+${g.failed.length - 1} more)` : ""}</p>}
         <Button size="sm" disabled={blocked} onClick={() => onOpen("orders")}
@@ -91,7 +105,7 @@ export default function TradePanel({ onOpen }: { onOpen: (v: View) => void }) {
   );
 }
 
-function StatusIcon({ s }: { s: StageCheck["status"] | "ok" | "fail" | "na" }) {
+function StatusIcon({ s }: { s: "pass" | "fail" | "skipped" | "ok" | "na" }) {
   if (s === "pass" || s === "ok") return <Check {...ICON} className="mt-px shrink-0 text-bull" aria-label="pass" />;
   if (s === "fail") return <X {...ICON} className="mt-px shrink-0 text-bear" aria-label="fail" />;
   return <CircleDashed {...ICON} className="mt-px shrink-0 text-fg-3" aria-label="not checked" />;
@@ -99,29 +113,42 @@ function StatusIcon({ s }: { s: StageCheck["status"] | "ok" | "fail" | "na" }) {
 
 function Stages({ row }: { row: ScanRow | undefined }) {
   if (!row) return <p className="p-3 text-[12px] text-fg-3">Scanning this symbol…</p>;
+  const st = row.setup;
   return (
     <div className="p-3">
       <div className="mb-3 flex items-center justify-between">
         <div>
           <div className="text-[13px] font-semibold">{row.symbol} <span className="font-normal text-fg-2">1D</span></div>
-          <div className="text-[11px] text-fg-3">{row.source === "seven_stage" ? "7-stage model" : "Provisional 7 checks"} · bias <span className={row.bias === "bullish" ? "text-bull" : row.bias === "bearish" ? "text-bear" : ""}>{row.bias}</span></div>
+          <div className="text-[11px] text-fg-3">
+            7-stage model, rules <span className="num">{row.rulesVersion}</span>
+            {st && <>, last sweep <span className={st.direction === "bullish" ? "text-bull" : "text-bear"}>{st.direction}</span></>}
+          </div>
         </div>
         <Readiness score={row.score} />
       </div>
-      <ol className="flex flex-col">
-        {row.checks.map((c, i) => (
-          <li key={c.key} className="flex gap-2 border-t border-hairline py-2">
-            <span className="num w-4 shrink-0 text-[11px] text-fg-3">{i + 1}</span>
-            <StatusIcon s={c.status} />
-            <div className="min-w-0">
-              <div className={cn("text-[12px]", c.status === "pass" ? "text-fg" : "text-fg-2")}>{c.title}</div>
-              <div className="text-[11px] leading-snug text-fg-3">{c.detail}</div>
-            </div>
-          </li>
-        ))}
-      </ol>
-      {row.blocker && <p className="mt-2 rounded-sm bg-warn-tint px-2 py-1.5 text-[11px] text-warn">Next: {row.blocker}</p>}
-      <p className="mt-3 text-[11px] text-fg-3">Analysis only, no orders.</p>
+      {row.stages.length ? (
+        <ol className="flex flex-col">
+          {row.stages.map((c) => (
+            <li key={c.stage} className="flex gap-2 border-t border-hairline py-2">
+              <StatusIcon s={c.status} />
+              <div className="min-w-0">
+                <div className={cn("text-[12px]", c.status === "pass" ? "text-fg" : c.status === "fail" ? "text-bear" : "text-fg-3")}>{c.title}</div>
+                <div className="text-[11px] leading-snug text-fg-3">{c.detail}</div>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : <p className="text-[12px] text-fg-3">No liquidity sweep on this chart yet, so there is nothing to run through the stages.</p>}
+      {row.blocker && row.score < 7 && <p className="mt-2 rounded-sm bg-warn-tint px-2 py-1.5 text-[11px] text-warn">{row.blocker}</p>}
+      {st?.entry != null && st.stop != null && (
+        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12px]">
+          <Row k="Entry" v={fmt(st.entry)} />
+          <Row k="Stop" v={fmt(st.stop)} tone="text-bear" />
+          {st.t1 != null && <Row k="T1" v={`${fmt(st.t1)}${st.r_t1 != null ? ` (${st.r_t1.toFixed(1)}R)` : ""}`} tone="text-bull" />}
+          {st.final != null && <Row k="Final" v={`${fmt(st.final)}${st.r_final != null ? ` (${st.r_final.toFixed(1)}R)` : ""}`} tone="text-bull" />}
+        </dl>
+      )}
+      <p className="mt-3 text-[11px] text-fg-3">Analysis only, no orders. Full panel and backtest in Chart lab.</p>
     </div>
   );
 }
@@ -142,8 +169,11 @@ function GateTab({ g, onOpen }: { g: ReturnType<typeof useGate>; onOpen: (v: Vie
           <Row k="Risk" v={`${s.riskPct.toFixed(2)}%`} />
           <Row k="Position" v={`${s.positionPct.toFixed(1)}%`} />
         </dl>
-      ) : <p className="text-[12px] text-fg-3">No live setup on 1D for this symbol.</p>}
-      <p className="mt-1.5 text-[11px] text-fg-3">Sized at the gate's risk % of equity {g.equity ? `₹${g.equity.toLocaleString("en-IN")}` : ""}. Levels from the current OTE / 7-stage setup.</p>
+      ) : <p className="text-[12px] text-fg-3">The 7-stage setup on 1D has no entry and stop yet.</p>}
+      <p className="mt-1.5 text-[11px] text-fg-3">
+        Sized at <span className="num">{g.riskCap}%</span> of equity{g.equity ? <> <span className="num">₹{g.equity.toLocaleString("en-IN")}</span></> : null}, whole shares, capped at the position limit. Levels from the 7-stage setup.
+        {g.model && !g.model.full_risk && <> {g.model.note}</>}
+      </p>
 
       <div className="label mt-4 mb-1">Gate rules</div>
       <ul>

@@ -115,6 +115,8 @@
     font-family: var(--font-sans);
     font-size: 13px;
     line-height: 1.45;
+    /* Every number in the app lines up: tabular figures everywhere, JetBrains Mono (.num) for prices and R. */
+    font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
   }
   /* 2% fractal-noise grain on the root canvas only */
