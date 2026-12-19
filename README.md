@@ -454,7 +454,7 @@ The chart shows the last traded price; a market order pays whatever rests on the
 - **Thin periods (IST)**: pre-open 9:00–9:15, first `open_avoid_minutes` (15) after 9:15, last `close_avoid_minutes` (15) before 15:30, closed hours, and `event_dates` (results, RBI, Budget).
 - **The 5 practical changes** are a checklist: spread first, limit for planned entries, clusters mapped, stop beyond the crowd, thin / news periods.
 - **Risk gate**: `spread_rule` (on) refuses a MARKET buy over the spread limit, only when a depth feed is set for the gate (none by default). `thin_market_rule` (off = advise only) refuses MARKET buys in thin periods. `size_for_slippage` (off) checks 1R against the stop's expected fill instead of the trigger. Limit orders are never refused on these grounds.
-- **Example** (4H, rupees ÷ 10): beginner market ₹6,350 / stop ₹6,340 inside the cluster → -1R; aware limit ₹6,360 / stop ₹6,290 below demand and the sweep / target ₹6,570 → +3R with 142 shares (78 under the 50% cap).
+- **Example** (the video's Bitcoin trades shown on an NSE stock, Daily, same R; both are on the panel): beginner market ₹1,350 / stop ₹1,340 inside the cluster → stopped (1R would need 1,000 shares; the 50% cap allows 370, so he loses ₹3,700); aware limit ₹1,360 / stop ₹1,290 below demand and the sweep / target ₹1,570 → +3R with 142 shares (₹29,820). Slippage: the video's 2 BTC at 64,001 / 64,005 / 64,010 = 64,005.75, and on NSE 2,000 shares at ₹1,500.05 / 1,500.25 / 1,500.50 = ₹1,500.29 average (₹575 over the chart price).
 
 ## Open design questions (for later)
 

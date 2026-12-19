@@ -157,18 +157,23 @@ export default function Execution({ symbol }: { symbol: string }) {
         {ex && (
           <>
             <hr />
-            <h3>Video example in rupees (4H, ÷10)</h3>
-            <p className="muted small">Swing low ₹{money(ex.swing_low)}, demand ₹{money(ex.demand[0])}–{money(ex.demand[1])}, sweep to ₹{money(ex.sweep_low)}, equal highs ₹{money(ex.equal_highs)}. 1R = ₹10,000.</p>
+            <h3>Video example: market order into the stop crowd vs patient limit</h3>
+            <p className="small muted"><b>Video's original</b> ({ex.original.market}): {ex.original.summary.join(" ")}</p>
+            <p className="small"><b>NSE version</b>: {ex.market}, same R, 1R = ₹10,000. Step by step:</p>
+            <ol className="checklist small">{ex.steps.map((t) => <li key={t}>{t}</li>)}</ol>
             <table className="small">
-              <thead><tr><th>Trader</th><th>Order</th><th className="num">Entry</th><th className="num">Stop</th><th className="num">Target</th><th className="num">Shares</th><th className="num">Under 50% cap</th><th className="num">Result</th></tr></thead>
+              <thead><tr><th>Trader</th><th>Order</th><th className="num">Entry</th><th className="num">Stop</th><th className="num">Target</th><th className="num">Shares</th><th className="num">Result</th></tr></thead>
               <tbody>{ex.rows.map((r) => (
                 <tr key={r.trader} title={r.note}><td>{r.trader}</td><td>{r.order}</td><td className="num">{money(r.entry)}</td><td className="num">{money(r.stop)}</td>
-                  <td className="num">{money(r.target)}</td><td className="num">{r.shares.toLocaleString("en-IN")}</td><td className="num">{r.capped_shares}</td>
-                  <td className={`num ${r.result_r > 0 ? "up" : "down"}`}>{r.result_r > 0 ? "+" : ""}{r.result_r}R</td></tr>
+                  <td className="num">{money(r.target)}</td><td className="num">{r.shares}{r.shares < r.shares_for_1r ? ` (cap; 1R needs ${r.shares_for_1r.toLocaleString("en-IN")})` : ""}</td>
+                  <td className={`num ${r.result_r > 0 ? "up" : "down"}`}>{r.result_r > 0 ? "+" : ""}{r.result_r}R (₹{Math.round(r.result_rupees).toLocaleString("en-IN")})</td></tr>
               ))}</tbody>
             </table>
             <p className="muted small">{ex.note}</p>
-            <p className="small">Slippage from the video: a market buy of {ex.slippage_demo.qty} at a chart price of {ex.slippage_demo.chart.toLocaleString("en-IN")} takes {ex.slippage_fill.levels.map((l) => `${l.qty} @ ${l.price.toLocaleString("en-IN")}`).join(", ")} = average {ex.slippage_fill.avg_price?.toLocaleString("en-IN")} ({ex.slippage_fill.slippage} per unit worse).</p>
+            <h3>Slippage: what a market order really pays</h3>
+            {([ex.slippage.original, ex.slippage.nse] as const).map((c, i) => (
+              <p key={i} className="small"><b>{i === 0 ? "Video's original" : "NSE version"}</b> ({c.market}): {c.note} It takes {c.fill.levels.map((l) => `${l.qty.toLocaleString("en-IN")} @ ${l.price.toLocaleString("en-IN")}`).join(", ")} = average {c.fill.avg_price?.toLocaleString("en-IN")}, {c.fill.slippage?.toFixed(2)} a unit worse than the chart{c.fill.slippage_total ? ` (${c.fill.slippage_total.toLocaleString("en-IN")} in total)` : ""}.</p>
+            ))}
           </>
         )}
       </section>

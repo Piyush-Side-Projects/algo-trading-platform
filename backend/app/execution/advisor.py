@@ -18,7 +18,7 @@ from datetime import datetime, time, timedelta, timezone
 
 from pydantic import BaseModel, Field
 
-from app.execution.orderbook import Fill, OrderBook, walk
+from app.execution.orderbook import Fill, Level, OrderBook, walk
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -221,21 +221,53 @@ def gate_reason(now: datetime, p: ExecParams, book: OrderBook | None, is_market:
     return None
 
 
-def example(equity: float = 1_000_000, risk_pct: float = 1.0) -> dict:
-    """Video 27's 4H example as rupees ÷ 10. Obvious swing low ₹6,350, demand ₹6,300–6,330 below it.
-    Beginner: market buy ₹6,350, stop ₹6,340 inside the retail stop cluster → the sweep to ₹6,320 stops him out.
-    Aware: waits for the cascade (wick to ₹6,320 into demand, volume spike) and a close back above ₹6,350, then a
-    limit ₹6,360 on a minor pullback, stop ₹6,290 below the zone and sweep, target ₹6,570 below equal highs → 3R."""
+def example(equity: float = 1_000_000, risk_pct: float = 1.0, max_position_pct: float = 50) -> dict:
+    """Video 27's examples, as the video told them (Bitcoin) and on an NSE stock (Daily, cash delivery, INR).
+
+    NSE prices = video ÷ 10 − 5,000, so the R of each trade is unchanged. Obvious swing low ₹1,350, demand
+    ₹1,300–1,330 below it. Beginner: market buy ₹1,350, stop ₹1,340 inside the stop cluster under the low → the sweep
+    to ₹1,320 takes the stop. Aware: waits for the cascade into demand and a close back above ₹1,350, then a limit at
+    ₹1,360 on a small pullback, stop ₹1,290 below the zone and the sweep, target ₹1,570 below equal highs → 3R."""
     one_r = equity * risk_pct / 100
+    cap = equity * max_position_pct / 100
     rows = []
-    for name, kind, entry, stop, target, res, why in (
-            ("Beginner", "market", 6350.0, 6340.0, 6570.0, -1.0, "Stop inside the cluster under the obvious low; the sweep fills it (an SL-M can fill lower still)."),
-            ("Order-book aware", "limit", 6360.0, 6290.0, 6570.0, 3.0, "Waited for the stop cascade into demand and a close back above, limit on the pullback.")):
-        shares = int(one_r // (entry - stop))
-        rows.append({"trader": name, "order": kind, "entry": entry, "stop": stop, "target": target, "shares": shares,
-                     "position": shares * entry, "result_r": res, "result_rupees": res * shares * (entry - stop), "note": why})
-    return {"swing_low": 6350.0, "demand": [6300.0, 6330.0], "sweep_low": 6320.0, "equal_highs": 6580.0, "rows": rows,
-            "slippage_demo": {"levels": [[64001, 0.5], [64005, 0.8], [64010, 0.7]], "qty": 2, "chart": 64000},
-            "note": ("The beginner's ₹10 stop needs 1,000 shares (₹63.5 lakh) for 1R: more than the account. The aware trader "
-                     "keeps the same ₹10,000 risk with a wider stop and 142 shares. On a ₹10 lakh account the 50% position cap "
-                     "allows 78 shares for both, so the aware trade risks about 0.55R there (a smaller win, same idea).")}
+    for name, kind, entry, stop, target, won, why in (
+            ("Beginner", "market", 1350.0, 1340.0, 1570.0, False, "Stop inside the cluster under the obvious low; the sweep fills it (an SL-M can fill lower still)."),
+            ("Order-book aware", "limit", 1360.0, 1290.0, 1570.0, True, "Waited for the stop cascade into demand and a close back above, limit on the pullback.")):
+        want = int(one_r // (entry - stop))
+        shares = min(want, int(cap // entry))
+        risk = shares * (entry - stop)
+        res = round((target - entry) / (entry - stop), 2) if won else -1.0
+        rows.append({"trader": name, "order": kind, "entry": entry, "stop": stop, "target": target, "shares_for_1r": want,
+                     "shares": shares, "position": shares * entry, "risk_rupees": risk, "result_r": res,
+                     "result_rupees": round(res * risk, 2), "account_r": round(res * risk / one_r, 2), "note": why})
+
+    def fill(levels: list[tuple[float, float]], qty: float, chart: float) -> dict:
+        book = OrderBook(symbol="-", ts=datetime.now(timezone.utc), last=chart, bids=[],
+                         asks=[Level(price=pr, qty=q) for pr, q in levels], source="example")
+        return {"levels": [list(x) for x in levels], "qty": qty, "chart": chart, "fill": walk(book, "BUY", qty, chart).model_dump()}
+
+    return {
+        "market": "NSE stock, Daily candles, cash delivery (long only)",
+        "original": {"market": "Bitcoin, 4H, points",
+                     "summary": ["Obvious swing low 63,500, demand 63,000–63,300 below it.",
+                                 "Beginner: market buy 63,500, stop 63,400 just under the low: the sweep to 63,200 stops him out, -1R.",
+                                 "Aware trader: waits for the sweep into demand and a close back above, limit 63,600, stop 62,900, target 65,700 = 3R."]},
+        "steps": ["The stock has an obvious swing low at ₹1,350. Most buyers put their stop just under it, so a crowd of sell stops sits at ₹1,346–1,350.",
+                  "Below that is a demand zone at ₹1,300–1,330.",
+                  "The beginner buys at market ₹1,350 with a ₹10 stop at ₹1,340, right inside that crowd.",
+                  "Price dips to ₹1,320: the crowd's stops trigger as market sell orders, the beginner is stopped out. An SL-M can fill even lower than ₹1,340.",
+                  "The dip reaches demand on high volume and the day closes back above ₹1,350: the stops were the fuel, not a breakdown.",
+                  "The aware trader then places a limit buy at ₹1,360 on a small pullback, stop ₹1,290 below the zone and the sweep (₹70 a share).",
+                  "Target ₹1,570, just under equal highs at ₹1,580 (buy stops above them): ₹210 = 3R."],
+        "swing_low": 1350.0, "demand": [1300.0, 1330.0], "sweep_low": 1320.0, "equal_highs": 1580.0, "rows": rows,
+        "slippage": {
+            "original": {"market": "Bitcoin", "note": "Buy 2 BTC at market with the chart at 64,000.",
+                         **fill([(64001, 0.5), (64005, 0.8), (64010, 0.7)], 2, 64000)},
+            "nse": {"market": "NSE stock", "note": "Buy 2,000 shares at market with the chart at ₹1,500.00.",
+                    **fill([(1500.05, 500), (1500.25, 800), (1500.50, 700)], 2000, 1500.0)},
+        },
+        "note": (f"The beginner's ₹10 stop would need {rows[0]['shares_for_1r']:,} shares for 1R, more than the 50% position cap "
+                 f"allows ({rows[0]['shares']} shares), so he loses his whole stop, ₹{rows[0]['risk_rupees']:,.0f}. The aware trader's wider "
+                 f"stop fits 1R in {rows[1]['shares']} shares (₹{rows[1]['position']:,.0f}) and makes +3R = ₹{rows[1]['result_rupees']:,.0f}."),
+    }

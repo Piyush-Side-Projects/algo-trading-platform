@@ -119,8 +119,10 @@ def test_gate_refuses_market_buy_on_wide_spread_or_thin_period():
 def test_example_in_inr():
     e = example()
     beg, aware = e["rows"]
-    assert beg["result_r"] == -1 and beg["shares"] == 1000
-    assert aware["result_r"] == 3 and aware["shares"] == 142 and (aware["target"] - aware["entry"]) / (aware["entry"] - aware["stop"]) == 3
+    assert beg["result_r"] == -1 and beg["shares_for_1r"] == 1000 and beg["shares"] == 370  # 50% cap binds on a ₹10 stop
+    assert aware["result_r"] == 3 and aware["shares"] == 142 and aware["result_rupees"] == 29820
+    assert e["slippage"]["original"]["fill"]["avg_price"] == 64005.75
+    assert e["slippage"]["nse"]["fill"]["avg_price"] == 1500.2875 and e["slippage"]["nse"]["fill"]["slippage_total"] == 575
 
 
 def test_api():
@@ -134,7 +136,7 @@ def test_api():
                                             "levels": [{"price": 64001, "qty": 0.5}, {"price": 64005, "qty": 0.8}, {"price": 64010, "qty": 0.7}]}).json()
     assert w["avg_price"] == 64005.75
     ex = c.get("/api/execution/example").json()
-    assert ex["slippage_fill"]["avg_price"] == 64005.75 and ex["rows"][0]["capped_shares"] == 78
+    assert ex["slippage"]["original"]["fill"]["avg_price"] == 64005.75 and ex["rows"][1]["shares"] == 142
     st = c.get("/api/execution/status").json()
     assert st["gate_depth"] == "none" and st["thin_market_rule"] == 0
     assert c.put("/api/execution/settings", json={"params": {"thin_market_rule": 0}, "depth": "none"}).status_code == 200

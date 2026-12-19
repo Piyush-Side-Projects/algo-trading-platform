@@ -114,13 +114,4 @@ def status(b: RiskGate = Depends(deps.broker)):
 
 @router.get("/example")
 def video_example(equity: float = 1_000_000, risk_pct: float = 1.0, max_position_pct: float = 50):
-    ex = example(equity, risk_pct)
-    cap = equity * max_position_pct / 100
-    for r in ex["rows"]:
-        r["capped_shares"] = min(r["shares"], int(cap // r["entry"]))
-    demo = ex["slippage_demo"]
-    book = OrderBook(symbol="BTC", ts=datetime.now(timezone.utc), last=demo["chart"], bids=[],
-                     asks=[Level(price=pr, qty=q) for pr, q in demo["levels"]], source="example")
-    ex["slippage_fill"] = walk(book, "BUY", demo["qty"], demo["chart"]).model_dump()
-    return ex
-
+    return example(equity, risk_pct, max_position_pct)

@@ -313,8 +313,10 @@ export interface ExecParams {
   thin_market_rule: number; spread_rule: number; stop_slippage_pct: number; gap_slippage_pct: number;
   size_for_slippage: number; cluster_band_pct: number;
 }
-export interface ExecExampleRow { trader: string; order: string; entry: number; stop: number; target: number; shares: number; capped_shares: number; position: number; result_r: number; result_rupees: number; note: string }
+export interface ExecExampleRow { trader: string; order: string; entry: number; stop: number; target: number; shares_for_1r: number; shares: number; position: number; risk_rupees: number; result_r: number; result_rupees: number; account_r: number; note: string }
+export interface SlippageCase { market: string; note: string; levels: number[][]; qty: number; chart: number; fill: BookFill }
 export interface ExecExample {
+  market: string; original: { market: string; summary: string[] }; steps: string[];
   swing_low: number; demand: number[]; sweep_low: number; equal_highs: number; rows: ExecExampleRow[];
-  slippage_demo: { levels: number[][]; qty: number; chart: number }; slippage_fill: BookFill; note: string;
+  slippage: { original: SlippageCase; nse: SlippageCase }; note: string;
 }
