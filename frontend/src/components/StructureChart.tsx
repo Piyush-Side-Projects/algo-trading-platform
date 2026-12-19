@@ -48,6 +48,7 @@ export interface Layers {
   cfAll: boolean; // also grade C/D (weak: cut size or pass)
   premiumDiscount: boolean; // video 24: premium / discount shading of the latest impulse range
   pastRanges: boolean; // earlier ranges (replaced or broken)
+  inducement: boolean; // video 25: inducement levels (IDM), their sweep and the golden-rule entry
 }
 
 export const FVG_STATUS_TEXT: Record<Fvg["status"], string> = {
@@ -460,6 +461,29 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
           m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: bull ? UP : DOWN, size: 1,
             text: `${bull ? "Long" : "Short"} ${({ target: "→ target", stopped: "→ stop", end_of_day: "→ EOD", open: "" })[st.outcome]}` });
         }
+      }
+    }
+    // Video 25: labelled inducement (IDM n/5), its sweep, and golden-rule entries with stop and target.
+    if (layers.inducement) {
+      const ind = data.inducement;
+      // Only the guard in front of each real zone (the inducement the golden rule waits on), not every labelled low.
+      const guards = new Set(ind.setups.map((s) => s.inducement_id).filter(Boolean));
+      const rngEnd = new Map(data.premium_discount.ranges.map((r) => [r.id, Math.min(lastIdx, (r.replaced_index ?? r.broken_index ?? lastIdx + 1) - 1)]));
+      for (const i of ind.inducements) {
+        if (!i.labelled || !guards.has(i.id)) continue;
+        const bull = i.direction === "bullish";
+        const end = toTime(data.candles[i.swept_index ?? rngEnd.get(i.range_id) ?? lastIdx].ts);
+        z.push({ from: toTime(i.ts), to: end, top: i.level, bottom: i.level, fill: "transparent", border: "rgba(244,114,182,.8)", label: `IDM ${i.score}/5` });
+        if (i.swept_index !== null)
+          m.push({ time: toTime(data.candles[i.swept_index].ts), position: bull ? "belowBar" : "aboveBar", shape: "circle", color: "#f472b6", size: 0.6, text: "IDM swept" });
+      }
+      for (const s of ind.setups) {
+        if (s.state !== "entry" || s.entry_index === null || s.entry === null || s.stop === null) continue;
+        const bull = s.direction === "bullish";
+        const start = toTime(data.candles[s.entry_index].ts), end = toTime(data.candles[s.outcome_index ?? Math.min(s.entry_index + 15, lastIdx)].ts);
+        z.push({ from: start, to: end, top: Math.max(s.entry, s.stop), bottom: Math.min(s.entry, s.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
+        if (s.target !== null) z.push({ from: start, to: end, top: Math.max(s.entry, s.target), bottom: Math.min(s.entry, s.target), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)", label: `1:${s.rr?.toFixed(1)}${s.meets_rr ? " ✓" : ""}` });
+        m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: "#f472b6", size: 1, text: "IDM entry" });
       }
     }
     // Video 24: premium (upper half) / discount (lower half) of the impulse leg that broke structure; only 0 / 50 / 100.

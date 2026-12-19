@@ -42,6 +42,7 @@ export const DEFAULT_LAYERS: Layers = {
   cfAll: false,
   premiumDiscount: true,
   pastRanges: false,
+  inducement: true,
 };
 const CHECK_NAMES: Record<string, string> = {
   break_candle: "Break candle", volume: "Volume", trend_maturity: "Trend maturity", held_beyond: "Held beyond",
@@ -80,6 +81,7 @@ export default function Analysis() {
   const [sdP, setSdP] = useState<Record<string, number>>({});
   const [cfP, setCfP] = useState<Record<string, number>>({});
   const [pdP, setPdP] = useState<Record<string, number>>({});
+  const [idP, setIdP] = useState<Record<string, number>>({});
   const [htf, setHtf] = useState("auto");
   const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
   const [data, setData] = useState<AnalysisResult | null>(null);
@@ -90,7 +92,7 @@ export default function Analysis() {
 
   useEffect(() => {
     api.watchlist().then((q) => { setQuotes(q); if (q.length) setSymbol(q[0].symbol); }).catch((e) => setError(e.message));
-    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); setFvgP(defaults(s.fvg)); setVolP(defaults(s.volume)); setSesP(defaults(s.sessions)); setOfP(defaults(s.order_flow)); setSdP(defaults(s.supply_demand)); setCfP(defaults(s.confluence)); setPdP(defaults(s.premium_discount)); })
+    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); setFvgP(defaults(s.fvg)); setVolP(defaults(s.volume)); setSesP(defaults(s.sessions)); setOfP(defaults(s.order_flow)); setSdP(defaults(s.supply_demand)); setCfP(defaults(s.confluence)); setPdP(defaults(s.premium_discount)); setIdP(defaults(s.inducement)); })
       .catch((e) => setError(e.message));
   }, []);
 
@@ -98,12 +100,12 @@ export default function Analysis() {
   useEffect(() => {
     if (!symbol || !specs) return;
     const t = setTimeout(() => {
-      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, fvg: fvgP, volume: volP, sessions: sesP, order_flow: ofP, supply_demand: sdP, confluence: cfP, premium_discount: pdP, htf })
+      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, fvg: fvgP, volume: volP, sessions: sesP, order_flow: ofP, supply_demand: sdP, confluence: cfP, premium_discount: pdP, inducement: idP, htf })
         .then((d) => { setData(d); setError(""); setPinned(null); })
         .catch((e) => setError(e.message));
     }, 250);
     return () => clearTimeout(t);
-  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, fvgP, volP, sesP, ofP, sdP, cfP, pdP, htf, specs]);
+  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, fvgP, volP, sesP, ofP, sdP, cfP, pdP, idP, htf, specs]);
 
   const shown = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
   const onScreen = data && range
@@ -161,6 +163,7 @@ export default function Analysis() {
         <Check on={layers.volumeProfile} set={() => toggle("volumeProfile")} text="Volume profile for the candles on screen" />
         <Check on={layers.premiumDiscount} set={() => toggle("premiumDiscount")} text="Premium / discount of the latest impulse (0 / 50 / 100)" />
         <Check on={layers.pastRanges} set={() => toggle("pastRanges")} text="Earlier impulse ranges (replaced or broken)" />
+        <Check on={layers.inducement} set={() => toggle("inducement")} text="Inducement (IDM), its sweep and golden-rule entries" />
         <Check on={layers.cfGrades} set={() => toggle("cfGrades")} text="Confluence grades A / B at zone entries" />
         <Check on={layers.cfAll} set={() => toggle("cfAll")} text="Also weak confluence (C / D: cut size or pass)" />
         <Check on={layers.sdZones} set={() => toggle("sdZones")} text="Supply and demand zones" />
@@ -189,6 +192,7 @@ export default function Analysis() {
           <ParamGroup title="Volume (video 14)" specs={specs.volume} values={volP} set={setVolP} />
           <ParamGroup title="Confluence (video 19)" specs={specs.confluence} values={cfP} set={setCfP} />
           <ParamGroup title="Premium / discount (video 24)" specs={specs.premium_discount} values={pdP} set={setPdP} />
+          <ParamGroup title="Inducement (video 25)" specs={specs.inducement} values={idP} set={setIdP} />
           <ParamGroup title="Order flow (video 17)" specs={specs.order_flow} values={ofP} set={setOfP} />
           <ParamGroup title="Supply and demand zones (video 18)" specs={specs.supply_demand} values={sdP} set={setSdP} />
           <ParamGroup title="NSE sessions (video 15, optional, intraday)" specs={specs.sessions} values={sesP} set={setSesP} />
@@ -197,7 +201,7 @@ export default function Analysis() {
           <ParamGroup title="BOS quality (video 10, plus the shared CHoCH settings below)" specs={specs.bos} values={bosP} set={setBosP} />
           <ParamGroup title="CHoCH quality (video 9; lookback, body, beyond, volume and retest also apply to BOS)" specs={specs.choch} values={chochP} set={setChochP} />
           <ParamGroup title="Candle thresholds" specs={specs.candle} values={candleP} set={setCandleP} />
-          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setFvgP(defaults(specs.fvg)); setVolP(defaults(specs.volume)); setSesP(defaults(specs.sessions)); setOfP(defaults(specs.order_flow)); setSdP(defaults(specs.supply_demand)); setCfP(defaults(specs.confluence)); setPdP(defaults(specs.premium_discount)); setHtf("auto"); }}>Reset to defaults</button>
+          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setFvgP(defaults(specs.fvg)); setVolP(defaults(specs.volume)); setSesP(defaults(specs.sessions)); setOfP(defaults(specs.order_flow)); setSdP(defaults(specs.supply_demand)); setCfP(defaults(specs.confluence)); setPdP(defaults(specs.premium_discount)); setIdP(defaults(specs.inducement)); setHtf("auto"); }}>Reset to defaults</button>
         </>}
       </section>
 
@@ -258,6 +262,7 @@ export default function Analysis() {
         {data && shown !== null && <CandlePanel data={data} i={shown} pinned={pinned === shown} />}
         {data && data.sessions.available && layers.sweepSetups && <SetupsTable data={data} onPick={setPinned} />}
         {data && <PremiumDiscountPanel data={data} />}
+        {data && <InducementPanel data={data} />}
         {data && <ConfluencePanel data={data} onPick={setPinned} showWeak={layers.cfAll} />}
         {data && <EventsTable data={data} onPick={setPinned} />}
       </div>
@@ -783,6 +788,7 @@ function ConfluenceDetail({ c }: { c: ConfluenceSetup }) {
       <ul className="checklist">
         {c.pd_checklist.map((q) => <li key={q.name}>{mark(q.passed)} <b>{PD_Q[q.name] ?? q.name}</b>: {q.detail}</li>)}
       </ul>
+      {c.inducement_level !== null && <p className={`small ${c.inducement_swept ? "up" : "down"}`}>Inducement (video 25): {c.inducement_swept ? `the bait at ${money(c.inducement_level)} was swept before price reached this zone.` : `this zone sits on the bait at ${money(c.inducement_level)}; a better zone is beyond it.`}</p>}
       {c.reducers.length > 0 && <p className="small down">Reducers: {c.reducers.join(" ")}</p>}
       <p className="small">Entry {money(c.entry)}, stop {money(c.stop)} beyond the whole zone and sweep wick
         {c.target !== null ? <>, target {money(c.target)} ({c.target_source}), <b className={c.meets_rr ? "up" : ""}>1:{c.rr?.toFixed(1)}</b></> : ", no target level"}.</p>
@@ -828,6 +834,38 @@ function PremiumDiscountPanel({ data }: { data: AnalysisResult }) {
         formed in the correct half of a range pointing their way (high weight). A confluence setup whose zone sits in the wrong half gets a reducer and is marked "cut size or pass".
         The range redraws on every BOS (and on a CHoCH that confirms a reversal); {pd.ranges.length} ranges in this window.
       </p>
+    </section>
+  );
+}
+
+// ---- Inducement (video 25) ----
+const IND_STATE: Record<string, string> = {
+  no_poi: "no real zone", no_inducement: "no inducement, no entry", waiting_sweep: "wait for the sweep", swept_waiting_poi: "swept: wait for the zone",
+  at_poi: "at the zone: wait for a reaction", entry: "entry (all 3 steps done)", invalidated: "zone failed", missed: "ran without a sweep (missed)",
+};
+
+function InducementPanel({ data }: { data: AnalysisResult }) {
+  const ind = data.inducement, cur = ind.current;
+  const done = ind.setups.filter((s) => s.state === "entry" && s.result_r !== null);
+  const total = done.reduce((a, s) => a + (s.result_r ?? 0), 0);
+  const steps = cur ? [
+    ["Inducement swept", cur.swept_index !== null], ["Price at the real zone", cur.poi_index !== null], ["Reaction (close back out)", cur.state === "entry"],
+  ] as const : [];
+  return (
+    <section className="card">
+      <h2>Inducement <span className="muted small">(video 25; no inducement, no entry)</span></h2>
+      <div className="stats">
+        <div className="stat"><div className="k">Now</div><div className={`v ${cur?.state === "entry" ? "up" : ""}`}>{cur ? IND_STATE[cur.state] : "no live range"}</div></div>
+        {cur?.poi_top != null && <div className="stat"><div className="k">Real zone ({cur.poi_kind})</div><div className="v">{money(cur.poi_bottom!)} – {money(cur.poi_top)}</div></div>}
+        {cur?.inducement_level != null && <div className="stat"><div className="k">Inducement</div><div className="v">{money(cur.inducement_level)}</div></div>}
+        {done.length > 0 && <div className="stat"><div className="k">Golden-rule entries (hypothetical)</div><div className={`v ${total >= 0 ? "up" : "down"}`}>{total >= 0 ? "+" : ""}{total.toFixed(1)}R over {done.length}</div></div>}
+      </div>
+      {cur && <p className="small">{cur.note}</p>}
+      {steps.length > 0 && <p className="small">{steps.map(([t, ok], k) => <span key={t}>{k > 0 && " → "}<b className={ok ? "up" : "muted"}>{ok ? "✓" : "…"} {t}</b></span>)}</p>}
+      <h3>Pre-trade 5-question inducement checklist</h3>
+      <ol className="checklist">{ind.checklist.map((q) => <li key={q.question}>{mark(q.passed)} <b>{q.question}</b> {q.detail}</li>)}</ol>
+      {ind.warnings.length > 0 && <><h3>Watch out</h3><ul className="checklist">{ind.warnings.map((w) => <li key={w} className="down">! {w}</li>)}</ul></>}
+      <p className="muted small">Five signs of bait: first pullback after the BOS, too obvious (textbook swing or 3rd trendline touch), in premium, a better untouched zone beyond it, equal lows. 2+ signs and a real zone behind it = inducement (IDM on the chart). {ind.inducements.filter((i) => i.labelled).length} labelled in this window.</p>
     </section>
   );
 }

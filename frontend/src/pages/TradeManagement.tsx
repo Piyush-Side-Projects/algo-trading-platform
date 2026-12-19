@@ -15,7 +15,7 @@ export default function TradeManagement() {
   const [f, setF] = useState({
     symbol: "INFY", entry: 6400, stop: 6320, t1: 6480, t1pct: 50, t2: 6640, timeframe: "1d", mode: "breakeven_after_bos" as Mode,
     beLevel: 6520 as number | "", zone: 6330 as number | "", choch: true, news: "", timeStop: 12, progress: 1, note: "", grade: "B", invalidation: 6330 as number | "", checklist: false,
-    rangeLow: "" as number | "", rangeHigh: "" as number | "",
+    rangeLow: "" as number | "", rangeHigh: "" as number | "", inducement: "" as number | "",
   });
   const [plans, setPlans] = useState<TradePlan[]>([]);
   const [amendFor, setAmendFor] = useState<Record<string, { stop: string; tf: string; bos: boolean }>>({});
@@ -41,6 +41,7 @@ export default function TradeManagement() {
       const p = await api.createPlan({
         symbol: f.symbol, direction: "bullish", entry: f.entry, stop: f.stop, note: f.note, setup_grade: f.grade || null, checklist_done: f.checklist, invalidation: f.invalidation === "" ? null : f.invalidation,
         range_low: f.rangeLow === "" ? null : f.rangeLow, range_high: f.rangeHigh === "" ? null : f.rangeHigh,
+        inducement_level: f.inducement === "" ? null : f.inducement,
         targets: [{ price: f.t1, close_pct: f.t1pct, label: "T1" }, { price: f.t2, close_pct: 100, label: "T2" }],
         rules: { timeframe: f.timeframe, stop_mode: f.mode, breakeven_level: f.beLevel === "" ? null : f.beLevel, exit_zone_close: f.zone === "" ? null : f.zone,
           exit_on_opposing_choch: f.choch, news_dates: news, time_stop_candles: f.timeStop, time_stop_progress_r: f.progress },
@@ -81,6 +82,7 @@ export default function TradeManagement() {
         <label className="check"><input type="checkbox" checked={f.checklist} onChange={() => setF({ ...f, checklist: !f.checklist })} /> I went through the pre-trade checklist (Risk tab)</label>
         <div className="row wrap" title="Video 24: low and high of the impulse leg that broke structure (Chart analysis → Premium vs discount). With both set, the risk gate refuses a buy above the 50% line.">
           <label>Impulse range low{n("rangeLow", 0.05, true)}</label><label>Impulse range high{n("rangeHigh", 0.05, true)}</label>
+          <label title="Video 25: the obvious low in front of your zone. The gate refuses a buy at or above it (not swept yet).">Inducement level{n("inducement", 0.05, true)}</label>
         </div>
         {f.rangeLow !== "" && f.rangeHigh !== "" && f.rangeHigh > f.rangeLow && (() => {
           const pos = ((f.entry - f.rangeLow) / (f.rangeHigh - f.rangeLow)) * 100;

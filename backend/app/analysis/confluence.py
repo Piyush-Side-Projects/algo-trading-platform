@@ -93,6 +93,8 @@ class ConfluenceSetup(BaseModel):
     equilibrium: float | None = None
     position_pct: float | None = None  # entry as % of the range (0 = low, 100 = high)
     pd_checklist: list[QualityCheck] = []  # the video's 5 questions
+    inducement_level: float | None = None  # video 25: inducement swept before the zone, or the bait the zone sits on
+    inducement_swept: bool | None = None  # True = swept before entry, False = the zone is the bait, None = none found
 
 
 class WorkflowStep(BaseModel):
@@ -163,7 +165,8 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
                 internal: StructureResult, liquidity: LiquidityResult, fvgs: list[Fvg], volume: VolumeResult,
                 sessions: SessionResult, sd_zones: list[SdZone], htf_trend_at: Callable[[datetime], str | None] | None,
                 htf: tuple[StructureResult, list[Candle], Callable[[int], int]] | None, low_volume_ratio: float,
-                p: ConfluenceParams, pd_ranges: list[PdRange] | None = None, pdp: PdParams | None = None) -> ConfluenceSetup:
+                p: ConfluenceParams, pd_ranges: list[PdRange] | None = None, pdp: PdParams | None = None,
+                inducements: list | None = None) -> ConfluenceSetup:
     bull = z.direction == "bullish"
     t, e = s.touch_index, s.entry_index
     c = candles[e]
@@ -187,8 +190,12 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
     # 3. Liquidity: a sweep in the trade direction before the entry.
     sw = [x for x in liquidity.sweeps if x.direction == z.direction and e - p.sweep_lookback <= x.index <= e
           and x.status != "broke_through"]
-    f3 = Factor(key="liquidity", status="met" if sw else "not_met",
+    # Video 25: a swept inducement in front of the zone is the same framework (a liquidity grab), not a new factor.
+    idm = [i for i in (inducements or []) if i.labelled and i.direction == z.direction and i.swept_index is not None
+           and e - 3 * p.sweep_lookback <= i.swept_index <= e and ((i.level > z.top) if bull else (i.level < z.bottom))]
+    f3 = Factor(key="liquidity", status="met" if sw or idm else "not_met",
                 detail=(f"{'Sell' if bull else 'Buy'}-side liquidity swept at {sw[-1].level:,.2f} before the entry." if sw
+                        else f"Inducement at {idm[-1].level:,.2f} swept before price reached the zone." if idm
                         else f"No {'sell' if bull else 'buy'}-side sweep in the {p.sweep_lookback} candles before the entry."))
     # 4. Time: NSE opening / closing hour for intraday entries only.
     seg = sessions.candle_segments[e] if sessions.available and e < len(sessions.candle_segments) else None
@@ -255,6 +262,12 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
         reducers.append(f"Low-volume period ({'midday lull, ' if seg == 'lull' and interval_minutes <= INTRADAY_MAX_MINUTES else ''}volume {vr:.1f}x average).")
     if not strong_react:
         reducers.append("Weak or ambiguous reaction.")
+    # Video 25: the zone itself looks like inducement (bait) when it holds a labelled inducement level with a
+    # better untouched zone beyond it.
+    bait = [i for i in (inducements or []) if i.labelled and i.direction == z.direction and i.confirmed_index <= e
+            and z.bottom <= i.level <= z.top]
+    if bait:
+        reducers.append(f"Looks like inducement: a better untouched zone sits {'below' if bull else 'above'} ({bait[-1].level:,.2f}).")
     wrong = "premium" if bull else "discount"
     if prng and pdp.wrong_half_reducer and loc == wrong:
         reducers.append(f"Zone in {wrong} of the range ({'buying expensive' if bull else 'selling cheap'}).")
@@ -290,6 +303,8 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
         out.location, out.range_low, out.range_high, out.equilibrium = loc, prng.low, prng.high, prng.equilibrium
         out.position_pct = half_of(entry, prng.low, prng.high, pdp.equilibrium_pct)[0]
     good = "discount" if bull else "premium"
+    out.inducement_level = idm[-1].level if idm else (bait[-1].level if bait else None)
+    out.inducement_swept = True if idm else (False if bait else None)
     out.pd_checklist = [
         QualityCheck(name="trend", passed=ht == z.direction if ht in ("bullish", "bearish") else None,
                      detail=f"Higher timeframe {ht or 'unknown'}; chart trend {ext.trend_by_bar[e]}."),
@@ -365,7 +380,8 @@ def analyze_confluence(candles: list[Candle], interval_minutes: int, ext: Struct
                        htf_trend_at: Callable[[datetime], str | None] | None,
                        htf: tuple[StructureResult, list[Candle], Callable[[int], int]] | None, low_volume_ratio: float,
                        sdp: SupplyDemandParams, p: ConfluenceParams | None = None,
-                       pd_ranges: list[PdRange] | None = None, pdp: PdParams | None = None) -> ConfluenceResult:
+                       pd_ranges: list[PdRange] | None = None, pdp: PdParams | None = None,
+                       inducements: list | None = None) -> ConfluenceResult:
     p = p or ConfluenceParams()
     pseudo = _pseudo_zones(candles, obs, fvgs, p)
     track(candles, pseudo, ext.swings, internal.events, [], sdp)
@@ -373,7 +389,7 @@ def analyze_confluence(candles: list[Candle], interval_minutes: int, ext: Struct
     for z in sd_zones + pseudo:
         for s in z.setups:
             out.append(score_setup(z, s, candles, interval_minutes, ext, internal, liquidity, fvgs, volume, sessions,
-                                   sd_zones, htf_trend_at, htf, low_volume_ratio, p, pd_ranges, pdp))
+                                   sd_zones, htf_trend_at, htf, low_volume_ratio, p, pd_ranges, pdp, inducements))
     out.sort(key=lambda x: (x.entry_index, x.zone_kind))
     return ConfluenceResult(setups=out, workflow=workflow(candles, interval_minutes, ext, htf_trend, liquidity, sessions,
                                                           sd_zones, obs, out))

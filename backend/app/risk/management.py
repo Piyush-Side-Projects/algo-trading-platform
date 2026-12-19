@@ -78,6 +78,8 @@ class TradePlan(BaseModel):
     # gate checks the entry is in discount (long) / premium (short).
     range_low: float | None = Field(None, gt=0)
     range_high: float | None = Field(None, gt=0)
+    # Video 25: the inducement low (high) in front of the real zone. When given, a buy at or above it is buying the bait.
+    inducement_level: float | None = Field(None, gt=0)
 
     @model_validator(mode="after")
     def _shape(self):

@@ -187,6 +187,18 @@ Warnings for the five mistakes: stale range (price closed beyond the leg's start
 
 Examples (video prices ÷ 10 in INR): Trader A buys ₹6,550 in premium of ₹6,200–6,600 with a ₹60 stop → 0.83R; Trader B buys ₹6,340 in discount with the same stop → 4.33R. The full example: OB ₹6,300–6,350 in discount, sweep, entry ₹6,340, stop ₹6,280, target ₹6,580 = 4R; 166 shares at 1% of ₹10 lakh, or 78 shares (0.47R) under the 50% max position.
 
+### Inducement (video 25)
+
+Code: `app/analysis/inducement.py`, the **Inducement** panel and IDM marks on **Chart analysis**, the early-vs-patient table on the **Risk** tab.
+
+- **Real POI first**: for the live premium/discount range, the nearest valid order block or supply/demand zone in the trade direction, in the correct half, still untouched. Without one nothing is called inducement.
+- **Candidates**: internal (minor) swing lows after the range's break, above the POI (highs for a downtrend). Signs: first pullback after the BOS; too obvious (holds `obvious_strength` 3+ candles each side, or the third touch of a rising trendline within `trendline_tolerance` 0.15 average ranges); in premium; a better untouched zone beyond it; equal lows within `equal_pct` 0.1% (a double bottom counts here, not twice). `min_signs` 2+ with a real POI = inducement.
+- **Golden rule**: no inducement, no entry. States: no zone → no inducement → wait for the sweep → swept, wait for the zone → at the zone → entry on a candle that closes back out of the zone in the trade direction (can be the same candle as the wick into it). A close through the zone invalidates; a run to a new high without the sweep is "missed" (don't chase).
+- **Stop and target**: stop beyond the whole zone and the lowest wick since price reached it + `stop_buffer_pct` 0.05%, never at the inducement. Target `target_buffer_pct` 0.3% short of the nearest untaken buy-side pool, else the range high. R:R ≥ `min_rr` 3 flagged.
+- **Confluence**: a swept inducement in front of the zone counts in the Liquidity framework (it is a liquidity grab), not as a new factor. A zone that holds a labelled inducement level with a better zone beyond it gets a "looks like inducement" reducer.
+- **Risk gate**: plans may carry `inducement_level`; with `inducement_rule` 1 a buy at or above it is refused (buying the bait).
+- **Example** (video prices ÷ 10): early buyer ₹6,480 in premium, stop ₹6,460 at the inducement → swept, -1R; patient trader ₹6,340 at the discount OB after the sweep and a reaction, stop ₹6,280, target ₹6,580 → +4R.
+
 ### Confluence scoring (video 19)
 
 Code: `app/analysis/confluence.py`. Every confirmed test of a zone (supply/demand zone, valid order block, fair value gap) is scored on the video's five core factors. Each factor is one independent framework and counts at most once.
