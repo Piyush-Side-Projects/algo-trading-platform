@@ -9,7 +9,7 @@ A starting point for a new stock market strategy and setup: a web UI plus a modu
 | Part | Tech |
 | --- | --- |
 | Backend | Python 3.11+, FastAPI, Pydantic |
-| Frontend | React + TypeScript (Vite), Recharts, [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (TradingView's open-source chart library) |
+| Frontend | React + TypeScript (Vite), Tailwind CSS + shadcn/ui, TanStack Table, Lucide, [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (TradingView's open-source chart library). UI rules: [DESIGN.md](DESIGN.md) |
 
 ## Run it
 
@@ -30,7 +30,7 @@ Tests: `cd backend && pytest`
 
 ## What the UI does
 
-- **Market**: watchlist with prices and a price chart per symbol (5m / 15m / 1h / 1d).
+- **Cockpit**: one screen with a 44px top bar (symbol, Weekly / Daily / 4H switcher, daily and weekly R-loss meters, Kite status), the NSE scanner on the left (Opportunity / Radar / Universe, sorted by 7-stage readiness), the full-height chart with SMC overlay toggles in the middle, and the 7-stage checklist, risk gate verdict and tilt / journal on the right. The tools below open as workspace views in the middle pane. On iPad the side panels become drawers.
 - **Chart analysis**: TradingView-style candlestick chart with our own markings drawn on top: swing points (HH / HL / LH / LL), BOS and CHoCH with the broken level, candle types, and internal-structure layers. Hover a candle to see its measurements and the four-question checklist; click to pin it. Every threshold is editable in the left panel. See [Chart analysis rules](#chart-analysis-rules).
 - **Backtest**: pick a strategy, tune its parameters, run it on a symbol, and see return, drawdown, win rate, the equity curve and every trade.
 - **Risk** and **Trade management**: position sizing, stop checks, loss limits, written trade plans, management styles and the journal (videos 20-21).

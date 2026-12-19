@@ -90,7 +90,7 @@ export class ProfilePrimitive implements ISeriesPrimitive<Time> {
         if (y !== null) {
           ctx.strokeStyle = "rgba(250,204,21,.8)"; ctx.setLineDash([4, 3]); ctx.lineWidth = 1;
           ctx.beginPath(); ctx.moveTo(right - maxW, y); ctx.lineTo(right, y); ctx.stroke(); ctx.setLineDash([]);
-          ctx.fillStyle = "rgba(250,204,21,.9)"; ctx.font = "10px Inter, system-ui, sans-serif";
+          ctx.fillStyle = "rgba(250,204,21,.9)"; ctx.font = "10px 'JetBrains Mono', ui-monospace, monospace";
           ctx.fillText("POC", right - maxW, y - 3);
         }
       }

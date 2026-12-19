@@ -217,8 +217,8 @@ export default function TradeManagement() {
             </table>
             {sr.trades.length > 0 && <details><summary className="small">Per setup</summary>
               <table><thead><tr><th>Entry</th><th>Zone</th>{sr.stats.map((s) => <th key={s.style} className="num small">{s.style}</th>)}</tr></thead>
-                <tbody>{sr.trades.map((t) => (
-                  <tr key={t.entry_ts}><td>{day(t.entry_ts)}</td><td className="small">{t.zone}</td>
+                <tbody>{sr.trades.map((t, i) => (
+                  <tr key={`${t.entry_ts}-${i}`}><td>{day(t.entry_ts)}</td><td className="small">{t.zone}</td>
                     {sr.stats.map((s) => <td key={s.style} className={`num ${tone(t.results[s.style] ?? 0)}`} title={t.exits[s.style]}>{t.results[s.style] !== undefined ? r(t.results[s.style]) : "–"}</td>)}</tr>
                 ))}</tbody></table></details>}
             <p className="muted small">{sr.note} Exits: stop, targets, a close back through the zone, opposing CHoCH and the time stop, all on the {sr.timeframe} structure.</p>

@@ -1,0 +1,106 @@
+// Center workspace: full-height Lightweight Charts canvas with toggleable SMC overlays.
+import { useMemo, useState } from "react";
+import StructureChart, { type Layers } from "../components/StructureChart";
+import { DEFAULT_LAYERS } from "../pages/Analysis";
+import { cn } from "@/lib/utils";
+import type { Pattern, Trend } from "../types";
+import { useDesk } from "./desk";
+
+type Overlay = "swings" | "structure" | "retests" | "ob" | "fvg" | "breaker" | "pd" | "ote" | "idm" | "liquidity" | "volume";
+const OVERLAYS: { key: Overlay; label: string; title: string }[] = [
+  { key: "swings", label: "Swings", title: "Swing points HH / HL / LH / LL" },
+  { key: "structure", label: "BOS/CHoCH", title: "Breaks of structure and changes of character" },
+  { key: "retests", label: "Retests", title: "Retest / confirmed / reclaimed markers after each BOS and CHoCH" },
+  { key: "ob", label: "OB", title: "Valid order blocks" },
+  { key: "fvg", label: "FVG", title: "Fair value gaps and OB + FVG confluence" },
+  { key: "breaker", label: "Breaker", title: "Breaker and mitigation blocks" },
+  { key: "pd", label: "P/D 50%", title: "Premium / discount of the latest impulse, 50% equilibrium" },
+  { key: "ote", label: "OTE 62–79", title: "Optimal trade entry band and 70.5% line" },
+  { key: "idm", label: "IDM", title: "Inducement levels and golden-rule entries" },
+  { key: "liquidity", label: "Liquidity", title: "Buy-side / sell-side pools and sweeps" },
+  { key: "volume", label: "Vol", title: "Volume bars" },
+];
+const DEFAULT_ON: Overlay[] = ["swings", "structure", "ob", "fvg", "pd", "ote", "volume"];
+
+// Start from a quiet chart: every layer off, then switch on what the overlay toggles ask for.
+function layersFor(on: Set<Overlay>): Layers {
+  const off = Object.fromEntries(Object.entries(DEFAULT_LAYERS).map(([k, v]) => [k, typeof v === "boolean" ? false : v])) as unknown as Layers;
+  const has = (k: Overlay) => on.has(k);
+  return {
+    ...off,
+    patterns: Object.fromEntries(Object.keys(DEFAULT_LAYERS.patterns).map((p) => [p, false])) as Record<Pattern, boolean>,
+    minLevel: "intermediate",
+    externalSwings: has("swings"),
+    externalEvents: has("structure"), confirmation: has("structure") && has("retests"),
+    orderBlocks: has("ob"),
+    fvgs: has("fvg"), confluence: has("fvg") && has("ob"),
+    breakers: has("breaker"),
+    premiumDiscount: has("pd"),
+    ote: has("ote"),
+    inducement: has("idm"),
+    activePools: has("liquidity"), sweeps: has("liquidity"),
+    volume: has("volume"),
+  };
+}
+
+const trendTone = (t: Trend | null | undefined) => (t === "bullish" ? "text-bull" : t === "bearish" ? "text-bear" : "text-fg-2");
+
+export default function ChartWorkspace() {
+  const { analysis: data, analysisError, symbol, interval } = useDesk();
+  const [on, setOn] = useState<Set<Overlay>>(() => new Set(DEFAULT_ON));
+  const [hover, setHover] = useState<number | null>(null);
+  const [pinned, setPinned] = useState<number | null>(null);
+  const layers = useMemo(() => layersFor(on), [on]);
+  const toggle = (k: Overlay) => setOn((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+
+  const i = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
+  const c = data && i !== null ? data.candles[i] : null;
+  const prev = data && i ? data.candles[i - 1] : null;
+  const chg = c && prev ? ((c.close - prev.close) / prev.close) * 100 : null;
+  const pd = data?.premium_discount.current;
+  const fmt = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const stale = data && (data.symbol !== symbol || data.interval !== interval);
+
+  return (
+    <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label="Chart">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-hairline px-3 py-1">
+        {c ? (
+          <dl className="num flex flex-wrap items-baseline gap-x-3 text-[11px]">
+            <dt className="sr-only">Date</dt><dd className="text-fg-2">{new Date(c.ts).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "2-digit" })}</dd>
+            {(["open", "high", "low", "close"] as const).map((k) => (
+              <div key={k} className="flex gap-1"><dt className="text-fg-3 uppercase">{k[0]}</dt><dd className="text-fg">{fmt(c[k])}</dd></div>
+            ))}
+            {chg !== null && <dd className={chg >= 0 ? "text-bull" : "text-bear"}>{chg >= 0 ? "+" : ""}{chg.toFixed(2)}%</dd>}
+          </dl>
+        ) : <span className="text-[12px] text-fg-3">{analysisError || "Loading chart…"}</span>}
+        {data && (
+          <div className="ml-auto flex items-center gap-3 text-[11px]">
+            <span><span className="label mr-1 text-[10px]">Ext</span><span className={trendTone(data.external.trend)}>{data.external.trend}</span></span>
+            <span><span className="label mr-1 text-[10px]">Int</span><span className={trendTone(data.internal.trend)}>{data.internal.trend}</span></span>
+            {data.htf_interval && <span><span className="label mr-1 text-[10px]">HTF {data.htf_interval}</span><span className={trendTone(data.htf_trend)}>{data.htf_trend ?? "–"}</span></span>}
+            {pd && <span className="num"><span className="label mr-1 font-sans text-[10px]">EQ</span><span className="text-fg">{fmt(pd.equilibrium)}</span></span>}
+          </div>
+        )}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-hairline px-2 py-1" role="group" aria-label="Chart overlays">
+        {OVERLAYS.map((o) => (
+          <button key={o.key} type="button" title={o.title} aria-pressed={on.has(o.key)} onClick={() => toggle(o.key)}
+            className={cn("h-6 shrink-0 rounded-sm border px-2 text-[11px] whitespace-nowrap transition-colors",
+              on.has(o.key) ? "border-cta/50 bg-cta-tint text-fg" : "border-transparent text-fg-3 hover:bg-elevated hover:text-fg-2")}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+
+      <div className={cn("relative min-h-0 flex-1 transition-opacity", stale && "opacity-50")}>
+        {data && (
+          <div className="absolute inset-0">
+            <StructureChart data={data} layers={layers} selected={pinned} onHover={setHover}
+              onSelect={(x) => setPinned((p) => (p === x ? null : x))} height="100%" initialBars={interval === "1w" ? 120 : 160} />
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

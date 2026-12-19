@@ -202,6 +202,14 @@ def test_analysis_api():
     assert r["external"]["trend"] in {"bullish", "bearish", "ranging"}
 
 
+def test_analysis_api_weekly_from_daily():
+    # The cockpit's HTF button charts Weekly: built from daily bars, Monday-based, no higher timeframe above it.
+    r = client.post("/api/analysis", json={"symbol": "TCS", "interval": "1w", "bars": 60}).json()
+    assert r["interval"] == "1w" and 0 < len(r["candles"]) <= 60 and r["htf_interval"] is None
+    days = [datetime.fromisoformat(c["ts"]).astimezone(timezone(timedelta(hours=5, minutes=30))).weekday() for c in r["candles"]]
+    assert set(days) == {0}
+
+
 def test_analysis_api_rejects_bad_params():
     assert client.post("/api/analysis", json={"symbol": "TCS", "structure": {"swing_length": -1}}).status_code == 422
     assert client.post("/api/analysis", json={"symbol": "TCS", "interval": "7m"}).status_code == 400
