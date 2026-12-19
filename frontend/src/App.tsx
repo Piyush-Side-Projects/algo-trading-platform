@@ -7,8 +7,9 @@ import Mtf from "./pages/Mtf";
 import Backtest from "./pages/Backtest";
 import Orders from "./pages/Orders";
 import Risk from "./pages/Risk";
+import TradeManagement from "./pages/TradeManagement";
 
-const TABS = { dashboard: "Market", analysis: "Chart analysis", mtf: "Multi-timeframe", backtest: "Backtest", risk: "Risk", orders: "Orders" } as const;
+const TABS = { dashboard: "Market", analysis: "Chart analysis", mtf: "Multi-timeframe", backtest: "Backtest", risk: "Risk", manage: "Trade management", orders: "Orders" } as const;
 type Tab = keyof typeof TABS;
 
 export default function App() {
@@ -44,6 +45,7 @@ export default function App() {
         {tab === "mtf" && <Mtf />}
         {tab === "backtest" && <Backtest />}
         {tab === "risk" && <Risk />}
+        {tab === "manage" && <TradeManagement />}
         {tab === "orders" && <Orders />}
       </main>
     </div>

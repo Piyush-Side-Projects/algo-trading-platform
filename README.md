@@ -2,7 +2,7 @@
 
 A starting point for a new stock market strategy and setup: a web UI plus a modular Python backend.
 
-**Paper trading only.** Market data is simulated and orders are filled in memory. Nothing in this repo talks to a real broker.
+**No live orders yet.** Market data is simulated and orders fill in an in-memory demo broker. Real trades will go through Kite; that adapter is added later behind the same broker interface and risk gate.
 
 ## Stack
 
@@ -33,7 +33,8 @@ Tests: `cd backend && pytest`
 - **Market**: watchlist with prices and a price chart per symbol (5m / 15m / 1h / 1d).
 - **Chart analysis**: TradingView-style candlestick chart with our own markings drawn on top: swing points (HH / HL / LH / LL), BOS and CHoCH with the broken level, candle types, and internal-structure layers. Hover a candle to see its measurements and the four-question checklist; click to pin it. Every threshold is editable in the left panel. See [Chart analysis rules](#chart-analysis-rules).
 - **Backtest**: pick a strategy, tune its parameters, run it on a symbol, and see return, drawdown, win rate, the equity curve and every trade.
-- **Paper trading**: place market/limit paper orders, see positions, funds and the order book, cancel open orders, reset the account.
+- **Risk** and **Trade management**: position sizing, stop checks, loss limits, written trade plans, management styles and the journal (videos 20-21).
+- **Orders**: market/limit orders through the risk gate (a written plan is required for a buy) on the demo broker; positions, funds, order book, cancel, reset.
 
 ## Backend layout
 
@@ -46,7 +47,7 @@ backend/app/
   data/                MarketDataProvider interface + SimulatedDataProvider
   strategies/          Strategy interface, registry, indicators, sample strategies
   risk/                position sizing rules
-  broker/              Broker interface + in-memory PaperBroker
+  broker/              Broker interface + in-memory DemoBroker (Kite adapter later)
   analysis/            candle analyzer (candles.py), market structure engine (structure.py), liquidity (liquidity.py), order blocks (orderblocks.py), fair value gaps (fvg.py)
   backtest/engine.py   bar-by-bar backtester (long-only, single symbol)
   api/                 FastAPI routes + dependency wiring
@@ -101,21 +102,38 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
 
+### Broker-agnostic risk gate (videos 20-21)
+
+Real trades will go through Kite; that connection is added later. Every broker is wrapped in `RiskGate` (`app/risk/gate.py`) behind the same `Broker` interface, so the risk rules stay the same when a Kite adapter (`app/broker/kite.py`, `ALGO_BROKER=kite`) is plugged in. Today the gate wraps the in-memory `DemoBroker`, which is only the test and demo implementation. No live orders are wired.
+
+A BUY must execute a written trade plan (`plan_id`) that is still "planned", risk at most 1R, need no more than the max position size, and come before any loss limit is hit. Sells always pass; an exit that is not a pre-written reason is flagged. Endpoints live under `/api/broker/...`.
+
 ### Risk management (video 20)
 
-Code: `app/risk/rules.py`, endpoints in `app/api/risk_routes.py`, **Risk** tab. Paper only. NSE delivery pays the full amount, so no leverage is assumed.
+Code: `app/risk/rules.py`, endpoints in `app/api/risk_routes.py`, **Risk** tab. NSE delivery pays the full amount, so no leverage is assumed.
 
 | Rule | Default |
 | --- | --- |
 | Risk per trade (1R) | `risk_pct` 1% of current equity (allowed 0.5 to 2%), recomputed after every result |
 | Position size | risk amount ÷ stop distance, whole shares rounded down; cut by available cash and `max_position_pct` 50% of equity (the cut is shown and can only lower the risk) |
 | Stop | from structure: beyond the invalidation level and sweep wick + `stop_buffer_pct` 0.05%. Rejected if on the wrong side, inside structure, or widened; flagged if more than `far_beyond_ranges` 1 average range past structure (looks like a fixed distance) or closer than `min_stop_ranges` 0.5 average ranges to entry (noise) |
-| Trade management | `management` 1 = breakeven at `breakeven_at_r` +1R; 0 = fixed stop; 2 = trail below new confirmed swing lows (higher lows). Stops only move toward profit |
-| Loss limits | `daily_limit_r` 3R and `weekly_limit_r` 6R of realised losses (IST day, ISO week). The paper broker rejects new BUY orders once hit; sells that close positions still go through |
-
-Paper broker: a BUY can carry `stop_price` (and `target_price`); it sets the trade's 1R (no stop: 1R = risk % of equity). Each sell records its result in R. `PUT /api/paper/positions/{symbol}/stop` raises a stop and refuses to lower it.
+| Loss limits | `daily_limit_r` 3R and `weekly_limit_r` 6R of realised losses (IST day, ISO week); the risk gate refuses new buys once hit |
 
 Calculators: losing streak (10 losses at 1% = -9.6%, at 10% = -65.1%), gain needed to recover (50% → 100%, 65% → 186%), expectancy (40% wins at 2R = +20R per 100 trades). The video's BTC example is a test, in dollars (0.125 / 0.25 BTC) and in INR whole shares (₹10 lakh, entry ₹6,400, stop ₹6,320 → 125 shares, ₹10,000 risk, target ₹6,640 = +3R). "Chart setups in R" replays the meaningful confluence setups one at a time, each sized from equity at its entry.
+
+### Trade management (video 21)
+
+Code: `app/risk/management.py`, **Trade management** tab.
+
+| Rule | Default |
+| --- | --- |
+| Trade plan | entry, structural stop, targets (each with the % it closes), management rules, written before the order; locked when the order fills |
+| Stop mode | `breakeven_after_bos`: breakeven only after a close beyond `breakeven_level` (or, if blank, the first BOS in favour on the entry timeframe). Also `leave` and `trail_structure` (below each newly confirmed higher low + `trail_buffer_pct` 0.05% after each BOS in favour). Stops only move toward profit |
+| Partials | e.g. 50% at +1R; the maths card shows full hold vs partial for "target hit" (3R vs 2R) and "1R then back to breakeven" (0R vs 0.5R) |
+| Early exits | close back through the zone (`exit_zone_close`), opposing CHoCH on the entry timeframe (`exit_on_opposing_choch` on), a scheduled event the next session (`news_dates`, empty by default: add RBI policy, Budget, results dates), time stop `time_stop_candles` 12 unless +`time_stop_progress_r` 1R was reached |
+| Mistakes | widened stop and moved target are refused once open; breakeven before a BOS and managing on another timeframe are warnings; an exit for no pre-written reason is flagged (and "cutting a winner short" if it was in profit) |
+
+The lifecycle simulator replays a plan candle by candle (stop before target if one candle touches both; close-based rules act at the close). The video's example in INR is a test: A ends at +2.01R (62 + 63 whole shares), B at +0.50R. The styles table replays the chart's setups under four styles; the journal groups closed trades by style. The video says to run one style for 30 to 50 trades before judging it.
 
 ### Confluence scoring (video 19)
 
@@ -365,7 +383,8 @@ TradingView's embeddable widgets are iframes that load TradingView's own data an
 - Event-driven live engine vs. scheduled runs
 - Multi-symbol portfolio backtests, shorting, intraday square-off
 - Risk limits (max loss per day, exposure caps) and order management
-- Persistence for paper/live orders (currently in memory, lost on restart)
+- Persistence for orders, plans and the journal (currently in memory, lost on restart)
+- Kite adapter behind the Broker interface (the risk gate wraps it unchanged)
 - Multi-timeframe structure: NSE 4H is defined as two session blocks (9:15–13:15, 13:15–15:30) for now; awaiting confirmation. Which timeframe feeds the internal layer
 
 ## Simulated data notes

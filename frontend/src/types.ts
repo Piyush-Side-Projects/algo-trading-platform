@@ -209,3 +209,20 @@ export interface AccountTrade {
 }
 export interface RStep { n: number; result_r: number; one_r: number; pnl: number; equity: number }
 export interface AccountResult { management: string; trades: AccountTrade[]; curve: RStep[]; net_r: number; win_rate: number | null; max_drawdown_pct: number; longest_losing_streak: number; open_trades: number }
+
+// ---- Trade management (video 21) ----
+export interface TargetLeg { price: number; close_pct: number; label?: string }
+export interface ManagementRules {
+  timeframe: string; stop_mode: "leave" | "breakeven_after_bos" | "trail_structure"; breakeven_level: number | null; trail_buffer_pct: number;
+  exit_zone_close: number | null; exit_on_opposing_choch: boolean; news_dates: string[]; time_stop_candles: number; time_stop_progress_r: number;
+}
+export interface TradePlan { id: string; symbol: string; direction: string; entry: number; stop: number; targets: TargetLeg[]; rules: ManagementRules; note: string; status: string; locked: boolean; created_at: string | null }
+export interface AmendResult { accepted: boolean; errors: string[]; warnings: string[]; plan: TradePlan }
+export interface PartialCase { case: string; full_r: number; partial_r: number }
+export interface LifeEvent { index: number; ts: string; kind: string; price: number; shares: number; r: number; detail: string }
+export interface Lifecycle { shares: number; events: LifeEvent[]; result_r: number; pnl: number; exit_reason: string; stop_moves: number }
+export interface ExampleResult { plan: TradePlan; candles: Candle[]; lifecycle: Lifecycle }
+export interface StyleStats { style: string; trades: number; win_rate: number | null; total_r: number; avg_r: number | null; max_drawdown_r: number; best_r: number | null; worst_r: number | null }
+export interface StylesResult { stats: StyleStats[]; trades: { entry_ts: string; zone: string; direction: string; results: Record<string, number>; exits: Record<string, string> }[]; timeframe: string; note: string }
+export interface JournalEntry { plan_id: string; symbol: string; style: string; opened_at: string; closed_at: string; result_r: number; exit_reason: string; warnings: string[] }
+export interface Journal { entries: JournalEntry[]; by_style: StyleStats[]; note: string }

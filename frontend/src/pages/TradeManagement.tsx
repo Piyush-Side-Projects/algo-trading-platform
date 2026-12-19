@@ -1,0 +1,190 @@
+import { useCallback, useEffect, useState } from "react";
+import { api } from "../api";
+import { day, money, tone } from "../format";
+import type { AmendResult, ExampleResult, Journal, PartialCase, StylesResult, TradePlan } from "../types";
+import { Stat } from "./Dashboard";
+
+// Video 21: trade management. The plan is written before entry and executed, not felt.
+
+const MODES = { leave: "Leave it alone", breakeven_after_bos: "Breakeven only after a BOS in favour", trail_structure: "Trail below each new higher low after a BOS" } as const;
+type Mode = keyof typeof MODES;
+const EXITS = { zone_close: "Close back through the zone", opposing_choch: "Opposing CHoCH (entry timeframe)", news: "Major scheduled event", time_stop: "Time stop" };
+const r = (x: number) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}R`;
+
+export default function TradeManagement() {
+  const [f, setF] = useState({
+    symbol: "INFY", entry: 6400, stop: 6320, t1: 6480, t1pct: 50, t2: 6640, timeframe: "1d", mode: "breakeven_after_bos" as Mode,
+    beLevel: 6520 as number | "", zone: 6330 as number | "", choch: true, news: "", timeStop: 12, progress: 1, note: "",
+  });
+  const [plans, setPlans] = useState<TradePlan[]>([]);
+  const [amendFor, setAmendFor] = useState<Record<string, { stop: string; tf: string; bos: boolean }>>({});
+  const [amendRes, setAmendRes] = useState<Record<string, AmendResult>>({});
+  const [pm, setPm] = useState({ partial_pct: 50, partial_at_r: 1, target_r: 3 });
+  const [pc, setPc] = useState<PartialCase[]>([]);
+  const [ex, setEx] = useState<Record<string, ExampleResult>>({});
+  const [st, setSt] = useState({ symbol: "INFY", interval: "1d", partial_pct: 50, time_stop: 12 });
+  const [sr, setSr] = useState<StylesResult | null>(null);
+  const [jr, setJr] = useState<Journal | null>(null);
+  const [msg, setMsg] = useState("");
+
+  const load = useCallback(() => Promise.all([api.plans().then(setPlans), api.journal().then(setJr)]), []);
+  useEffect(() => { load().catch((e) => setMsg(e.message)); api.example("A").then((a) => api.example("B").then((b) => setEx({ A: a, B: b }))).catch(() => {}); }, [load]);
+  useEffect(() => { api.partials(pm).then(setPc).catch(() => {}); }, [pm]);
+  useEffect(() => {
+    api.styles({ symbol: st.symbol, interval: st.interval, partial_pct: st.partial_pct, rules: { time_stop_candles: st.time_stop } }).then(setSr).catch((e) => setMsg(e.message));
+  }, [st]);
+
+  async function save() {
+    try {
+      const news = f.news.split(/[\s,]+/).filter(Boolean);
+      const p = await api.createPlan({
+        symbol: f.symbol, direction: "bullish", entry: f.entry, stop: f.stop, note: f.note,
+        targets: [{ price: f.t1, close_pct: f.t1pct, label: "T1" }, { price: f.t2, close_pct: 100, label: "T2" }],
+        rules: { timeframe: f.timeframe, stop_mode: f.mode, breakeven_level: f.beLevel === "" ? null : f.beLevel, exit_zone_close: f.zone === "" ? null : f.zone,
+          exit_on_opposing_choch: f.choch, news_dates: news, time_stop_candles: f.timeStop, time_stop_progress_r: f.progress },
+      });
+      setMsg(`Saved ${p.id}. Place the buy on the Orders tab with this plan; it locks when the order fills.`);
+      await load();
+    } catch (e) { setMsg((e as Error).message); }
+  }
+
+  const n = (k: keyof typeof f, step = 0.05, blank = false) => (
+    <input type="number" step={step} value={f[k] as number | ""} onChange={(e) => setF({ ...f, [k]: e.target.value === "" && blank ? "" : Number(e.target.value) })} />
+  );
+
+  return (
+    <div className="grid two">
+      <section className="card form">
+        <h2>Write the plan <span className="muted small">(before entry, video 21)</span></h2>
+        <p className="muted small">Your calm self writes the rules; your emotional self only executes them. Saved plans lock once their order fills: targets can't move and the stop only moves toward profit.</p>
+        <label>Symbol<input value={f.symbol} onChange={(e) => setF({ ...f, symbol: e.target.value.toUpperCase() })} /></label>
+        <div className="row wrap"><label>Entry{n("entry")}</label><label>Stop (structural){n("stop")}</label></div>
+        <div className="row wrap"><label>Target 1{n("t1")}</label><label>% closed at T1{n("t1pct", 5)}</label><label>Final target{n("t2")}</label></div>
+        <label>Entry timeframe (manage on this one only)
+          <select value={f.timeframe} onChange={(e) => setF({ ...f, timeframe: e.target.value })}><option value="1d">Daily</option><option value="4h">4H</option><option value="1h">1H</option></select></label>
+        <label>Stop management<select value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value as Mode })}>
+          {Object.entries(MODES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        {f.mode === "breakeven_after_bos" && <label title="Blank = the first BOS in favour on the entry timeframe">Breakeven after a close above{n("beLevel", 0.05, true)}</label>}
+        <h3>Early exits (pre-written only)</h3>
+        <label title="Exit if a candle closes below this level (the zone's far edge)">Close below zone at{n("zone", 0.05, true)}</label>
+        <label className="check"><input type="checkbox" checked={f.choch} onChange={() => setF({ ...f, choch: !f.choch })} /> Opposing CHoCH on the entry timeframe</label>
+        <label title="RBI policy, Budget, results days: YYYY-MM-DD, comma separated. Exit at the close before one.">Scheduled events<input placeholder="2027-02-01, 2027-02-06" value={f.news} onChange={(e) => setF({ ...f, news: e.target.value })} /></label>
+        <div className="row wrap"><label>Time stop (candles){n("timeStop", 1)}</label><label>…unless reached (R){n("progress", 0.25)}</label></div>
+        <label>Why this trade<input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="e.g. sweep below swing low inside demand" /></label>
+        <button className="primary" onClick={save}>Save plan</button>
+        {msg && <p className="small">{msg}</p>}
+        <p className="muted small">Feelings are never an exit: nervousness, two red candles, wanting quick cash.</p>
+      </section>
+
+      <div className="stack">
+        <section className="card">
+          <h2>Plans</h2>
+          {plans.length === 0 ? <p className="muted">No plans yet.</p> : (
+            <table>
+              <thead><tr><th>Plan</th><th>Symbol</th><th>Status</th><th className="num">Entry</th><th className="num">Stop</th><th>Targets</th><th>Management</th><th>Move stop</th></tr></thead>
+              <tbody>{plans.map((p) => {
+                const a = amendFor[p.id] ?? { stop: "", tf: p.rules.timeframe, bos: false };
+                const res = amendRes[p.id];
+                return (
+                  <tr key={p.id}>
+                    <td>{p.id}</td><td>{p.symbol}</td><td>{p.status}{p.locked ? " 🔒" : ""}</td>
+                    <td className="num">{money(p.entry)}</td><td className="num">{money(p.stop)}</td>
+                    <td className="small">{p.targets.map((t) => `${money(t.price)}${p.targets.length > 1 ? ` (${t.close_pct}%)` : ""}`).join(" → ")}</td>
+                    <td className="small">{MODES[p.rules.stop_mode as Mode]} · {p.rules.timeframe} · time stop {p.rules.time_stop_candles}</td>
+                    <td className="small">{p.status !== "closed" && <div className="row">
+                      <input style={{ width: 80 }} type="number" placeholder="stop" value={a.stop} onChange={(e) => setAmendFor({ ...amendFor, [p.id]: { ...a, stop: e.target.value } })} />
+                      <select value={a.tf} onChange={(e) => setAmendFor({ ...amendFor, [p.id]: { ...a, tf: e.target.value } })}>{["1d", "4h", "1h", "15m", "5m"].map((t) => <option key={t}>{t}</option>)}</select>
+                      <label className="check" title="A BOS in favour has printed on the entry timeframe"><input type="checkbox" checked={a.bos} onChange={() => setAmendFor({ ...amendFor, [p.id]: { ...a, bos: !a.bos } })} />BOS</label>
+                      <button className="link" onClick={async () => {
+                        const v = Number(a.stop); if (!v) return;
+                        try { const out = await api.amendPlan(p.id, { stop: v, timeframe: a.tf, bos_confirmed: a.bos }); setAmendRes({ ...amendRes, [p.id]: out }); await load(); } catch (e) { setMsg((e as Error).message); }
+                      }}>Apply</button></div>}
+                      {res && [...res.errors.map((x) => <div key={x} className="down">✗ {x}</div>), ...res.warnings.map((x) => <div key={x} className="down">⚠ {x}</div>)]}
+                    </td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          )}
+        </section>
+
+        <section className="card">
+          <h2>The video's example in INR</h2>
+          <p className="muted small">₹10,00,000 account, 1% = ₹10,000. Entry ₹6,400, stop ₹6,320 → 125 shares. T1 ₹6,480 (+1R, 50% = 62 whole shares), T2 ₹6,640 (+3R). Breakeven only after a close above ₹6,520; exit on a close below the zone (₹6,330). Shown at 100% max position, as in the video.</p>
+          <div className="row top wrap">
+            {(["A", "B"] as const).map((c) => ex[c] && (
+              <div key={c} style={{ flex: 1, minWidth: 320 }}>
+                <h3>Outcome {c}: <span className={tone(ex[c].lifecycle.result_r)}>{r(ex[c].lifecycle.result_r)}</span> <span className="muted small">(₹{Math.round(ex[c].lifecycle.pnl).toLocaleString("en-IN")}, {ex[c].lifecycle.exit_reason})</span></h3>
+                <table>
+                  <thead><tr><th>Candle</th><th>Step</th><th className="num">Price</th><th className="num">Shares</th><th className="num">R</th><th>Why</th></tr></thead>
+                  <tbody>{ex[c].lifecycle.events.map((e, k) => (
+                    <tr key={k}><td>{e.index}</td><td>{e.kind}</td><td className="num">{money(e.price)}</td><td className="num">{e.shares || ""}</td>
+                      <td className={`num ${tone(e.r)}`}>{e.r ? r(e.r) : ""}</td><td className="small">{e.detail}</td></tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="card">
+          <h2>Partial profits: the trade-off</h2>
+          <div className="row wrap">
+            <label>% closed early<input type="number" step={5} value={pm.partial_pct} onChange={(e) => setPm({ ...pm, partial_pct: Number(e.target.value) })} /></label>
+            <label>At (R)<input type="number" step={0.25} value={pm.partial_at_r} onChange={(e) => setPm({ ...pm, partial_at_r: Number(e.target.value) })} /></label>
+            <label>Final target (R)<input type="number" step={0.5} value={pm.target_r} onChange={(e) => setPm({ ...pm, target_r: Number(e.target.value) })} /></label>
+          </div>
+          <table>
+            <thead><tr><th>Case</th><th className="num">Hold full size</th><th className="num">Take {pm.partial_pct}% at {pm.partial_at_r}R</th></tr></thead>
+            <tbody>{pc.map((c) => <tr key={c.case}><td>{c.case}</td><td className={`num ${tone(c.full_r)}`}>{r(c.full_r)}</td><td className={`num ${tone(c.partial_r)}`}>{r(c.partial_r)}</td></tr>)}</tbody>
+          </table>
+          <p className="muted small">Neither is better in general: partials help if your setups often reach 1R and come back; holding helps if they often run. Let your own trade data decide.</p>
+        </section>
+
+        <section className="card">
+          <h2>Management styles on this chart's setups</h2>
+          <div className="row wrap">
+            <label>Symbol<input value={st.symbol} onChange={(e) => setSt({ ...st, symbol: e.target.value.toUpperCase() })} /></label>
+            <label>Entry timeframe<select value={st.interval} onChange={(e) => setSt({ ...st, interval: e.target.value })}><option value="1d">Daily</option><option value="4h">4H</option></select></label>
+            <label>Partial %<input type="number" step={5} value={st.partial_pct} onChange={(e) => setSt({ ...st, partial_pct: Number(e.target.value) })} /></label>
+            <label>Time stop<input type="number" value={st.time_stop} onChange={(e) => setSt({ ...st, time_stop: Number(e.target.value) })} /></label>
+          </div>
+          {sr && <>
+            <table>
+              <thead><tr><th>Style</th><th className="num">Trades</th><th className="num">Win rate</th><th className="num">Total</th><th className="num">Average</th><th className="num">Max drawdown</th></tr></thead>
+              <tbody>{sr.stats.map((s) => (
+                <tr key={s.style}><td>{s.style}</td><td className="num">{s.trades}</td><td className="num">{s.win_rate === null ? "–" : `${s.win_rate}%`}</td>
+                  <td className={`num ${tone(s.total_r)}`}>{r(s.total_r)}</td><td className="num">{s.avg_r === null ? "–" : r(s.avg_r)}</td><td className="num">{s.max_drawdown_r}R</td></tr>
+              ))}</tbody>
+            </table>
+            {sr.trades.length > 0 && <details><summary className="small">Per setup</summary>
+              <table><thead><tr><th>Entry</th><th>Zone</th>{sr.stats.map((s) => <th key={s.style} className="num small">{s.style}</th>)}</tr></thead>
+                <tbody>{sr.trades.map((t) => (
+                  <tr key={t.entry_ts}><td>{day(t.entry_ts)}</td><td className="small">{t.zone}</td>
+                    {sr.stats.map((s) => <td key={s.style} className={`num ${tone(t.results[s.style] ?? 0)}`} title={t.exits[s.style]}>{t.results[s.style] !== undefined ? r(t.results[s.style]) : "–"}</td>)}</tr>
+                ))}</tbody></table></details>}
+            <p className="muted small">{sr.note} Exits: stop, targets, a close back through the zone, opposing CHoCH and the time stop, all on the {sr.timeframe} structure.</p>
+          </>}
+        </section>
+
+        <section className="card">
+          <h2>Journal</h2>
+          {jr && <>
+            <p className="muted small">{jr.note}</p>
+            {jr.by_style.length > 0 && <div className="stats">{jr.by_style.map((s) => <Stat key={s.style} k={`${s.style} (${s.trades})`} v={r(s.total_r)} cls={tone(s.total_r)} />)}</div>}
+            {jr.entries.length === 0 ? <p className="muted">No closed trades yet.</p> : (
+              <table>
+                <thead><tr><th>Closed</th><th>Plan</th><th>Symbol</th><th>Style</th><th>Exit</th><th className="num">Result</th><th>Warnings</th></tr></thead>
+                <tbody>{jr.entries.map((e) => (
+                  <tr key={e.plan_id}><td>{day(e.closed_at)}</td><td>{e.plan_id}</td><td>{e.symbol}</td><td className="small">{e.style}</td>
+                    <td className="small">{EXITS[e.exit_reason as keyof typeof EXITS] ?? e.exit_reason}</td><td className={`num ${tone(e.result_r)}`}>{r(e.result_r)}</td>
+                    <td className="small down">{e.warnings.join(" ")}</td></tr>
+                ))}</tbody>
+              </table>
+            )}
+          </>}
+        </section>
+      </div>
+    </div>
+  );
+}
