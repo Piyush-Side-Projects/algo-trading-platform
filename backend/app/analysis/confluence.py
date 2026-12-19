@@ -31,6 +31,7 @@ from app.analysis.candles import measure
 from app.analysis.fvg import Fvg
 from app.analysis.liquidity import LiquidityResult
 from app.analysis.orderblocks import OrderBlock
+from app.analysis.premium_discount import PdParams, PdRange, half_of, location_at, zone_location
 from app.analysis.sessions import SessionResult
 from app.analysis.structure import QualityCheck, StructureResult
 from app.analysis.supplydemand import SdZone, SupplyDemandParams, ZoneSetup, track
@@ -85,6 +86,13 @@ class ConfluenceSetup(BaseModel):
     outcome_index: int | None = None
     result_r: float | None = None
     note: str = ""
+    # video 24: where the zone sits in the impulse range live at the entry
+    location: str | None = None  # "discount" | "premium" | "straddles"
+    range_low: float | None = None
+    range_high: float | None = None
+    equilibrium: float | None = None
+    position_pct: float | None = None  # entry as % of the range (0 = low, 100 = high)
+    pd_checklist: list[QualityCheck] = []  # the video's 5 questions
 
 
 class WorkflowStep(BaseModel):
@@ -155,7 +163,7 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
                 internal: StructureResult, liquidity: LiquidityResult, fvgs: list[Fvg], volume: VolumeResult,
                 sessions: SessionResult, sd_zones: list[SdZone], htf_trend_at: Callable[[datetime], str | None] | None,
                 htf: tuple[StructureResult, list[Candle], Callable[[int], int]] | None, low_volume_ratio: float,
-                p: ConfluenceParams) -> ConfluenceSetup:
+                p: ConfluenceParams, pd_ranges: list[PdRange] | None = None, pdp: PdParams | None = None) -> ConfluenceSetup:
     bull = z.direction == "bullish"
     t, e = s.touch_index, s.entry_index
     c = candles[e]
@@ -201,13 +209,25 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
     # The video's 8-factor checklist, mirrored for bearish.
     bos = [ev for ev in ext.events if ev.kind == "BOS" and ev.direction == z.direction
            and z.base_end <= ev.index <= z.departure_end + p.bos_window]
-    rng = _swing_range(ext, e)
-    if rng:
-        mid = (rng[0] + rng[1]) / 2
-        disc = (z.top <= mid) if bull else (z.bottom >= mid)
-        disc_detail = f"Zone {'top' if bull else 'bottom'} {z.top if bull else z.bottom:,.2f} vs 50% of the swing range {mid:,.2f}."
+    # Discount / premium (video 24): the impulse range that broke structure, as known at the entry candle.
+    pdp = pdp or PdParams()
+    prng = location_at(candles, pd_ranges, e, pdp.equilibrium_pct) if pd_ranges is not None else None
+    loc = None
+    if prng:
+        loc, _w = zone_location(z.direction, z.top, z.bottom, prng)
+        disc = loc == ("discount" if bull else "premium") and prng.direction == z.direction
+        disc_detail = (f"Zone {z.bottom:,.2f}–{z.top:,.2f} is in {loc} of the {prng.direction} leg "
+                       f"{prng.low:,.2f}–{prng.high:,.2f} (50% = {prng.equilibrium:,.2f}).")
+    elif pd_ranges is not None:
+        disc, disc_detail = None, "No live impulse range at the entry (none yet, or the last leg was broken)."
     else:
-        disc, disc_detail = None, "No complete swing range yet."
+        rng = _swing_range(ext, e)
+        if rng:
+            mid = (rng[0] + rng[1]) / 2
+            disc = (z.top <= mid) if bull else (z.bottom >= mid)
+            disc_detail = f"Zone {'top' if bull else 'bottom'} {z.top if bull else z.bottom:,.2f} vs 50% of the swing range {mid:,.2f}."
+        else:
+            disc, disc_detail = None, "No complete swing range yet."
     nested = z.kind == "OB" or z.ob_id is not None or (z.kind == "FVG" and any(g.id == z.id and g.ob_id is not None for g in fvgs))
     ltf = [ev for ev in internal.events if ev.direction == z.direction and t <= ev.index <= e]
     closes_out = (c.close > z.top) if bull else (c.close < z.bottom)
@@ -235,9 +255,14 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
         reducers.append(f"Low-volume period ({'midday lull, ' if seg == 'lull' and interval_minutes <= INTRADAY_MAX_MINUTES else ''}volume {vr:.1f}x average).")
     if not strong_react:
         reducers.append("Weak or ambiguous reaction.")
+    wrong = "premium" if bull else "discount"
+    if prng and pdp.wrong_half_reducer and loc == wrong:
+        reducers.append(f"Zone in {wrong} of the range ({'buying expensive' if bull else 'selling cheap'}).")
     grade = ("A" if met >= 4 and not reducers else "B" if met >= p.min_factors and len(reducers) <= 1
              else "C" if met >= 2 and len(reducers) <= 1 else "D")
-    verdict = "meaningful confluence" if met >= p.min_factors and len(reducers) <= 1 and ht != opp else "cut size or pass"
+    in_wrong_half = bool(prng and pdp.wrong_half_reducer and loc == wrong)  # video 24: wrong half = wait
+    verdict = ("meaningful confluence" if met >= p.min_factors and len(reducers) <= 1 and ht != opp and not in_wrong_half
+               else "cut size or pass")
 
     # Entry / stop beyond the whole zone and sweep wick / target.
     entry = c.close
@@ -261,6 +286,21 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
             if hs or hit:  # both in one candle = stopped (conservative)
                 out.outcome, out.outcome_index, out.result_r = ("stopped", k, -1.0) if hs else ("target", k, out.rr)
                 break
+    if prng:
+        out.location, out.range_low, out.range_high, out.equilibrium = loc, prng.low, prng.high, prng.equilibrium
+        out.position_pct = half_of(entry, prng.low, prng.high, pdp.equilibrium_pct)[0]
+    good = "discount" if bull else "premium"
+    out.pd_checklist = [
+        QualityCheck(name="trend", passed=ht == z.direction if ht in ("bullish", "bearish") else None,
+                     detail=f"Higher timeframe {ht or 'unknown'}; chart trend {ext.trend_by_bar[e]}."),
+        QualityCheck(name="range_from_latest_impulse", passed=prng is not None,
+                     detail=f"{prng.source} leg {prng.low:,.2f}–{prng.high:,.2f}." if prng else "No live impulse range."),
+        QualityCheck(name="correct_half", passed=(loc == good) if prng else None, detail=disc_detail),
+        QualityCheck(name="zone_in_half", passed=(loc == good and sig) if prng else None,
+                     detail=f"{'Significant' if sig else 'Weak'} {z.kind} zone" + (f" in {loc}." if loc else ".")),
+        QualityCheck(name="sweep_and_reaction", passed=bool(sw) and strong_react,
+                     detail=f"{'Sweep' if sw else 'No sweep'}; {'clear' if strong_react else 'weak'} reaction."),
+    ]
     passed8 = sum(1 for q in checklist if q.passed)
     n8 = sum(1 for q in checklist if q.passed is not None)
     out.note = (f"{'Long' if bull else 'Short'} at the {z.kind} {z.bottom:,.2f}–{z.top:,.2f}: {met}/{applicable} independent "
@@ -324,7 +364,8 @@ def analyze_confluence(candles: list[Candle], interval_minutes: int, ext: Struct
                        sessions: SessionResult, sd_zones: list[SdZone], htf_trend: str | None,
                        htf_trend_at: Callable[[datetime], str | None] | None,
                        htf: tuple[StructureResult, list[Candle], Callable[[int], int]] | None, low_volume_ratio: float,
-                       sdp: SupplyDemandParams, p: ConfluenceParams | None = None) -> ConfluenceResult:
+                       sdp: SupplyDemandParams, p: ConfluenceParams | None = None,
+                       pd_ranges: list[PdRange] | None = None, pdp: PdParams | None = None) -> ConfluenceResult:
     p = p or ConfluenceParams()
     pseudo = _pseudo_zones(candles, obs, fvgs, p)
     track(candles, pseudo, ext.swings, internal.events, [], sdp)
@@ -332,7 +373,7 @@ def analyze_confluence(candles: list[Candle], interval_minutes: int, ext: Struct
     for z in sd_zones + pseudo:
         for s in z.setups:
             out.append(score_setup(z, s, candles, interval_minutes, ext, internal, liquidity, fvgs, volume, sessions,
-                                   sd_zones, htf_trend_at, htf, low_volume_ratio, p))
+                                   sd_zones, htf_trend_at, htf, low_volume_ratio, p, pd_ranges, pdp))
     out.sort(key=lambda x: (x.entry_index, x.zone_kind))
     return ConfluenceResult(setups=out, workflow=workflow(candles, interval_minutes, ext, htf_trend, liquidity, sessions,
                                                           sd_zones, obs, out))

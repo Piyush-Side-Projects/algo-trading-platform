@@ -15,6 +15,7 @@ export default function TradeManagement() {
   const [f, setF] = useState({
     symbol: "INFY", entry: 6400, stop: 6320, t1: 6480, t1pct: 50, t2: 6640, timeframe: "1d", mode: "breakeven_after_bos" as Mode,
     beLevel: 6520 as number | "", zone: 6330 as number | "", choch: true, news: "", timeStop: 12, progress: 1, note: "",
+    rangeLow: "" as number | "", rangeHigh: "" as number | "",
   });
   const [plans, setPlans] = useState<TradePlan[]>([]);
   const [amendFor, setAmendFor] = useState<Record<string, { stop: string; tf: string; bos: boolean }>>({});
@@ -39,6 +40,7 @@ export default function TradeManagement() {
       const news = f.news.split(/[\s,]+/).filter(Boolean);
       const p = await api.createPlan({
         symbol: f.symbol, direction: "bullish", entry: f.entry, stop: f.stop, note: f.note,
+        range_low: f.rangeLow === "" ? null : f.rangeLow, range_high: f.rangeHigh === "" ? null : f.rangeHigh,
         targets: [{ price: f.t1, close_pct: f.t1pct, label: "T1" }, { price: f.t2, close_pct: 100, label: "T2" }],
         rules: { timeframe: f.timeframe, stop_mode: f.mode, breakeven_level: f.beLevel === "" ? null : f.beLevel, exit_zone_close: f.zone === "" ? null : f.zone,
           exit_on_opposing_choch: f.choch, news_dates: news, time_stop_candles: f.timeStop, time_stop_progress_r: f.progress },
@@ -70,6 +72,13 @@ export default function TradeManagement() {
         <label className="check"><input type="checkbox" checked={f.choch} onChange={() => setF({ ...f, choch: !f.choch })} /> Opposing CHoCH on the entry timeframe</label>
         <label title="RBI policy, Budget, results days: YYYY-MM-DD, comma separated. Exit at the close before one.">Scheduled events<input placeholder="2027-02-01, 2027-02-06" value={f.news} onChange={(e) => setF({ ...f, news: e.target.value })} /></label>
         <div className="row wrap"><label>Time stop (candles){n("timeStop", 1)}</label><label>…unless reached (R){n("progress", 0.25)}</label></div>
+        <div className="row wrap" title="Video 24: low and high of the impulse leg that broke structure (Chart analysis → Premium vs discount). With both set, the risk gate refuses a buy above the 50% line.">
+          <label>Impulse range low{n("rangeLow", 0.05, true)}</label><label>Impulse range high{n("rangeHigh", 0.05, true)}</label>
+        </div>
+        {f.rangeLow !== "" && f.rangeHigh !== "" && f.rangeHigh > f.rangeLow && (() => {
+          const pos = ((f.entry - f.rangeLow) / (f.rangeHigh - f.rangeLow)) * 100;
+          return <p className={`small ${pos < 50 ? "up" : "down"}`}>Entry at {pos.toFixed(0)}% of the range: {pos < 50 ? "discount" : pos > 50 ? "premium (the gate will refuse the buy)" : "equilibrium"}. 50% = {money((f.rangeLow + f.rangeHigh) / 2)}.</p>;
+        })()}
         <label>Why this trade<input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="e.g. sweep below swing low inside demand" /></label>
         <button className="primary" onClick={save}>Save plan</button>
         {msg && <p className="small">{msg}</p>}

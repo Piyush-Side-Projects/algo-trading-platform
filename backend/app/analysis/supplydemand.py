@@ -86,6 +86,8 @@ class SdZone(BaseModel):
     visits: list[int] = []  # candle index of each return into the zone
     strong_reactions: int = 0
     status: str = "fresh"  # "fresh" | "tested" | "weakened" | "invalidated"
+    pd_location: str | None = None  # video 24, see OrderBlock.pd_location
+    pd_weight: str | None = None
     invalidated_index: int | None = None
     ob_id: int | None = None
     ob_top: float | None = None  # sharper entry inside the zone

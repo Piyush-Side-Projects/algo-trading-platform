@@ -46,6 +46,8 @@ export interface Layers {
   sdSetups: boolean; // zone entries with stop and target
   cfGrades: boolean; // video 19: grade A/B confluence setups at zones
   cfAll: boolean; // also grade C/D (weak: cut size or pass)
+  premiumDiscount: boolean; // video 24: premium / discount shading of the latest impulse range
+  pastRanges: boolean; // earlier ranges (replaced or broken)
 }
 
 export const FVG_STATUS_TEXT: Record<Fvg["status"], string> = {
@@ -458,6 +460,19 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
           m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: bull ? UP : DOWN, size: 1,
             text: `${bull ? "Long" : "Short"} ${({ target: "→ target", stopped: "→ stop", end_of_day: "→ EOD", open: "" })[st.outcome]}` });
         }
+      }
+    }
+    // Video 24: premium (upper half) / discount (lower half) of the impulse leg that broke structure; only 0 / 50 / 100.
+    if (layers.premiumDiscount || layers.pastRanges) {
+      for (const r of data.premium_discount.ranges) {
+        const isCur = data.premium_discount.current?.id === r.id;
+        if (isCur ? !layers.premiumDiscount : !layers.pastRanges) continue;
+        const endI = Math.min(lastIdx, (r.replaced_index ?? r.broken_index ?? lastIdx));
+        const from = toTime(data.candles[r.start_index].ts), to = toTime(data.candles[endI].ts);
+        const a = isCur ? 1 : 0.5;
+        z.push({ from, to, top: r.high, bottom: r.equilibrium, fill: `rgba(239,68,68,${0.1 * a})`, border: `rgba(239,68,68,${0.35 * a})`, label: isCur ? "Premium" : undefined });
+        z.push({ from, to, top: r.equilibrium, bottom: r.low, fill: `rgba(34,197,94,${0.1 * a})`, border: `rgba(34,197,94,${0.35 * a})`, label: isCur ? "Discount" : undefined });
+        z.push({ from, to, top: r.equilibrium, bottom: r.equilibrium, fill: "transparent", border: `rgba(226,232,240,${0.7 * a})`, label: isCur ? `EQ 50% ${r.equilibrium.toFixed(2)}` : undefined });
       }
     }
     m.sort((a, b) => (a.time as number) - (b.time as number));

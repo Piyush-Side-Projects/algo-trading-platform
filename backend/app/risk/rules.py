@@ -35,6 +35,8 @@ class RiskParams(BaseModel):
     breakeven_at_r: float = Field(1.0, ge=0.25, le=5, description="Move the stop to entry once price has gone this many R in favour.")
     daily_limit_r: float = Field(3.0, ge=0.5, le=20, description="Stop for the day once realised losses reach this many R.")
     weekly_limit_r: float = Field(6.0, ge=1, le=50, description="Stop for the week once realised losses reach this many R.")
+    location_rule: int = Field(1, ge=0, le=1, description="Video 24: 1 = refuse a buy above the plan's range equilibrium (premium). Needs the range on the plan.")
+    equilibrium_pct: float = Field(50, ge=30, le=70, description="Equilibrium as % of the plan's range (video: 50).")
 
 
 # ---------- position size ----------

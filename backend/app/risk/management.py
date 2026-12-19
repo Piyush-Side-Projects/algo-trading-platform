@@ -70,6 +70,10 @@ class TradePlan(BaseModel):
     status: str = "planned"  # planned | open | closed
     locked: bool = False
     created_at: datetime | None = None
+    # Video 24: the impulse range that broke structure (low and high of the leg). Optional; when given, the risk
+    # gate checks the entry is in discount (long) / premium (short).
+    range_low: float | None = Field(None, gt=0)
+    range_high: float | None = Field(None, gt=0)
 
     @model_validator(mode="after")
     def _shape(self):
@@ -81,6 +85,8 @@ class TradePlan(BaseModel):
             raise ValueError("every target must be on the profit side of the entry")
         if prices != sorted(prices, reverse=not bull):
             raise ValueError("targets must be in order, nearest first")
+        if (self.range_low is None) != (self.range_high is None) or (self.range_low and self.range_low >= self.range_high):
+            raise ValueError("give both ends of the range, low below high")
         if sum(t.close_pct for t in self.targets[:-1]) >= 100:
             raise ValueError("earlier targets close the whole position: leave some for the last target")
         return self
@@ -276,7 +282,8 @@ STYLES: dict[str, dict] = {
 
 
 def plan_for_setup(symbol: str, direction: str, entry: float, stop: float, target: float, style: dict,
-                   rules: ManagementRules, partial_at_r: float = 1.0) -> TradePlan:
+                   rules: ManagementRules, partial_at_r: float = 1.0, range_low: float | None = None,
+                   range_high: float | None = None) -> TradePlan:
     risk = abs(entry - stop)
     sgn = 1 if direction == "bullish" else -1
     legs = []
@@ -285,7 +292,8 @@ def plan_for_setup(symbol: str, direction: str, entry: float, stop: float, targe
         legs.append(TargetLeg(price=round(t1, 2), close_pct=style["partial_pct"], label=f"partial at +{partial_at_r:g}R"))
     legs.append(TargetLeg(price=target, close_pct=100, label="final target"))
     r = rules.model_copy(update={"stop_mode": style["stop_mode"]})
-    return TradePlan(symbol=symbol, direction=direction, entry=entry, stop=stop, targets=legs, rules=r)
+    return TradePlan(symbol=symbol, direction=direction, entry=entry, stop=stop, targets=legs, rules=r,
+                     range_low=range_low, range_high=range_high)
 
 
 # ---------- the video's worked example, in INR ----------

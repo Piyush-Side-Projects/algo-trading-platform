@@ -40,6 +40,8 @@ export const DEFAULT_LAYERS: Layers = {
   sdSetups: true,
   cfGrades: true,
   cfAll: false,
+  premiumDiscount: true,
+  pastRanges: false,
 };
 const CHECK_NAMES: Record<string, string> = {
   break_candle: "Break candle", volume: "Volume", trend_maturity: "Trend maturity", held_beyond: "Held beyond",
@@ -77,6 +79,7 @@ export default function Analysis() {
   const [ofP, setOfP] = useState<Record<string, number>>({});
   const [sdP, setSdP] = useState<Record<string, number>>({});
   const [cfP, setCfP] = useState<Record<string, number>>({});
+  const [pdP, setPdP] = useState<Record<string, number>>({});
   const [htf, setHtf] = useState("auto");
   const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
   const [data, setData] = useState<AnalysisResult | null>(null);
@@ -87,7 +90,7 @@ export default function Analysis() {
 
   useEffect(() => {
     api.watchlist().then((q) => { setQuotes(q); if (q.length) setSymbol(q[0].symbol); }).catch((e) => setError(e.message));
-    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); setFvgP(defaults(s.fvg)); setVolP(defaults(s.volume)); setSesP(defaults(s.sessions)); setOfP(defaults(s.order_flow)); setSdP(defaults(s.supply_demand)); setCfP(defaults(s.confluence)); })
+    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); setFvgP(defaults(s.fvg)); setVolP(defaults(s.volume)); setSesP(defaults(s.sessions)); setOfP(defaults(s.order_flow)); setSdP(defaults(s.supply_demand)); setCfP(defaults(s.confluence)); setPdP(defaults(s.premium_discount)); })
       .catch((e) => setError(e.message));
   }, []);
 
@@ -95,12 +98,12 @@ export default function Analysis() {
   useEffect(() => {
     if (!symbol || !specs) return;
     const t = setTimeout(() => {
-      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, fvg: fvgP, volume: volP, sessions: sesP, order_flow: ofP, supply_demand: sdP, confluence: cfP, htf })
+      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, fvg: fvgP, volume: volP, sessions: sesP, order_flow: ofP, supply_demand: sdP, confluence: cfP, premium_discount: pdP, htf })
         .then((d) => { setData(d); setError(""); setPinned(null); })
         .catch((e) => setError(e.message));
     }, 250);
     return () => clearTimeout(t);
-  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, fvgP, volP, sesP, ofP, sdP, cfP, htf, specs]);
+  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, fvgP, volP, sesP, ofP, sdP, cfP, pdP, htf, specs]);
 
   const shown = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
   const onScreen = data && range
@@ -156,6 +159,8 @@ export default function Analysis() {
         <Check on={layers.realignments} set={() => toggle("realignments")} text="Internal realigns with external" />
         <Check on={layers.volume} set={() => toggle("volume")} text="Volume bars (bright = above average)" />
         <Check on={layers.volumeProfile} set={() => toggle("volumeProfile")} text="Volume profile for the candles on screen" />
+        <Check on={layers.premiumDiscount} set={() => toggle("premiumDiscount")} text="Premium / discount of the latest impulse (0 / 50 / 100)" />
+        <Check on={layers.pastRanges} set={() => toggle("pastRanges")} text="Earlier impulse ranges (replaced or broken)" />
         <Check on={layers.cfGrades} set={() => toggle("cfGrades")} text="Confluence grades A / B at zone entries" />
         <Check on={layers.cfAll} set={() => toggle("cfAll")} text="Also weak confluence (C / D: cut size or pass)" />
         <Check on={layers.sdZones} set={() => toggle("sdZones")} text="Supply and demand zones" />
@@ -183,6 +188,7 @@ export default function Analysis() {
           <ParamGroup title="Fair value gaps (video 13)" specs={specs.fvg} values={fvgP} set={setFvgP} />
           <ParamGroup title="Volume (video 14)" specs={specs.volume} values={volP} set={setVolP} />
           <ParamGroup title="Confluence (video 19)" specs={specs.confluence} values={cfP} set={setCfP} />
+          <ParamGroup title="Premium / discount (video 24)" specs={specs.premium_discount} values={pdP} set={setPdP} />
           <ParamGroup title="Order flow (video 17)" specs={specs.order_flow} values={ofP} set={setOfP} />
           <ParamGroup title="Supply and demand zones (video 18)" specs={specs.supply_demand} values={sdP} set={setSdP} />
           <ParamGroup title="NSE sessions (video 15, optional, intraday)" specs={specs.sessions} values={sesP} set={setSesP} />
@@ -191,7 +197,7 @@ export default function Analysis() {
           <ParamGroup title="BOS quality (video 10, plus the shared CHoCH settings below)" specs={specs.bos} values={bosP} set={setBosP} />
           <ParamGroup title="CHoCH quality (video 9; lookback, body, beyond, volume and retest also apply to BOS)" specs={specs.choch} values={chochP} set={setChochP} />
           <ParamGroup title="Candle thresholds" specs={specs.candle} values={candleP} set={setCandleP} />
-          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setFvgP(defaults(specs.fvg)); setVolP(defaults(specs.volume)); setSesP(defaults(specs.sessions)); setOfP(defaults(specs.order_flow)); setSdP(defaults(specs.supply_demand)); setCfP(defaults(specs.confluence)); setHtf("auto"); }}>Reset to defaults</button>
+          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setFvgP(defaults(specs.fvg)); setVolP(defaults(specs.volume)); setSesP(defaults(specs.sessions)); setOfP(defaults(specs.order_flow)); setSdP(defaults(specs.supply_demand)); setCfP(defaults(specs.confluence)); setPdP(defaults(specs.premium_discount)); setHtf("auto"); }}>Reset to defaults</button>
         </>}
       </section>
 
@@ -251,6 +257,7 @@ export default function Analysis() {
         </section>
         {data && shown !== null && <CandlePanel data={data} i={shown} pinned={pinned === shown} />}
         {data && data.sessions.available && layers.sweepSetups && <SetupsTable data={data} onPick={setPinned} />}
+        {data && <PremiumDiscountPanel data={data} />}
         {data && <ConfluencePanel data={data} onPick={setPinned} showWeak={layers.cfAll} />}
         {data && <EventsTable data={data} onPick={setPinned} />}
       </div>
@@ -710,8 +717,8 @@ function ZoneDetail({ z }: { z: SdZone }) {
 // ---- Confluence (video 19) ----
 const FACTOR_TEXT = { structure: "HTF structure", level: "Significant level", liquidity: "Liquidity sweep", time: "Session timing", reaction: "Actual reaction" } as const;
 const CHECK8: Record<string, string> = {
-  htf_structure: "HTF structure", zone_from_bos: "Zone from BOS displacement", nested_ob: "Nested order block", discount: "Discount (below 50%)",
-  premium: "Premium (above 50%)", sweep: "Sweep before the zone", session: "Session", ltf_choch_bos: "LTF CHoCH / BOS in zone", rejection_close: "Rejection close out of the zone",
+  htf_structure: "HTF structure", zone_from_bos: "Zone from BOS displacement", nested_ob: "Nested order block", discount: "Discount (below 50% of the impulse)",
+  premium: "Premium (above 50% of the impulse)", sweep: "Sweep before the zone", session: "Session", ltf_choch_bos: "LTF CHoCH / BOS in zone", rejection_close: "Rejection close out of the zone",
 };
 const STEP_ICON = { ok: "✓", wait: "…", warn: "!", "n/a": "–" } as const;
 const mark = (s: "met" | "not_met" | "n/a" | boolean | null) => (s === "met" || s === true ? "✓" : s === "n/a" || s === null ? "–" : "✗");
@@ -735,7 +742,7 @@ function ConfluencePanel({ data, onPick, showWeak }: { data: AnalysisResult; onP
         {good.length > 0 && <> Hypothetical result of those: {total >= 0 ? "+" : ""}{total.toFixed(1)}R over {good.length}.</>}</p>
       {rows.length === 0 ? <p className="muted">No setup with meaningful confluence yet.</p> : (
         <table>
-          <thead><tr><th>Entry</th><th>Zone</th><th>Setup</th><th>Factors</th><th>Grade</th><th>Reducers</th><th className="num">Entry</th><th className="num">Stop</th><th className="num">Target</th><th>R:R</th><th>Outcome</th></tr></thead>
+          <thead><tr><th>Entry</th><th>Zone</th><th>Setup</th><th>Factors</th><th>Location</th><th>Grade</th><th>Reducers</th><th className="num">Entry</th><th className="num">Stop</th><th className="num">Target</th><th>R:R</th><th>Outcome</th></tr></thead>
           <tbody>
             {rows.map((c) => (
               <tr key={`${c.zone_kind}-${c.zone_id}-${c.entry_index}`} onClick={() => onPick(c.entry_index)} style={{ cursor: "pointer" }} title={c.note}>
@@ -743,6 +750,7 @@ function ConfluencePanel({ data, onPick, showWeak }: { data: AnalysisResult; onP
                 <td className="small">{c.zone_kind} {money(c.bottom)}–{money(c.top)}</td>
                 <td className={c.direction === "bullish" ? "up" : "down"}>{c.direction === "bullish" ? "long" : "short"}</td>
                 <td className="small">{c.factors.map((f) => `${mark(f.status)}`).join(" ")} ({c.met}/{c.applicable})</td>
+                <td className={`small ${locTone(c)}`}>{c.location ?? "—"}{c.position_pct !== null ? ` ${c.position_pct.toFixed(0)}%` : ""}</td>
                 <td className={c.grade === "A" || c.grade === "B" ? "up" : "down"}><b>{c.grade}</b> <span className="small">{c.verdict === "cut size or pass" ? "cut size or pass" : ""}</span></td>
                 <td className="small">{c.reducers.length || ""}</td>
                 <td className="num">{money(c.entry)}</td><td className="num">{money(c.stop)}</td>
@@ -771,9 +779,55 @@ function ConfluenceDetail({ c }: { c: ConfluenceSetup }) {
       <ul className="checklist">
         {c.checklist.map((q) => <li key={q.name}>{mark(q.passed)} <b>{CHECK8[q.name] ?? q.name}</b>: {q.detail}</li>)}
       </ul>
+      <p className="muted small">Premium / discount, the video's 5 questions (video 24):</p>
+      <ul className="checklist">
+        {c.pd_checklist.map((q) => <li key={q.name}>{mark(q.passed)} <b>{PD_Q[q.name] ?? q.name}</b>: {q.detail}</li>)}
+      </ul>
       {c.reducers.length > 0 && <p className="small down">Reducers: {c.reducers.join(" ")}</p>}
       <p className="small">Entry {money(c.entry)}, stop {money(c.stop)} beyond the whole zone and sweep wick
         {c.target !== null ? <>, target {money(c.target)} ({c.target_source}), <b className={c.meets_rr ? "up" : ""}>1:{c.rr?.toFixed(1)}</b></> : ", no target level"}.</p>
     </div>
+  );
+}
+
+// ---- Premium vs discount (video 24) ----
+const PD_Q: Record<string, string> = {
+  trend: "1. Trend on the main timeframe", range_from_latest_impulse: "2. Range from the latest impulse that broke structure",
+  correct_half: "3. Price in the correct half", zone_in_half: "4. Valid zone inside that half", sweep_and_reaction: "5. Liquidity swept, price reacted",
+};
+const locTone = (c: ConfluenceSetup) => !c.location ? "" : c.location === (c.direction === "bullish" ? "discount" : "premium") ? "up" : c.location === "straddles" ? "" : "down";
+
+function PremiumDiscountPanel({ data }: { data: AnalysisResult }) {
+  const pd = data.premium_discount, st = pd.state, r = pd.current;
+  const tone = st.verdict === "wait" ? "" : "up";
+  const weighted = (xs: { pd_location: string | null; pd_weight: string | null; direction: string }[]) =>
+    xs.filter((x) => x.pd_weight === "high").length;
+  const liveOb = data.order_blocks.filter((o) => o.valid && o.status !== "invalidated");
+  const liveZ = data.zones.filter((z) => z.status !== "invalidated");
+  return (
+    <section className="card">
+      <h2>Premium vs discount <span className="muted small">(video 24; analysis only, no orders)</span></h2>
+      <div className="stats">
+        <div className="stat"><div className="k">Filter now</div><div className={`v ${tone}`}>{st.verdict}</div></div>
+        <div className="stat"><div className="k">Price in</div><div className={`v ${st.half === "discount" ? "up" : st.half === "premium" ? "down" : ""}`}>{st.half ?? "no range"}{st.position_pct !== null ? ` (${st.position_pct.toFixed(0)}%)` : ""}</div></div>
+        {r && <div className="stat"><div className="k">{r.direction} leg ({r.source})</div><div className="v">{money(r.low)} – {money(r.high)}</div></div>}
+        {r && <div className="stat"><div className="k">Equilibrium 50%</div><div className="v">{money(r.equilibrium)}</div></div>}
+        {st.candles_since_update !== null && <div className="stat"><div className="k">Range drawn</div><div className="v">{st.candles_since_update} candles ago</div></div>}
+      </div>
+      <p className="small">{st.reason}</p>
+      <h3>Pre-trade 5-question checklist <span className="muted small">(any "no" = wait)</span></h3>
+      <ol className="checklist">
+        {st.checklist.map((q) => <li key={q.question}>{mark(q.passed)} <b>{q.question}</b> {q.detail}</li>)}
+      </ol>
+      {st.warnings.length > 0 && <>
+        <h3>Watch out</h3>
+        <ul className="checklist">{st.warnings.map((w) => <li key={w} className="down">! {w}</li>)}</ul>
+      </>}
+      <p className="muted small">
+        Zone weight by location: {weighted(liveOb)} of {liveOb.length} live order blocks and {weighted(liveZ)} of {liveZ.length} live supply/demand zones
+        formed in the correct half of a range pointing their way (high weight). A confluence setup whose zone sits in the wrong half gets a reducer and is marked "cut size or pass".
+        The range redraws on every BOS (and on a CHoCH that confirms a reversal); {pd.ranges.length} ranges in this window.
+      </p>
+    </section>
   );
 }

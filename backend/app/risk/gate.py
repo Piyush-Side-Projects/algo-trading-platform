@@ -117,6 +117,12 @@ class RiskGate(Broker):
             return f"the stop ({req.stop_price:,.2f}) must be below the entry ({ref:,.2f}) for a buy"
         if req.target_price is None or req.target_price <= ref:
             return "lock a target above the entry before the order"
+        if self.params.location_rule and plan.range_low and plan.range_high:
+            lo, hi = plan.range_low, plan.range_high
+            eq = lo + (hi - lo) * self.params.equilibrium_pct / 100
+            if ref > eq:
+                return (f"price {ref:,.2f} is in premium ({(ref - lo) / (hi - lo) * 100:.0f}% of the range {lo:,.2f}–{hi:,.2f}): "
+                        f"in an uptrend buy only in discount, below {eq:,.2f}. Wait for the pullback")
         equity = self.inner.funds().equity
         one_r = equity * self.params.risk_pct / 100
         risk = (ref - req.stop_price) * req.quantity

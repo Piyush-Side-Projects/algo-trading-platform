@@ -71,6 +71,8 @@ class OrderBlock(BaseModel):
     fvg: tuple[float, float] | None = None  # (bottom, top) of the first gap the move left
     fvg_ids: list[int] = []  # FVGs in or overlapping the zone (OB + FVG confluence)
     status: str = "untouched"  # "untouched" | "mitigating" | "held" | "invalidated"
+    pd_location: str | None = None  # video 24: "discount" | "premium" | "straddles" vs the range when it formed
+    pd_weight: str | None = None  # "high" (correct half, range agrees) | "medium" | "low" (wrong half)
     touch_index: int | None = None
     reaction: str | None = None  # "wick_close_away" | "engulfing" | "slow" (closed away on a later candle)
     reaction_index: int | None = None

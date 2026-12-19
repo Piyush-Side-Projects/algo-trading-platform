@@ -336,7 +336,8 @@ def styles(req: StylesRequest, d: MarketDataProvider = Depends(deps.data_provide
         res, ex = {}, {}
         for name, st in STYLES.items():
             st = {**st, "partial_pct": req.partial_pct if st["partial_pct"] else 0}
-            plan = plan_for_setup(a.symbol, s.direction, s.entry, s.stop, s.target, st, rules, req.partial_at_r)
+            plan = plan_for_setup(a.symbol, s.direction, s.entry, s.stop, s.target, st, rules, req.partial_at_r,
+                                  s.range_low, s.range_high)
             shares = max(1, size_position(1_000_000, s.entry, s.stop, req.risk.model_copy(update={"max_position_pct": 100})).shares)
             life = simulate_plan(plan, cs, s.entry_index, shares, ext.swings, ext.events)
             if life.exit_reason == "still open at the last candle":
@@ -350,3 +351,14 @@ def styles(req: StylesRequest, d: MarketDataProvider = Depends(deps.data_provide
     return StylesResult(stats=[_stats(k, v) for k, v in per.items()], trades=rows, timeframe=req.interval,
                         note=f"{n} closed setup(s) on this chart. The video says to run one style for 30 to 50 trades "
                              "before judging; this sample is too small to choose a style from, and the data is simulated.")
+
+
+# ---------- premium vs discount (video 24) ----------
+
+@router.get("/risk/location")
+def location_examples(equity: float = 1_000_000, risk_pct: float = 1.0, max_position_pct: float = 50):
+    """The video's two traders (same range, same risk, premium vs discount) and its full 4H example, in INR and R."""
+    from app.analysis.premium_discount import location_comparison, location_example
+    if equity <= 0 or not 0.1 <= risk_pct <= 5:
+        raise HTTPException(400, "equity must be positive and risk_pct 0.1 to 5")
+    return {"comparison": location_comparison(equity, risk_pct), "example": location_example(equity, risk_pct, max_position_pct)}

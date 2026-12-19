@@ -66,6 +66,27 @@ export interface AnalysisResult {
   order_flow: OrderFlowResult;
   zones: SdZone[];
   confluence: ConfluenceResult;
+  premium_discount: PdResult;
+}
+// Video 24: premium vs discount
+export type PdHalf = "premium" | "discount" | "equilibrium";
+export type PdLocation = "premium" | "discount" | "straddles";
+export interface PdRange {
+  id: string; direction: Direction; source: "BOS" | "CHoCH"; break_index: number; known_index: number; start_index: number; start: number;
+  end_index: number; end: number; end_fixed_index: number | null; low: number; high: number; equilibrium: number;
+  broken_index: number | null; replaced_index: number | null; status: "current" | "broken" | "replaced";
+}
+export interface PdCheck { question: string; passed: boolean | null; detail: string }
+export interface PdState {
+  range_id: string | null; trend: Trend; htf_trend: Trend | null; price: number; position_pct: number | null; half: PdHalf | null;
+  verdict: "look for buys" | "look for sells" | "wait"; reason: string; checklist: PdCheck[]; warnings: string[]; candles_since_update: number | null;
+}
+export interface PdResult { ranges: PdRange[]; current: PdRange | null; state: PdState; by_bar: (PdHalf | null)[] }
+export interface LocationRow { trader: string; half: PdHalf; entry: number; stop: number; target: number; risk: number; reward: number; r_multiple: number; position_pct: number; shares: number }
+export interface LocationExamples {
+  comparison: { low: number; high: number; equilibrium: number; rows: LocationRow[]; note: string };
+  example: { low: number; high: number; equilibrium: number; order_block: [number, number]; entry: number; stop: number; target: number;
+    r_multiple: number; shares: number; capped_shares: number; risk: number; reward: number; position_pct: number; steps: { step: string; detail: string }[]; bearish: string };
 }
 export interface Fvg {
   id: number; direction: Direction; index: number; ts: string; start_ts: string; known_index: number; bottom: number; top: number;
@@ -74,6 +95,7 @@ export interface Fvg {
   reaction: "close_away" | "engulfing" | null; reaction_index: number | null; invalidated_index: number | null;
   htf_trend: Trend | null; htf_alignment: "aligned" | "against" | "htf_ranging" | null; ob_id: number | null;
   volume: VolumeTag | null;
+  pd_location: PdLocation | null; pd_weight: "high" | "medium" | "low" | null;
 }
 export interface OrderBlock {
   id: number; direction: Direction; index: number; ts: string; high: number; low: number; displacement_end: number;
@@ -82,6 +104,7 @@ export interface OrderBlock {
   reaction: "wick_close_away" | "engulfing" | "slow" | null; reaction_index: number | null; invalidated_index: number | null;
   htf_trend: Trend | null; htf_alignment: "aligned" | "against" | "htf_ranging" | null;
   interpretation: QualityCheck[]; interpretation_score: number | null;
+  pd_location: PdLocation | null; pd_weight: "high" | "medium" | "low" | null;
 }
 export type PoolSide = "buy_side" | "sell_side";
 export interface Pool {
@@ -96,7 +119,7 @@ export interface Sweep {
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[] }
 
 // ---- Volume (video 14): confirms or questions structure, never a standalone signal ----
 export type VolumeLevel = "high" | "average" | "low";
@@ -173,6 +196,7 @@ export interface SdZone {
   departure_end: number; known_index: number; ts: string; base_candles: number; move_ratio: number; checks: QualityCheck[];
   score: number; quality: "high" | "medium" | "low"; visits: number[]; strong_reactions: number;
   status: "fresh" | "tested" | "weakened" | "invalidated"; invalidated_index: number | null;
+  pd_location: PdLocation | null; pd_weight: "high" | "medium" | "low" | null;
   ob_id: number | null; ob_top: number | null; ob_bottom: number | null; setups: ZoneSetup[]; note: string;
 }
 
@@ -185,6 +209,8 @@ export interface ConfluenceSetup {
   verdict: "meaningful confluence" | "cut size or pass"; entry: number; stop: number; target: number | null;
   target_source: string | null; rr: number | null; meets_rr: boolean; outcome: "target" | "stopped" | "open";
   outcome_index: number | null; result_r: number | null; note: string;
+  location: PdLocation | null; range_low: number | null; range_high: number | null; equilibrium: number | null;
+  position_pct: number | null; pd_checklist: QualityCheck[];
 }
 export interface WorkflowStep { step: number; title: string; status: "ok" | "wait" | "warn" | "n/a"; detail: string }
 export interface ConfluenceResult { setups: ConfluenceSetup[]; workflow: WorkflowStep[] }
@@ -216,7 +242,7 @@ export interface ManagementRules {
   timeframe: string; stop_mode: "leave" | "breakeven_after_bos" | "trail_structure"; breakeven_level: number | null; trail_buffer_pct: number;
   exit_zone_close: number | null; exit_on_opposing_choch: boolean; news_dates: string[]; time_stop_candles: number; time_stop_progress_r: number;
 }
-export interface TradePlan { id: string; symbol: string; direction: string; entry: number; stop: number; targets: TargetLeg[]; rules: ManagementRules; note: string; status: string; locked: boolean; created_at: string | null }
+export interface TradePlan { id: string; symbol: string; direction: string; entry: number; stop: number; targets: TargetLeg[]; rules: ManagementRules; note: string; status: string; locked: boolean; created_at: string | null; range_low?: number | null; range_high?: number | null }
 export interface AmendResult { accepted: boolean; errors: string[]; warnings: string[]; plan: TradePlan }
 export interface PartialCase { case: string; full_r: number; partial_r: number }
 export interface LifeEvent { index: number; ts: string; kind: string; price: number; shares: number; r: number; detail: string }
