@@ -43,3 +43,18 @@ def secret(name: str, required: bool = True) -> str | None:
         where = f"SSM parameter {prefix.rstrip('/')}/{name}" if prefix else f"environment variable {env}"
         raise MissingSecret(f"{name} is not set: add it as {where}")
     return value
+
+
+
+
+def put_secret(name: str, value: str) -> None:
+    """Create a SecureString (used once, for keys the app generates itself, e.g. the web-push VAPID key)."""
+    prefix = os.environ.get("ALGO_SSM_PREFIX")
+    if not prefix:
+        os.environ["ALGO_" + name.upper().replace("/", "_")] = value  # local runs: process memory only
+        return
+    import boto3
+
+    boto3.client("ssm").put_parameter(Name=prefix.rstrip("/") + "/" + name, Value=value, Type="SecureString",
+                                      Tier="Standard", Overwrite=False)
+    _cache[name] = (time.monotonic(), value)

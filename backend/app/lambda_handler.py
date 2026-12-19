@@ -5,6 +5,7 @@ evening  the 6:30 PM IST scan; invoke by hand with {"refresh_universe": true} to
          Afterwards, Kite price alerts are synced to the Radar buy zones (when Kite is logged in today).
 morning  8:30 AM IST: the Kite login link alert
 market   every 5 minutes, 9:15-15:35 IST: new fills (journal + check-in alert) and management alerts
+Each scheduled run ends by sending new alerts to Telegram and web push (app/notify/dispatch.py), once each.
 """
 import logging
 
@@ -24,8 +25,16 @@ def evening(event, context):
     store = get_store()
     result = EveningJob(store, get_candle_store()).run(refresh_universe=bool((event or {}).get("refresh_universe")))
     result["kite_alerts"] = _sync_kite_alerts(store)
+    result["delivered"] = _deliver(store)
     logging.info("evening scan: %s", result)
     return result
+
+
+def _deliver(store) -> dict:
+    from app.config import settings
+    from app.notify.dispatch import deliver_pending
+
+    return deliver_pending(store, settings.ui_origin)
 
 
 def _sync_kite_alerts(store) -> dict | str:
@@ -47,8 +56,9 @@ def morning(event, context):
     from app.config import settings
     from app.kite import watch
 
-    watch.morning(get_store(), settings.ui_origin, datetime.now(watch.IST).date())
-    return {"ok": True}
+    store = get_store()
+    watch.morning(store, settings.ui_origin, datetime.now(watch.IST).date())
+    return {"delivered": _deliver(store)}
 
 
 def market(event, context):
@@ -67,5 +77,6 @@ def market(event, context):
         result = session.guarded(store, lambda k: watch.poll(store, k, now))
     except (session.NotLoggedIn, MissingSecret, KiteError) as e:
         result = {"skipped": str(e)}
+    result["delivered"] = _deliver(store)
     logging.info("market poll: %s", result)
     return result
