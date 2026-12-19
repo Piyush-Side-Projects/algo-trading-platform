@@ -199,6 +199,20 @@ Code: `app/analysis/inducement.py`, the **Inducement** panel and IDM marks on **
 - **Risk gate**: plans may carry `inducement_level`; with `inducement_rule` 1 a buy at or above it is refused (buying the bait).
 - **Example** (video prices ÷ 10): early buyer ₹6,480 in premium, stop ₹6,460 at the inducement → swept, -1R; patient trader ₹6,340 at the discount OB after the sweep and a reaction, stop ₹6,280, target ₹6,580 → +4R.
 
+### Breaker and mitigation blocks (video 26)
+
+Code: `app/analysis/breakers.py`, the **Breaker and mitigation blocks** panel and BB / MB boxes on **Chart analysis**, the breaker vs mitigation table on the **Risk** tab.
+
+- **Detection** (bullish; bearish mirrored): a bullish BOS or CHoCH closes above a swing high. Look left up to `look_left` 5 candles from that swing for the last up candle: the old bearish order block. The zone is its full high-to-low.
+- **Breaker vs mitigation**: the pullback low between the swing high and the break vs the swing low before the high. Lower low (sell-side swept) = breaker; higher low = mitigation block (lower confidence).
+- **Displacement** (required for a valid zone): within `displacement_window` 3 candles up to the break, a candle with range ≥ `displacement_ranges` 1.2 average ranges and body ≥ `displacement_body` 50%, and the break candle closes beyond the zone. Otherwise the zone is kept but marked weak.
+- **Returns**: each visit is a touch; first return strongest; `depleted_touches` 3 = depleted (faded); a close through the far edge invalidates. Entries only on the first `max_entry_touch` 2 returns.
+- **Entry**: a candle in the trade direction that closes back beyond the zone's middle. Stop beyond the full zone and the touch's wick + `stop_buffer_pct` 0.3% (liquidity buffer). Target `target_buffer_pct` 0.15% short of the nearest untaken opposing pool, else the range extreme. "Take" needs displacement, the zone in discount (premium for shorts), the higher timeframe not against, R:R ≥ `min_rr` 3; a mitigation block also needs a swept inducement (extra confluence) and is "take, half size" (`mitigation_size` 0.5).
+- **8-question checklist** per return; grade A–D from it, one grade lower for a mitigation block.
+- **Confluence**: breaker / mitigation returns are scored as zones (`include_breakers` 1). Level = a breaker with displacement; a mitigation block adds a reducer. Location, inducement and sweeps stay in their own frameworks, so nothing is counted twice.
+- **Risk gate**: a plan can say `zone_kind` breaker / mitigation; a mitigation plan is capped at `mitigation_risk_factor` 0.5R.
+- **Example** (the video's Bitcoin 4H trade shown on an NSE stock, Daily, same R; the Risk tab shows both): swing low ₹1,280 → high ₹1,460 (OB ₹1,420–1,460) → sweep to ₹1,240 → displacement to ₹1,700; range 50% ₹1,470, so the breaker is in discount. Entry ₹1,450, stop ₹1,390, target ₹1,690 = 4R, 166 shares (₹2.4 lakh, inside the 50% cap). Mitigation variant (higher low ₹1,320): same prices at half risk.
+
 ### Confluence scoring (video 19)
 
 Code: `app/analysis/confluence.py`. Every confirmed test of a zone (supply/demand zone, valid order block, fair value gap) is scored on the video's five core factors. Each factor is one independent framework and counts at most once.
