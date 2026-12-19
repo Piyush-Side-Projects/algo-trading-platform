@@ -28,6 +28,8 @@ npm run dev
 
 Tests: `cd backend && pytest`
 
+Deploying the UI (Cloudflare Pages behind Cloudflare Access): see [docs/DEPLOY.md](docs/DEPLOY.md).
+
 ## What the UI does
 
 - **Market**: watchlist with prices and a price chart per symbol (5m / 15m / 1h / 1d).
