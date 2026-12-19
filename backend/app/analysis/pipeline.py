@@ -17,6 +17,7 @@ from app.analysis.orderflow import OrderFlowParams, OrderFlowResult, analyze_ord
 from app.analysis.supplydemand import SdZone, SupplyDemandParams, analyze_supply_demand
 from app.analysis.confluence import ConfluenceParams, ConfluenceResult, analyze_confluence
 from app.analysis.orderblocks import OrderBlock, OrderBlockParams, analyze_order_blocks
+from app.analysis.breakers import BreakerParams, BreakerResult, analyze_breakers
 from app.analysis.inducement import InducementParams, InducementResult, analyze_inducement
 from app.analysis.premium_discount import PdParams, PdResult, analyze_premium_discount, range_as_of, range_at, zone_location
 from app.analysis.sessions import SessionParams, SessionResult, analyze_sessions
@@ -44,6 +45,7 @@ class AnalysisRequest(BaseModel):
     confluence: ConfluenceParams = ConfluenceParams()
     premium_discount: PdParams = PdParams()
     inducement: InducementParams = InducementParams()
+    breakers: BreakerParams = BreakerParams()
     htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
 
 
@@ -67,6 +69,7 @@ class AnalysisResult(BaseModel):
     confluence: ConfluenceResult
     premium_discount: PdResult
     inducement: InducementResult
+    breakers: BreakerResult
 
 
 
@@ -112,13 +115,15 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
         z.pd_location, z.pd_weight = zone_location(z.direction, top, bottom, range_as_of(candles, r, k, eqp) if r else None)
     ind = analyze_inducement(candles, mins, internal, pd.ranges, pd.current, order_blocks, zones, liquidity,
                              req.inducement, eqp, req.premium_discount.ltf_max_minutes)
+    brk = analyze_breakers(candles, external, liquidity, pd.ranges, ind.inducements, trend_at, mins, req.breakers, eqp,
+                           req.premium_discount.ltf_max_minutes)
     confluence = analyze_confluence(candles, INTERVAL_MINUTES.get(interval, 24 * 60), external, internal, liquidity,
                                     order_blocks, fvgs, volume, sessions, zones, htf_trend, trend_at, htf_bundle,
                                     req.volume.low_ratio, req.supply_demand, req.confluence,
-                                    pd.ranges, req.premium_discount, ind.inducements)
+                                    pd.ranges, req.premium_discount, ind.inducements, brk.breakers)
     return AnalysisResult(symbol=symbol, interval=interval, candles=candles,
                           candle_analysis=analyze_candles(candles, req.candle), external=external,
                           internal=internal, realignments=internal_realignments(external, internal),
                           htf_interval=htf_name, htf_trend=htf_trend,
                           liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs, volume=volume, sessions=sessions, order_flow=order_flow, zones=zones, confluence=confluence,
-                          premium_discount=pd, inducement=ind)
+                          premium_discount=pd, inducement=ind, breakers=brk)
