@@ -187,6 +187,26 @@ export default function Risk() {
             ))}</tbody>
           </table>
           <p className="muted small">{loc.inducement.note}</p>
+          <h3>Power of 3 / AMD (video 29)</h3>
+          <div className="grid two">
+            <div>
+              <p className="small muted"><b>Video's original</b>: {loc.amd.original.market}</p>
+              <ol className="checklist small">{loc.amd.original.story.map((t) => <li key={t}>{t}</li>)}</ol>
+              <p className="small">Entry {loc.amd.original.entry.toLocaleString("en-IN")} · stop {loc.amd.original.stop.toLocaleString("en-IN")} · target {loc.amd.original.target.toLocaleString("en-IN")} = <b>{loc.amd.original.rr}R</b></p>
+            </div>
+            <div>
+              <p className="small"><b>NSE version</b>: {loc.amd.nse.market}, same R</p>
+              <p className="small muted">{loc.amd.nse.why_changed}</p>
+              <ol className="checklist small">{loc.amd.nse.steps.map((t) => <li key={t}>{t}</li>)}</ol>
+              <div className="stats">
+                <Stat k="Entry / stop / target" v={`₹${money(loc.amd.nse.entry)} / ₹${money(loc.amd.nse.stop)} / ₹${money(loc.amd.nse.target)}`} />
+                <Stat k="Shares for 1R" v={`${loc.amd.nse.shares} (${rupees(loc.amd.nse.position)})`} />
+                <Stat k="If it works" v={`+${loc.amd.nse.rr}R (${rupees(loc.amd.nse.win_rupees)})`} cls="up" />
+                <Stat k="If stopped" v={`-1R (${rupees(loc.amd.nse.risk_rupees)})`} cls="down" />
+              </div>
+              <p className="small muted">{loc.amd.candle.read}</p>
+            </div>
+          </div>
         </section>}
 
         <section className="card">

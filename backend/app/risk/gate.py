@@ -184,6 +184,12 @@ class RiskGate(Broker):
         if self.params.inducement_rule and plan.inducement_level and ref >= plan.inducement_level:
             return (f"price {ref:,.2f} is at or above the inducement ({plan.inducement_level:,.2f}): that is the bait. "
                     "No inducement sweep, no entry: wait for the sweep into your real zone and a reaction there")
+        if self.params.amd_rule and plan.period_open and ref > plan.period_open:
+            return (f"price {ref:,.2f} is above the period open {plan.period_open:,.2f}: with a bullish bias the best buys form "
+                    "below the open, during the manipulation. Wait for the dip and the close back inside")
+        if self.params.amd_rule and plan.manipulation_low and req.stop_price >= plan.manipulation_low:
+            return (f"the stop {req.stop_price:,.2f} is not below the manipulation low {plan.manipulation_low:,.2f}: "
+                    "put it beyond the extreme with a small buffer")
         equity = self.inner.funds().equity
         one_r = equity * self.params.risk_pct / 100
         risk = (ref - req.stop_price) * req.quantity

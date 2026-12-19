@@ -80,6 +80,10 @@ class TradePlan(BaseModel):
     range_high: float | None = Field(None, gt=0)
     # Video 25: the inducement low (high) in front of the real zone. When given, a buy at or above it is buying the bait.
     inducement_level: float | None = Field(None, gt=0)
+    # Video 29 (Power of 3): the open of the AMD candle (week on Daily / 4H) and the manipulation low. With both the
+    # best buy is below the open, and the stop must sit beyond the manipulation extreme.
+    period_open: float | None = Field(None, gt=0)
+    manipulation_low: float | None = Field(None, gt=0)
 
     @model_validator(mode="after")
     def _shape(self):

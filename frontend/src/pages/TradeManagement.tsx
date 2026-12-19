@@ -16,6 +16,7 @@ export default function TradeManagement() {
     symbol: "INFY", entry: 6400, stop: 6320, t1: 6480, t1pct: 50, t2: 6640, timeframe: "1d", mode: "breakeven_after_bos" as Mode,
     beLevel: 6520 as number | "", zone: 6330 as number | "", choch: true, news: "", timeStop: 12, progress: 1, note: "", grade: "B", invalidation: 6330 as number | "", checklist: false,
     rangeLow: "" as number | "", rangeHigh: "" as number | "", inducement: "" as number | "",
+    periodOpen: "" as number | "", manipLow: "" as number | "",
   });
   const [plans, setPlans] = useState<TradePlan[]>([]);
   const [amendFor, setAmendFor] = useState<Record<string, { stop: string; tf: string; bos: boolean }>>({});
@@ -42,6 +43,7 @@ export default function TradeManagement() {
         symbol: f.symbol, direction: "bullish", entry: f.entry, stop: f.stop, note: f.note, setup_grade: f.grade || null, checklist_done: f.checklist, invalidation: f.invalidation === "" ? null : f.invalidation,
         range_low: f.rangeLow === "" ? null : f.rangeLow, range_high: f.rangeHigh === "" ? null : f.rangeHigh,
         inducement_level: f.inducement === "" ? null : f.inducement,
+        period_open: f.periodOpen === "" ? null : f.periodOpen, manipulation_low: f.manipLow === "" ? null : f.manipLow,
         targets: [{ price: f.t1, close_pct: f.t1pct, label: "T1" }, { price: f.t2, close_pct: 100, label: "T2" }],
         rules: { timeframe: f.timeframe, stop_mode: f.mode, breakeven_level: f.beLevel === "" ? null : f.beLevel, exit_zone_close: f.zone === "" ? null : f.zone,
           exit_on_opposing_choch: f.choch, news_dates: news, time_stop_candles: f.timeStop, time_stop_progress_r: f.progress },
@@ -84,6 +86,10 @@ export default function TradeManagement() {
           <label>Impulse range low{n("rangeLow", 0.05, true)}</label><label>Impulse range high{n("rangeHigh", 0.05, true)}</label>
           <label title="Video 25: the obvious low in front of your zone. The gate refuses a buy at or above it (not swept yet).">Inducement level{n("inducement", 0.05, true)}</label>
         </div>
+        <div className="row wrap" title="Video 29 (Power of 3): the week's open and the manipulation low (Chart analysis → Power of 3). The gate refuses a buy above the open, or a stop that isn't below the manipulation low.">
+          <label>Week / day open{n("periodOpen", 0.05, true)}</label><label>Manipulation low{n("manipLow", 0.05, true)}</label>
+        </div>
+        {f.periodOpen !== "" && <p className={`small ${f.entry < f.periodOpen ? "up" : "down"}`}>{f.entry < f.periodOpen ? "Entry below the open: in the manipulation zone." : "Entry above the open: the gate will refuse the buy."}{f.manipLow !== "" && f.stop >= f.manipLow ? " The stop must be below the manipulation low." : ""}</p>}
         {f.rangeLow !== "" && f.rangeHigh !== "" && f.rangeHigh > f.rangeLow && (() => {
           const pos = ((f.entry - f.rangeLow) / (f.rangeHigh - f.rangeLow)) * 100;
           return <p className={`small ${pos < 50 ? "up" : "down"}`}>Entry at {pos.toFixed(0)}% of the range: {pos < 50 ? "discount" : pos > 50 ? "premium (the gate will refuse the buy)" : "equilibrium"}. 50% = {money((f.rangeLow + f.rangeHigh) / 2)}.</p>;

@@ -441,6 +441,21 @@ External vs internal: two runs of the same engine, external with `swing_length` 
 
 TradingView's embeddable widgets are iframes that load TradingView's own data and can't take custom markings. Lightweight Charts is TradingView's open-source (Apache 2.0) library: it looks the same, takes our candles, and lets us draw our own markers and lines. The license asks for attribution, which the small TradingView logo on the chart provides. Times on the chart are shown in IST.
 
+## Power of 3 / AMD (video 29)
+
+Code: `app/analysis/power_of_three.py`, `amd` in `/api/analysis`, Chart analysis → "Power of 3 (AMD)", chart layer "Power of 3".
+
+The video reads accumulation → manipulation → distribution inside a gold day (Asian range, London sweep, New York run). NSE has no such sessions and the user swing trades, so the AMD candle is the parent candle of the chart: **the week** on Daily and 4H charts (accumulation = the first `accum_candles`: 2 days on Daily, 3 bars on 4H), **the day** on 1H and below (intraday, secondary: the first 2 hourly bars of the NSE session).
+
+- **Bias first**: higher-timeframe trend, premium / discount of the open in the impulse range, and the side of the nearest untaken pool; `bias_votes` (2) must agree. No bias = no trade (AMD says a fake move comes first, not the direction).
+- **Open rule**: the week / day open is drawn as a line; with a bullish bias the best buys are below it.
+- **Phases**: accumulation range ("tight" within `accum_max_ranges` 2.5 avg candle ranges) → manipulation = first trade beyond the range against the bias, confirmed by a close back inside within `follow_candles` (3); held beyond for 3 = invalidated (it was the real move) → distribution = internal CHoCH / BOS and an FVG in the bias direction within `confirm_window` (6).
+- **Setup**: entry on the pullback into the FVG within `entry_window` (6), stop beyond the manipulation extreme + `stop_buffer_pct` (0.1%), target the previous week's (day's) high / low, else the nearest untaken pool; `min_rr` 3. A breakout of the range without manipulation is not chased.
+- **Candle read**: each completed week / day: bullish = open → low (wick, trap) → high → close near the high (`wick_min_pct` 20%, `close_zone_pct` 30%).
+- **Confluence**: no new factor (sweep and FVG already count); reducer for buying inside the accumulation range before any manipulation; note for entries above / below the period open.
+- **Risk gate** (`amd_rule`, on): with `period_open` on the plan, a buy above it is refused; with `manipulation_low`, the stop must be below it.
+- **Example**: the video's gold day (open 4,120, range 4,112–4,126, sweep 4,104, entry 4,117, stop 4,101, target 4,170 = 3.3R) next to an NSE stock's week on Daily candles with the same R: open ₹1,500, Mon–Tue range ₹1,480–1,515, Wednesday dip to ₹1,460, FVG entry ₹1,492.50, stop ₹1,452.50, target last week's high ₹1,625 = 3.3R, 250 shares (₹3.7 lakh).
+
 ## Open design questions (for later)
 
 - Data source and storage (broker feed vs. vendor, tick vs. bar, database for history)

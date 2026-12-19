@@ -95,6 +95,7 @@ class ConfluenceSetup(BaseModel):
     pd_checklist: list[QualityCheck] = []  # the video's 5 questions
     inducement_level: float | None = None  # video 25: inducement swept before the zone, or the bait the zone sits on
     inducement_swept: bool | None = None  # True = swept before entry, False = the zone is the bait, None = none found
+    amd_note: str | None = None  # video 29: entry vs the week / day open when the AMD bias agrees
 
 
 class WorkflowStep(BaseModel):
@@ -166,7 +167,7 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
                 sessions: SessionResult, sd_zones: list[SdZone], htf_trend_at: Callable[[datetime], str | None] | None,
                 htf: tuple[StructureResult, list[Candle], Callable[[int], int]] | None, low_volume_ratio: float,
                 p: ConfluenceParams, pd_ranges: list[PdRange] | None = None, pdp: PdParams | None = None,
-                inducements: list | None = None) -> ConfluenceSetup:
+                inducements: list | None = None, amd_periods: list | None = None) -> ConfluenceSetup:
     bull = z.direction == "bullish"
     t, e = s.touch_index, s.entry_index
     c = candles[e]
@@ -268,6 +269,16 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
             and z.bottom <= i.level <= z.top]
     if bait:
         reducers.append(f"Looks like inducement: a better untouched zone sits {'below' if bull else 'above'} ({bait[-1].level:,.2f}).")
+    # Video 29: AMD on the parent candle (week / day). The sweep and FVG already count elsewhere, so only reducers:
+    # buying inside the accumulation range, or on the wrong side of the period open while its bias agrees.
+    per = next((a for a in (amd_periods or []) if a.start_index <= e <= a.end_index), None)
+    amd_note = None
+    if per is not None and per.bias == z.direction:
+        if e > per.accum_end and per.accum_low <= c.close <= per.accum_high and per.manipulation_index is None:
+            reducers.append(f"Inside the accumulation range {per.accum_low:,.2f}–{per.accum_high:,.2f} before any manipulation: no edge.")
+        wrong_side = c.close > per.open if bull else c.close < per.open
+        amd_note = (f"{'Above' if bull else 'Below'} the period open {per.open:,.2f}: lower probability (video 29)." if wrong_side
+                    else f"{'Below' if bull else 'Above'} the period open {per.open:,.2f}, in the manipulation zone (video 29).")
     wrong = "premium" if bull else "discount"
     if prng and pdp.wrong_half_reducer and loc == wrong:
         reducers.append(f"Zone in {wrong} of the range ({'buying expensive' if bull else 'selling cheap'}).")
@@ -305,6 +316,7 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
     good = "discount" if bull else "premium"
     out.inducement_level = idm[-1].level if idm else (bait[-1].level if bait else None)
     out.inducement_swept = True if idm else (False if bait else None)
+    out.amd_note = amd_note
     out.pd_checklist = [
         QualityCheck(name="trend", passed=ht == z.direction if ht in ("bullish", "bearish") else None,
                      detail=f"Higher timeframe {ht or 'unknown'}; chart trend {ext.trend_by_bar[e]}."),
@@ -381,7 +393,7 @@ def analyze_confluence(candles: list[Candle], interval_minutes: int, ext: Struct
                        htf: tuple[StructureResult, list[Candle], Callable[[int], int]] | None, low_volume_ratio: float,
                        sdp: SupplyDemandParams, p: ConfluenceParams | None = None,
                        pd_ranges: list[PdRange] | None = None, pdp: PdParams | None = None,
-                       inducements: list | None = None) -> ConfluenceResult:
+                       inducements: list | None = None, amd_periods: list | None = None) -> ConfluenceResult:
     p = p or ConfluenceParams()
     pseudo = _pseudo_zones(candles, obs, fvgs, p)
     track(candles, pseudo, ext.swings, internal.events, [], sdp)
@@ -389,7 +401,7 @@ def analyze_confluence(candles: list[Candle], interval_minutes: int, ext: Struct
     for z in sd_zones + pseudo:
         for s in z.setups:
             out.append(score_setup(z, s, candles, interval_minutes, ext, internal, liquidity, fvgs, volume, sessions,
-                                   sd_zones, htf_trend_at, htf, low_volume_ratio, p, pd_ranges, pdp, inducements))
+                                   sd_zones, htf_trend_at, htf, low_volume_ratio, p, pd_ranges, pdp, inducements, amd_periods))
     out.sort(key=lambda x: (x.entry_index, x.zone_kind))
     return ConfluenceResult(setups=out, workflow=workflow(candles, interval_minutes, ext, htf_trend, liquidity, sessions,
                                                           sd_zones, obs, out))

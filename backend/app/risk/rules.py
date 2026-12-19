@@ -48,6 +48,7 @@ class RiskParams(BaseModel):
     max_new_trades_day: int = Field(3, ge=0, le=50, description="Most new trades a day (0 = off): overtrading guard. Swing default 3.")
     location_rule: int = Field(1, ge=0, le=1, description="Video 24: 1 = refuse a buy above the plan's range equilibrium (premium). Needs the range on the plan.")
     equilibrium_pct: float = Field(50, ge=30, le=70, description="Equilibrium as % of the plan's range (video: 50).")
+    amd_rule: int = Field(1, ge=0, le=1, description="Video 29: 1 = refuse a buy above the plan's period open (weekly / daily open), or with the stop not below its manipulation low.")
     inducement_rule: int = Field(1, ge=0, le=1, description="Video 25: 1 = refuse a buy at or above the plan's inducement level (not swept into the real zone yet).")
 
 
