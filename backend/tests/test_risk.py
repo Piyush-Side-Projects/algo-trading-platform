@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 
 from app.broker.demo import DemoBroker
 from app.risk.gate import RiskGate
+from app.risk.management import (Amendment, ManagementRules, TargetLeg, TradePlan, amend_plan, exit_check, partial_maths,
+                                 simulate_plan, video_example)
 from app.core.models import Candle, OrderRequest, Quote, Side
 from app.data.base import MarketDataProvider
 from app.main import app
@@ -132,37 +134,110 @@ def test_gate_records_r_and_blocks_new_buys_at_the_daily_limit():
     feed = _Feed()
     now = [datetime(2026, 12, 15, 5, 0, tzinfo=timezone.utc)]  # Tuesday 10:30 IST
     b = RiskGate(DemoBroker(feed, 1_000_000), feed, clock=lambda: now[0])
+    plan = lambda: b.create_plan(_plan()).id
     for _ in range(3):  # three 1R losers: buy 100 at 100 with stop 98 → ₹200 risk; sell at 98
         feed.px = 100
-        o = b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=100, stop_price=98, target_price=106))
+        o = b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=100, plan_id=plan()))
         assert o.status == "FILLED"
         feed.px = 98
-        s = b.place_order(OrderRequest(symbol="X", side=Side.SELL, quantity=100))
+        s = b.place_order(OrderRequest(symbol="X", side=Side.SELL, quantity=100, exit_reason="stop"))
         assert "-1.00R" in s.message
     st = b.risk_status()
     assert st.day_r == -3 and st.blocked
     feed.px = 100
-    assert b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=1, stop_price=98, target_price=106)).status == "REJECTED"
+    assert b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=1, plan_id=plan())).status == "REJECTED"
     now[0] += timedelta(days=1)  # next day: day limit clears, week is at -3R of -6R
     st = b.risk_status()
     assert not st.blocked and st.week_r == -3
-    assert b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=1, stop_price=98, target_price=106)).status == "FILLED"
+    assert b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=1, plan_id=plan())).status == "FILLED"
+    assert len(b.journal) == 3 and all(e.result_r == -1 for e in b.journal)
+
+
+def _plan(stop=98, targets=((106, 100),), **rules):
+    return TradePlan(symbol="X", entry=100, stop=stop, targets=[TargetLeg(price=p, close_pct=c) for p, c in targets],
+                     rules=ManagementRules(**rules))
 
 
 def test_gate_order_rules_and_stop_never_widens():
     feed = _Feed()
     b = RiskGate(DemoBroker(feed, 1_000_000), feed)
     buy = lambda **k: b.place_order(OrderRequest(symbol="X", side=Side.BUY, **k))
-    assert "stop is required" in buy(quantity=10).message
-    assert buy(quantity=10, stop_price=101, target_price=110).status == "REJECTED"  # stop above entry
-    assert "target" in buy(quantity=10, stop_price=95).message  # target not locked
-    big = buy(quantity=3000, stop_price=95, target_price=110)  # ₹15,000 risk > 1R ₹10,000
+    assert "write the trade plan first" in buy(quantity=10).message
+    with pytest.raises(ValueError):
+        _plan(stop=101)  # stop on the wrong side: the plan itself is invalid
+    with pytest.raises(ValueError):
+        _plan(targets=((95, 100),))  # target below entry
+    big = buy(quantity=3000, plan_id=b.create_plan(_plan(stop=95)).id)  # ₹15,000 risk > 1R ₹10,000
     assert big.status == "REJECTED" and "2,000 shares or fewer" in big.message
-    assert "max position" in buy(quantity=6000, stop_price=99, target_price=110).message  # ₹6 lakh > 50% cap
-    assert buy(quantity=10, stop_price=95, target_price=110).status == "FILLED"
-    assert b.set_stop("X", 97).stop == 97
+    assert "max position" in buy(quantity=6000, plan_id=b.create_plan(_plan(stop=99)).id).message  # ₹6 lakh > 50% cap
+    pid = b.create_plan(_plan(stop=95)).id
+    assert buy(quantity=10, plan_id=pid).status == "FILLED" and b.plans[pid].locked
+    assert "already" in buy(quantity=1, plan_id=b.create_plan(_plan()).id).message  # one plan per symbol
+    assert "already" not in buy(quantity=1, plan_id=pid).message and buy(quantity=1, plan_id=pid).status == "REJECTED"  # used plan
+    assert b.set_stop("X", 97).stop == 97 and b.plans[pid].stop == 97
     with pytest.raises(ValueError):
         b.set_stop("X", 96)
+    res = b.amend(pid, Amendment(targets=[TargetLeg(price=120, close_pct=100)]))
+    assert not res.accepted and "locked" in res.errors[0]  # target moved mid-trade
+    s = b.place_order(OrderRequest(symbol="X", side=Side.SELL, quantity=10, exit_reason="nervous"))
+    assert "not a pre-written exit" in s.message and b.journal[-1].warnings
+
+
+# ---------- trade management (video 21) ----------
+
+def test_video21_example_a_and_b_in_inr():
+    plan, cs, shares = video_example("A")
+    a = simulate_plan(plan, cs, 0, shares)
+    kinds = [(e.kind, e.price, e.shares) for e in a.events]
+    assert kinds == [("entry", 6400, 125), ("partial", 6480, 62), ("stop_moved", 6400, 0), ("target", 6640, 63)]
+    # pullback to 6,430-6,440 before the 6,520 break: stop stayed at 6,320 (moved only on candle 4's close)
+    assert next(e for e in a.events if e.kind == "stop_moved").index == 4
+    assert a.result_r == pytest.approx(2.0, abs=0.01)  # T1 +0.5R + T2 +1.5R (62/63 shares: 0.496 + 1.512)
+    plan, cs, shares = video_example("B")
+    b = simulate_plan(plan, cs, 0, shares)
+    assert b.events[-1].kind == "stop" and b.events[-1].price == 6400 and b.result_r == pytest.approx(0.5, abs=0.01)
+
+
+def test_partial_maths_matches_the_video():
+    t, be, sl = partial_maths(50, 1, 3)
+    assert (t.full_r, t.partial_r) == (3, 2) and (be.full_r, be.partial_r) == (0, 0.5) and sl.partial_r == -1
+
+
+class _Ev:
+    def __init__(self, kind, direction, index):
+        self.kind, self.direction, self.index = kind, direction, index
+
+
+def test_early_exits_and_breakeven_only_after_bos():
+    rows = [(100, 100.5, 99.5, 100)] + [(100, 101, 99.6, 100.4)] * 14
+    cs = _bars(rows)
+    plan = _plan(targets=((106, 100),), time_stop_candles=12, time_stop_progress_r=1.0)
+    life = simulate_plan(plan, cs, 0, 100)
+    assert life.exit_reason.startswith("time stop") and life.events[-1].index == 12
+    z = simulate_plan(_plan(exit_zone_close=100.5), _bars([(100, 100.5, 99.5, 100), (100, 101, 99, 100.2)]), 0, 100)
+    assert z.exit_reason.startswith("closed back through the zone")
+    ch = simulate_plan(_plan(), cs, 0, 100, events=[_Ev("CHoCH", "bearish", 3)])
+    assert ch.exit_reason.startswith("opposing CHoCH") and ch.events[-1].index == 3
+    news = simulate_plan(_plan(news_dates=[cs[5].ts.date()]), cs, 0, 100)
+    assert news.exit_reason.startswith("major scheduled event") and news.events[-1].index == 4
+    # breakeven mode without a written level: the stop moves only on a BOS in favour, not on a +1R pop
+    pop = _bars([(100, 100, 100, 100), (100, 102.5, 99.9, 102), (102, 102, 99, 99.5), (99.5, 99.5, 97, 97)])
+    hope = simulate_plan(_plan(), pop, 0, 100)
+    assert hope.stop_moves == 0 and hope.result_r == -1
+    bos = simulate_plan(_plan(), pop, 0, 100, events=[_Ev("BOS", "bullish", 1)])
+    assert bos.stop_moves == 1 and bos.result_r == 0
+
+
+def test_mistakes_are_refused_or_flagged():
+    open_plan = _plan(timeframe="1d").model_copy(update={"locked": True, "status": "open"})
+    assert not amend_plan(open_plan, Amendment(stop=97)).accepted  # widened
+    early = amend_plan(open_plan, Amendment(stop=100, bos_confirmed=False), current_price=101)
+    assert early.accepted and any("Breakeven before a BOS" in w for w in early.warnings)
+    tf = amend_plan(open_plan, Amendment(stop=99, timeframe="5m"), current_price=101)
+    assert any("entry timeframe" in w for w in tf.warnings)
+    assert not amend_plan(open_plan, Amendment(targets=[TargetLeg(price=110, close_pct=100)])).accepted
+    assert amend_plan(_plan(), Amendment(targets=[TargetLeg(price=110, close_pct=100)])).accepted  # fine before entry
+    assert exit_check(open_plan, "time_stop", 1) == [] and len(exit_check(open_plan, "two red candles", 1)) == 2
 
 
 # ---------- API ----------
@@ -180,3 +255,8 @@ def test_risk_api_plan_tools_account():
     assert acc["management"] == "trail below swings" and all(x["shares"] >= 0 for x in acc["trades"])
     assert {p["name"] for p in client.get("/api/risk/params").json()} >= {"risk_pct", "daily_limit_r", "weekly_limit_r"}
     assert client.get("/api/broker/risk").json()["status"]["blocked"] is False
+    ex = client.get("/api/risk/example/A").json()
+    assert ex["lifecycle"]["result_r"] == pytest.approx(2.0, abs=0.01)
+    assert client.post("/api/risk/partials", json={}).json()[0]["partial_r"] == 2
+    st = client.post("/api/risk/styles", json={"symbol": "INFY", "interval": "1d"}).json()
+    assert len(st["stats"]) == 4 and "30 to 50" in st["note"]
