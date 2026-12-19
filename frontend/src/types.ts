@@ -67,7 +67,19 @@ export interface AnalysisResult {
   zones: SdZone[];
   confluence: ConfluenceResult;
   premium_discount: PdResult;
+  inducement: InducementResult;
 }
+// Video 25: inducement
+export interface IndSign { key: string; met: boolean; detail: string }
+export interface Inducement { id: string; range_id: string; direction: Direction; index: number; ts: string; confirmed_index: number; level: number; signs: IndSign[]; score: number; labelled: boolean; swept_index: number | null }
+export type IndState = "no_poi" | "no_inducement" | "waiting_sweep" | "swept_waiting_poi" | "at_poi" | "entry" | "invalidated" | "missed";
+export interface InducementSetup {
+  range_id: string; direction: Direction; poi_kind: string | null; poi_id: number | null; poi_top: number | null; poi_bottom: number | null;
+  inducement_id: string | null; inducement_level: number | null; state: IndState; swept_index: number | null; poi_index: number | null;
+  entry_index: number | null; entry_ts: string | null; entry: number | null; stop: number | null; target: number | null; target_source: string | null;
+  rr: number | null; meets_rr: boolean; outcome: "target" | "stopped" | "open" | null; outcome_index: number | null; result_r: number | null; note: string;
+}
+export interface InducementResult { inducements: Inducement[]; setups: InducementSetup[]; current: InducementSetup | null; checklist: PdCheck[]; warnings: string[]; unlabelled_obvious: number }
 // Video 24: premium vs discount
 export type PdHalf = "premium" | "discount" | "equilibrium";
 export type PdLocation = "premium" | "discount" | "straddles";
@@ -87,6 +99,7 @@ export interface LocationExamples {
   comparison: { low: number; high: number; equilibrium: number; rows: LocationRow[]; note: string };
   example: { low: number; high: number; equilibrium: number; order_block: [number, number]; entry: number; stop: number; target: number;
     r_multiple: number; shares: number; capped_shares: number; risk: number; reward: number; position_pct: number; steps: { step: string; detail: string }[]; bearish: string };
+  inducement: { inducement: number; rows: { trader: string; zone: string; entry: number; stop: number; target: number; shares: number; result_r: number; result_rupees: number; position: number }[]; note: string };
 }
 export interface Fvg {
   id: number; direction: Direction; index: number; ts: string; start_ts: string; known_index: number; bottom: number; top: number;
@@ -119,7 +132,7 @@ export interface Sweep {
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[]; inducement: ParamSpec[] }
 
 // ---- Volume (video 14): confirms or questions structure, never a standalone signal ----
 export type VolumeLevel = "high" | "average" | "low";
@@ -211,6 +224,7 @@ export interface ConfluenceSetup {
   outcome_index: number | null; result_r: number | null; note: string;
   location: PdLocation | null; range_low: number | null; range_high: number | null; equilibrium: number | null;
   position_pct: number | null; pd_checklist: QualityCheck[];
+  inducement_level: number | null; inducement_swept: boolean | null;
 }
 export interface WorkflowStep { step: number; title: string; status: "ok" | "wait" | "warn" | "n/a"; detail: string }
 export interface ConfluenceResult { setups: ConfluenceSetup[]; workflow: WorkflowStep[] }
@@ -242,7 +256,7 @@ export interface ManagementRules {
   timeframe: string; stop_mode: "leave" | "breakeven_after_bos" | "trail_structure"; breakeven_level: number | null; trail_buffer_pct: number;
   exit_zone_close: number | null; exit_on_opposing_choch: boolean; news_dates: string[]; time_stop_candles: number; time_stop_progress_r: number;
 }
-export interface TradePlan { id: string; symbol: string; direction: string; entry: number; stop: number; targets: TargetLeg[]; rules: ManagementRules; note: string; status: string; locked: boolean; created_at: string | null; range_low?: number | null; range_high?: number | null }
+export interface TradePlan { id: string; symbol: string; direction: string; entry: number; stop: number; targets: TargetLeg[]; rules: ManagementRules; note: string; status: string; locked: boolean; created_at: string | null; range_low?: number | null; range_high?: number | null; inducement_level?: number | null }
 export interface AmendResult { accepted: boolean; errors: string[]; warnings: string[]; plan: TradePlan }
 export interface PartialCase { case: string; full_r: number; partial_r: number }
 export interface LifeEvent { index: number; ts: string; kind: string; price: number; shares: number; r: number; detail: string }

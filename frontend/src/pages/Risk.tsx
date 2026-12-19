@@ -178,6 +178,15 @@ export default function Risk() {
             <Stat k="If stopped" v={`-1R (${rupees(loc.example.risk)})`} cls="down" />
           </div>
           <p className="muted small">{loc.example.bearish} On NSE delivery only the long side applies.</p>
+          <h3>Inducement: early buyer vs patient trader (video 25)</h3>
+          <table>
+            <thead><tr><th>Trader</th><th>Entry and zone</th><th className="num">Stop</th><th className="num">Target</th><th className="num">Result</th></tr></thead>
+            <tbody>{loc.inducement.rows.map((r) => (
+              <tr key={r.trader}><td>{r.trader}</td><td className="small">{money(r.entry)} ({r.zone})</td><td className="num">{money(r.stop)}</td>
+                <td className="num">{money(r.target)}</td><td className={`num ${r.result_r > 0 ? "up" : "down"}`}><b>{r.result_r > 0 ? "+" : ""}{r.result_r}R</b> ({r.result_rupees < 0 ? "-" : "+"}{rupees(Math.abs(r.result_rupees))})</td></tr>
+            ))}</tbody>
+          </table>
+          <p className="muted small">{loc.inducement.note}</p>
         </section>}
 
         <section className="card">

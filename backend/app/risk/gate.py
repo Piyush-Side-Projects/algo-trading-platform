@@ -181,6 +181,9 @@ class RiskGate(Broker):
             if ref > eq:
                 return (f"price {ref:,.2f} is in premium ({(ref - lo) / (hi - lo) * 100:.0f}% of the range {lo:,.2f}–{hi:,.2f}): "
                         f"in an uptrend buy only in discount, below {eq:,.2f}. Wait for the pullback")
+        if self.params.inducement_rule and plan.inducement_level and ref >= plan.inducement_level:
+            return (f"price {ref:,.2f} is at or above the inducement ({plan.inducement_level:,.2f}): that is the bait. "
+                    "No inducement sweep, no entry: wait for the sweep into your real zone and a reaction there")
         equity = self.inner.funds().equity
         one_r = equity * self.params.risk_pct / 100
         risk = (ref - req.stop_price) * req.quantity
