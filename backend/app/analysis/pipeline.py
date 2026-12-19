@@ -4,6 +4,8 @@ Shared by the single-chart endpoint and the multi-timeframe view (video 16), whi
 """
 from __future__ import annotations
 
+import bisect
+
 from datetime import timedelta
 
 from pydantic import BaseModel, Field
@@ -13,6 +15,7 @@ from app.analysis.fvg import INTERVAL_MINUTES, Fvg, FvgParams, analyze_fvgs
 from app.analysis.liquidity import LiquidityParams, LiquidityResult, analyze_liquidity
 from app.analysis.orderflow import OrderFlowParams, OrderFlowResult, analyze_order_flow
 from app.analysis.supplydemand import SdZone, SupplyDemandParams, analyze_supply_demand
+from app.analysis.confluence import ConfluenceParams, ConfluenceResult, analyze_confluence
 from app.analysis.orderblocks import OrderBlock, OrderBlockParams, analyze_order_blocks
 from app.analysis.sessions import SessionParams, SessionResult, analyze_sessions
 from app.analysis.structure import (Alignment, BosParams, ChochParams, StructureParams, StructureResult,
@@ -36,6 +39,7 @@ class AnalysisRequest(BaseModel):
     sessions: SessionParams = SessionParams()
     order_flow: OrderFlowParams = OrderFlowParams()
     supply_demand: SupplyDemandParams = SupplyDemandParams()
+    confluence: ConfluenceParams = ConfluenceParams()
     htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
 
 
@@ -56,6 +60,7 @@ class AnalysisResult(BaseModel):
     sessions: SessionResult
     order_flow: OrderFlowResult
     zones: list[SdZone]
+    confluence: ConfluenceResult
 
 
 
@@ -69,7 +74,7 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
     internal = analyze_structure(candles, s.internal_swing_length, s.choch_to_reverse, *levels, req.choch, req.bos)
 
     # Higher-timeframe alignment (video 10): structure on the next timeframe up, as of each event.
-    htf_name = htf_trend = trend_at = None
+    htf_name = htf_trend = trend_at = htf_bundle = None
     if htf:
         htf_name, hc, step = htf
         h = analyze_structure(hc, s.resolved_swing_length(htf_name), s.choch_to_reverse, *levels, req.choch, req.bos)
@@ -77,6 +82,8 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
         annotate_htf(internal, h, hc, step)
         htf_trend = h.trend
         trend_at = htf_lookup(h, hc, step)
+        closes = [c.ts + step for c in hc]
+        htf_bundle = (h, hc, lambda t: bisect.bisect_right(closes, candles[t].ts) - 1)
     liquidity = analyze_liquidity(candles, external.swings, req.liquidity, req.choch.snapback_candles)
     fvgs = analyze_fvgs(candles, interval, external.events, external.trend_by_bar, req.fvg, trend_at)
     order_blocks = analyze_order_blocks(candles, external.swings, external.events, liquidity.sweeps,
@@ -88,8 +95,11 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
     order_flow = analyze_order_flow(candles, external.swings, order_blocks, fvgs, external.trend_by_bar,
                                     req.candle, req.volume, req.order_flow)
     zones = analyze_supply_demand(candles, external.swings, internal.events, order_blocks, req.supply_demand)
+    confluence = analyze_confluence(candles, INTERVAL_MINUTES.get(interval, 24 * 60), external, internal, liquidity,
+                                    order_blocks, fvgs, volume, sessions, zones, htf_trend, trend_at, htf_bundle,
+                                    req.volume.low_ratio, req.supply_demand, req.confluence)
     return AnalysisResult(symbol=symbol, interval=interval, candles=candles,
                           candle_analysis=analyze_candles(candles, req.candle), external=external,
                           internal=internal, realignments=internal_realignments(external, internal),
                           htf_interval=htf_name, htf_trend=htf_trend,
-                          liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs, volume=volume, sessions=sessions, order_flow=order_flow, zones=zones)
+                          liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs, volume=volume, sessions=sessions, order_flow=order_flow, zones=zones, confluence=confluence)

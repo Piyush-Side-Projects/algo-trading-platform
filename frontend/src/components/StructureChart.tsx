@@ -44,6 +44,8 @@ export interface Layers {
   sdZones: boolean; // video 18: live supply and demand zones
   usedSdZones: boolean; // invalidated zones
   sdSetups: boolean; // zone entries with stop and target
+  cfGrades: boolean; // video 19: grade A/B confluence setups at zones
+  cfAll: boolean; // also grade C/D (weak: cut size or pass)
 }
 
 export const FVG_STATUS_TEXT: Record<Fvg["status"], string> = {
@@ -402,6 +404,17 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
           m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: bull ? UP : DOWN, size: 0.9,
             text: `${bull ? "Long" : "Short"} (${st.confirmation === "rejection candle" ? "rejection" : st.confirmation === "close back out" ? "close out" : "iCHoCH"})` });
         }
+      }
+    }
+    // Video 19: confluence grade at each confirmed zone entry.
+    if (layers.cfGrades) {
+      for (const cf of data.confluence.setups) {
+        const strong = cf.grade === "A" || cf.grade === "B";
+        if (!strong && !layers.cfAll) continue;
+        const bull = cf.direction === "bullish";
+        m.push({ time: toTime(cf.entry_ts), position: bull ? "belowBar" : "aboveBar", shape: "circle",
+          color: cf.grade === "A" ? "#facc15" : cf.grade === "B" ? "#a3e635" : "#8b95a7", size: strong ? 0.9 : 0.5,
+          text: `${cf.grade} ${cf.met}/${cf.applicable}${cf.meets_rr ? " 1:3✓" : ""}` });
       }
     }
     // Video 15: NSE session ranges and range sweep setups (intraday only).

@@ -65,6 +65,7 @@ export interface AnalysisResult {
   sessions: SessionResult;
   order_flow: OrderFlowResult;
   zones: SdZone[];
+  confluence: ConfluenceResult;
 }
 export interface Fvg {
   id: number; direction: Direction; index: number; ts: string; start_ts: string; known_index: number; bottom: number; top: number;
@@ -95,7 +96,7 @@ export interface Sweep {
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[] }
 
 // ---- Volume (video 14): confirms or questions structure, never a standalone signal ----
 export type VolumeLevel = "high" | "average" | "low";
@@ -174,3 +175,16 @@ export interface SdZone {
   status: "fresh" | "tested" | "weakened" | "invalidated"; invalidated_index: number | null;
   ob_id: number | null; ob_top: number | null; ob_bottom: number | null; setups: ZoneSetup[]; note: string;
 }
+
+// ---- Confluence (video 19) ----
+export interface ConfluenceFactor { key: "structure" | "level" | "liquidity" | "time" | "reaction"; status: "met" | "not_met" | "n/a"; detail: string }
+export interface ConfluenceSetup {
+  zone_kind: "supply" | "demand" | "OB" | "FVG"; zone_id: number; direction: Direction; top: number; bottom: number;
+  touch_index: number; entry_index: number; entry_ts: string; confirmation: string; factors: ConfluenceFactor[];
+  met: number; applicable: number; checklist: QualityCheck[]; reducers: string[]; grade: "A" | "B" | "C" | "D";
+  verdict: "meaningful confluence" | "cut size or pass"; entry: number; stop: number; target: number | null;
+  target_source: string | null; rr: number | null; meets_rr: boolean; outcome: "target" | "stopped" | "open";
+  outcome_index: number | null; result_r: number | null; note: string;
+}
+export interface WorkflowStep { step: number; title: string; status: "ok" | "wait" | "warn" | "n/a"; detail: string }
+export interface ConfluenceResult { setups: ConfluenceSetup[]; workflow: WorkflowStep[] }

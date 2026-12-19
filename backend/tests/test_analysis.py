@@ -1011,3 +1011,78 @@ def test_analysis_api_supply_demand():
     r = client.post("/api/analysis", json={"symbol": "INFY", "interval": "1d"}).json()
     assert all(z["bottom"] < z["top"] and z["quality"] in ("high", "medium", "low") for z in r["zones"])
     assert {p["name"] for p in client.get("/api/analysis/params").json()["supply_demand"]} >= {"displacement_ratio", "weakened_visits"}
+
+
+# ---------- confluence (video 19) ----------
+
+from app.analysis.confluence import ConfluenceParams, score_setup
+from app.analysis.liquidity import LiquidityResult, Sweep
+
+SD_ROWS = FLAT_ROWS + [(100, 100.3, 99, 99.6), (99.6, 103, 99.5, 102.9), (102.9, 106, 102.8, 105.9), (105.9, 107, 105.5, 106.5),
+                       (106.5, 106.8, 102, 102.2), (102.2, 102.4, 100, 100.2), (100.2, 101.8, 99.2, 101.6), (101.6, 104, 101.5, 103.8),
+                       (103.8, 107.5, 103.7, 107.4)]
+
+
+def _cf_inputs(cs, minutes=1440):
+    ext, internal = analyze_structure(cs, 2, 2), analyze_structure(cs, 1, 2)
+    z = analyze_supply_demand(cs, [], [], [])[0]
+    vol = analyze_volume(cs, [], [], [], ext.trend_by_bar, ext.trend)
+    ses = analyze_sessions(cs, minutes, [])
+    return ext, internal, z, vol, ses
+
+
+def _sweep(cs, i, extreme):
+    return Sweep(index=i, ts=cs[i].ts, side="sell_side", direction="bullish", pool_id=0, pool_kind="swing", level=99.5,
+                 extreme=extreme, wick_pct=0.5, close_location=0.8, touches=1, status="held", note="")
+
+
+def test_confluence_factors_grade_and_stop_beyond_sweep_wick():
+    cs = bars(SD_ROWS)
+    ext, internal, z, vol, ses = _cf_inputs(cs)
+    s = z.setups[0]
+    liq = LiquidityResult(pools=[], sweeps=[_sweep(cs, 17, 98.6)], round_step=10, round_levels=[])
+    c = score_setup(z, s, cs, 1440, ext, internal, liq, [], vol, ses, [z], lambda ts: "bullish", None, 0.8, ConfluenceParams())
+    f = {x.key: x.status for x in c.factors}
+    assert f["structure"] == "met" and f["liquidity"] == "met" and f["time"] == "n/a" and f["reaction"] == "met"
+    assert c.applicable == 4 and c.met == sum(v == "met" for v in f.values())
+    assert abs(c.stop - 98.6 * 0.9995) < 0.01  # beyond the sweep wick, which is below the zone
+    assert len(c.checklist) == 8 and next(q for q in c.checklist if q.name == "session").passed is None
+    assert c.verdict == "meaningful confluence" and c.grade in ("A", "B")
+
+
+def test_confluence_against_htf_and_stale_zone_say_cut_size_or_pass():
+    cs = bars(SD_ROWS)
+    ext, internal, z, vol, ses = _cf_inputs(cs)
+    liq = LiquidityResult(pools=[], sweeps=[], round_step=10, round_levels=[])
+    stale = z.setups[0].model_copy(update={"visit": 3})
+    c = score_setup(z, stale, cs, 1440, ext, internal, liq, [], vol, ses, [z], lambda ts: "bearish", None, 0.8, ConfluenceParams())
+    assert any("Against" in r for r in c.reducers) and any("stale" in r for r in c.reducers)
+    assert c.verdict == "cut size or pass" and c.grade == "D"
+
+
+def test_confluence_session_factor_only_on_intraday_entries():
+    rows = [(r[0], r[1], r[2], r[3]) for r in SD_ROWS]
+    cs = day_bars(D2, rows, step=3)  # 3-minute bars from 9:15 IST: entry (bar 18) at 10:09, inside the opening segment
+    ext, internal, z, vol, ses = _cf_inputs(cs, 3)
+    liq = LiquidityResult(pools=[], sweeps=[], round_step=10, round_levels=[])
+    c = score_setup(z, z.setups[0], cs, 3, ext, internal, liq, [], vol, ses, [z], lambda ts: "bullish", None, 0.8, ConfluenceParams())
+    assert next(x for x in c.factors if x.key == "time").status == "met" and c.applicable == 5
+
+
+def test_confluence_counts_each_framework_once():
+    cs = bars(SD_ROWS)
+    ext, internal, z, vol, ses = _cf_inputs(cs)
+    z2 = z.model_copy(update={"ob_id": 0, "ob_top": 99.6, "ob_bottom": 99})  # nested OB is part of the level framework
+    liq = LiquidityResult(pools=[], sweeps=[], round_step=10, round_levels=[])
+    a = score_setup(z, z.setups[0], cs, 1440, ext, internal, liq, [], vol, ses, [z], lambda ts: "bullish", None, 0.8, ConfluenceParams())
+    b = score_setup(z2, z.setups[0], cs, 1440, ext, internal, liq, [], vol, ses, [z2], lambda ts: "bullish", None, 0.8, ConfluenceParams())
+    assert a.met == b.met and a.met <= a.applicable <= 5
+    assert next(q for q in b.checklist if q.name == "nested_ob").passed and not next(q for q in a.checklist if q.name == "nested_ob").passed
+
+
+def test_analysis_api_confluence_and_workflow():
+    r = client.post("/api/analysis", json={"symbol": "TCS", "interval": "4h"}).json()["confluence"]
+    assert [w["step"] for w in r["workflow"]] == [1, 2, 3, 4, 5, 6] and r["workflow"][4]["status"] == "n/a"
+    assert all(s["grade"] in "ABCD" and s["met"] <= s["applicable"] and len(s["checklist"]) == 8 for s in r["setups"])
+    assert all(next(f for f in s["factors"] if f["key"] == "time")["status"] == "n/a" for s in r["setups"])
+    assert {p["name"] for p in client.get("/api/analysis/params").json()["confluence"]} >= {"min_factors", "min_rr", "stale_visit"}

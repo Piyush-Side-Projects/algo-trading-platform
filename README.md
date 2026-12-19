@@ -101,6 +101,32 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
 
+### Confluence scoring (video 19)
+
+Code: `app/analysis/confluence.py`. Every confirmed test of a zone (supply/demand zone, valid order block, fair value gap) is scored on the video's five core factors. Each factor is one independent framework and counts at most once.
+
+| Factor | Met when |
+| --- | --- |
+| Structure | higher-timeframe trend at the entry agrees with the trade (closed HTF candles only) |
+| Level | the zone itself is significant: S/D quality high or medium, a valid OB, or a strong / volume-confirmed FVG |
+| Liquidity | a sweep in the trade direction within `sweep_lookback` 10 candles before the entry that did not break through |
+| Time | entry in the NSE opening or closing hour. Only on 1H and below; n/a on 4H and Daily (swing default) |
+| Reaction | the confirming candle closes in the trade direction with body ≥ `weak_body_pct` 40% of its range, or an internal CHoCH |
+
+**Avoiding double counting.** The video's 8-factor bullish example is shown as a checklist (mirrored for bearish setups), but its items are grouped into the five frameworks above and only the frameworks are counted. Nested OB and discount/premium pricing belong to Level (same zone and swing data). LTF CHoCH/BOS and the rejection close both belong to Reaction (same candles). A zone born from a BOS is structure on the same chart, so it is not counted again on top of the HTF trend. Volume never adds a factor; it only appears as a reducer, because it already feeds the FVG level test.
+
+| Setting | Default |
+| --- | --- |
+| Meaningful confluence | `min_factors` 3 independent factors met, at most 1 reducer, not against HTF; otherwise "cut size or pass" |
+| Grade | A = 4+ met, no reducers; B = 3+ met, ≤ 1 reducer; C = 2+ met, ≤ 1 reducer; else D |
+| Reducers | against HTF structure; stale zone (visit ≥ `stale_visit` 2, or weakened); low volume (lull segment intraday, or confirming candle volume ≤ 0.8x average on swing); weak reaction |
+| 8-factor item 2 | BOS within `bos_window` 5 candles of the zone's departure |
+| Stop | beyond the whole zone, the visit's wicks and the sweep wick, plus `stop_buffer_pct` 0.05% |
+| Target | nearest of: opposing S/D zone, untaken chart swing, untaken HTF swing; R:R ≥ `min_rr` 3.0 flagged |
+| Candidates | `include_obs` 1, `include_fvgs` 1 (set 0 to score S/D zones only) |
+
+The Analysis page shows the 6-step workflow (HTF bias, zone, liquidity, time, LTF reaction, execution) and a setups table, with A/B/C/D grade circles on the chart. Analysis only, no orders.
+
 ### Supply and demand zones (video 18)
 
 Code: `app/analysis/supplydemand.py`. Zones are price ranges, not lines; any part can react.

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import StructureChart, { volMark, CONFIRMATION_TEXT, FVG_STATUS_TEXT, OB_STATUS_TEXT, PATTERN_INFO, RETEST_TEXT, STRENGTH_TEXT, poolName, visibleSwings, type Layers } from "../components/StructureChart";
 import { day, money } from "../format";
-import type { SdZone, SweepSetup, VolumeTag, AnalysisParamSpecs, AnalysisResult, Fvg, OrderBlock, ParamSpec, Pattern, Quote, StructureEvent, StructureResult, SwingLevel, Trend } from "../types";
+import type { ConfluenceSetup, SdZone, SweepSetup, VolumeTag, AnalysisParamSpecs, AnalysisResult, Fvg, OrderBlock, ParamSpec, Pattern, Quote, StructureEvent, StructureResult, SwingLevel, Trend } from "../types";
 
 const INTERVALS = ["5m", "15m", "1h", "4h", "1d"]; // swing (1d / 4h) is the default use
 const PATTERNS = Object.keys(PATTERN_INFO) as Pattern[];
@@ -38,6 +38,8 @@ export const DEFAULT_LAYERS: Layers = {
   sdZones: true,
   usedSdZones: false,
   sdSetups: true,
+  cfGrades: true,
+  cfAll: false,
 };
 const CHECK_NAMES: Record<string, string> = {
   break_candle: "Break candle", volume: "Volume", trend_maturity: "Trend maturity", held_beyond: "Held beyond",
@@ -74,6 +76,7 @@ export default function Analysis() {
   const [sesP, setSesP] = useState<Record<string, number>>({});
   const [ofP, setOfP] = useState<Record<string, number>>({});
   const [sdP, setSdP] = useState<Record<string, number>>({});
+  const [cfP, setCfP] = useState<Record<string, number>>({});
   const [htf, setHtf] = useState("auto");
   const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
   const [data, setData] = useState<AnalysisResult | null>(null);
@@ -84,7 +87,7 @@ export default function Analysis() {
 
   useEffect(() => {
     api.watchlist().then((q) => { setQuotes(q); if (q.length) setSymbol(q[0].symbol); }).catch((e) => setError(e.message));
-    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); setFvgP(defaults(s.fvg)); setVolP(defaults(s.volume)); setSesP(defaults(s.sessions)); setOfP(defaults(s.order_flow)); setSdP(defaults(s.supply_demand)); })
+    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); setFvgP(defaults(s.fvg)); setVolP(defaults(s.volume)); setSesP(defaults(s.sessions)); setOfP(defaults(s.order_flow)); setSdP(defaults(s.supply_demand)); setCfP(defaults(s.confluence)); })
       .catch((e) => setError(e.message));
   }, []);
 
@@ -92,12 +95,12 @@ export default function Analysis() {
   useEffect(() => {
     if (!symbol || !specs) return;
     const t = setTimeout(() => {
-      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, fvg: fvgP, volume: volP, sessions: sesP, order_flow: ofP, supply_demand: sdP, htf })
+      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, fvg: fvgP, volume: volP, sessions: sesP, order_flow: ofP, supply_demand: sdP, confluence: cfP, htf })
         .then((d) => { setData(d); setError(""); setPinned(null); })
         .catch((e) => setError(e.message));
     }, 250);
     return () => clearTimeout(t);
-  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, fvgP, volP, sesP, ofP, sdP, htf, specs]);
+  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, fvgP, volP, sesP, ofP, sdP, cfP, htf, specs]);
 
   const shown = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
   const onScreen = data && range
@@ -153,6 +156,8 @@ export default function Analysis() {
         <Check on={layers.realignments} set={() => toggle("realignments")} text="Internal realigns with external" />
         <Check on={layers.volume} set={() => toggle("volume")} text="Volume bars (bright = above average)" />
         <Check on={layers.volumeProfile} set={() => toggle("volumeProfile")} text="Volume profile for the candles on screen" />
+        <Check on={layers.cfGrades} set={() => toggle("cfGrades")} text="Confluence grades A / B at zone entries" />
+        <Check on={layers.cfAll} set={() => toggle("cfAll")} text="Also weak confluence (C / D: cut size or pass)" />
         <Check on={layers.sdZones} set={() => toggle("sdZones")} text="Supply and demand zones" />
         <Check on={layers.usedSdZones} set={() => toggle("usedSdZones")} text="Invalidated supply / demand zones" />
         <Check on={layers.sdSetups} set={() => toggle("sdSetups")} text="Zone entries (stop and target)" />
@@ -177,6 +182,7 @@ export default function Analysis() {
           <ParamGroup title="Market structure" specs={specs.structure} values={structP} set={setStructP} />
           <ParamGroup title="Fair value gaps (video 13)" specs={specs.fvg} values={fvgP} set={setFvgP} />
           <ParamGroup title="Volume (video 14)" specs={specs.volume} values={volP} set={setVolP} />
+          <ParamGroup title="Confluence (video 19)" specs={specs.confluence} values={cfP} set={setCfP} />
           <ParamGroup title="Order flow (video 17)" specs={specs.order_flow} values={ofP} set={setOfP} />
           <ParamGroup title="Supply and demand zones (video 18)" specs={specs.supply_demand} values={sdP} set={setSdP} />
           <ParamGroup title="NSE sessions (video 15, optional, intraday)" specs={specs.sessions} values={sesP} set={setSesP} />
@@ -185,7 +191,7 @@ export default function Analysis() {
           <ParamGroup title="BOS quality (video 10, plus the shared CHoCH settings below)" specs={specs.bos} values={bosP} set={setBosP} />
           <ParamGroup title="CHoCH quality (video 9; lookback, body, beyond, volume and retest also apply to BOS)" specs={specs.choch} values={chochP} set={setChochP} />
           <ParamGroup title="Candle thresholds" specs={specs.candle} values={candleP} set={setCandleP} />
-          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setFvgP(defaults(specs.fvg)); setVolP(defaults(specs.volume)); setSesP(defaults(specs.sessions)); setOfP(defaults(specs.order_flow)); setSdP(defaults(specs.supply_demand)); setHtf("auto"); }}>Reset to defaults</button>
+          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setFvgP(defaults(specs.fvg)); setVolP(defaults(specs.volume)); setSesP(defaults(specs.sessions)); setOfP(defaults(specs.order_flow)); setSdP(defaults(specs.supply_demand)); setCfP(defaults(specs.confluence)); setHtf("auto"); }}>Reset to defaults</button>
         </>}
       </section>
 
@@ -235,6 +241,7 @@ export default function Analysis() {
               {" "}Order blocks: green/red boxes from the OB candle's high to low, OB± n/3 = criteria met (ob? = candidate), OB held n/3 = Location + Structure + Reaction ·
               {" "}FVG: blue (bullish) / orange (bearish) boxes, n/4 = strength factors, ↓ partially mitigated, ✓ mitigated; gold box = OB + FVG confluence ·
               {" "}Volume: vol✓ = the key candle's volume confirms it, vol? = low volume questions it (volume never makes a signal on its own); right-hand bars = volume profile of the candles on screen, gold = high-volume node, faint = low-volume node, POC = busiest price ·
+              {" "}Confluence: A / B circles at zone entries, n/m = independent factors met of those that apply, 1:3✓ = R:R target met ·
               {" "}Supply/demand: green (demand) / red (supply) ranges, n/3 = quality, fresh / visits / weakened, inner "OB entry" box = nested order block · Order flow: ABS = absorption range (↑/↓ breakout), defense / unchallenged / OB exited / ⚠ flow vs level at key levels ·
               {" "}Sessions (intraday, IST): amber = opening, grey = midday lull, purple = closing hour; OR box = opening range, ORH/ORL and PDH/PDL lines; range sweep setups show the stop (red) and target (green) boxes with 1:R (✓ = meets the minimum) ·
               {" "}Swings: hh minor · HH intermediate · HH★ major (bigger dot = more candles held) ·
@@ -244,6 +251,7 @@ export default function Analysis() {
         </section>
         {data && shown !== null && <CandlePanel data={data} i={shown} pinned={pinned === shown} />}
         {data && data.sessions.available && layers.sweepSetups && <SetupsTable data={data} onPick={setPinned} />}
+        {data && <ConfluencePanel data={data} onPick={setPinned} showWeak={layers.cfAll} />}
         {data && <EventsTable data={data} onPick={setPinned} />}
       </div>
     </div>
@@ -310,6 +318,7 @@ function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pin
       <CandleVolumeLine data={data} i={i} />
       <CandleSessionLine data={data} i={i} />
       {data.zones.filter((z) => z.base_end === i || z.visits.includes(i) || z.setups.some((s) => s.entry_index === i)).map((z) => <ZoneDetail key={z.id} z={z} />)}
+      {data.confluence.setups.filter((c) => c.entry_index === i).map((c) => <ConfluenceDetail key={`${c.zone_kind}${c.zone_id}`} c={c} />)}
       <FlowPanel data={data} i={i} />
       {a.patterns.length > 0 && <p>{a.patterns.map((p) => <span key={p} className="badge open">{PATTERN_INFO[p].label}</span>)}</p>}
       {swings.map((w) => (
@@ -694,6 +703,77 @@ function ZoneDetail({ z }: { z: SdZone }) {
           <span className="muted"> Hypothetical: {SD_OUTCOME[s.outcome]}{s.result_r !== null && ` (${s.result_r >= 0 ? "+" : ""}${s.result_r.toFixed(1)}R)`}.</span>
         </p>
       ))}
+    </div>
+  );
+}
+
+// ---- Confluence (video 19) ----
+const FACTOR_TEXT = { structure: "HTF structure", level: "Significant level", liquidity: "Liquidity sweep", time: "Session timing", reaction: "Actual reaction" } as const;
+const CHECK8: Record<string, string> = {
+  htf_structure: "HTF structure", zone_from_bos: "Zone from BOS displacement", nested_ob: "Nested order block", discount: "Discount (below 50%)",
+  premium: "Premium (above 50%)", sweep: "Sweep before the zone", session: "Session", ltf_choch_bos: "LTF CHoCH / BOS in zone", rejection_close: "Rejection close out of the zone",
+};
+const STEP_ICON = { ok: "✓", wait: "…", warn: "!", "n/a": "–" } as const;
+const mark = (s: "met" | "not_met" | "n/a" | boolean | null) => (s === "met" || s === true ? "✓" : s === "n/a" || s === null ? "–" : "✗");
+
+function ConfluencePanel({ data, onPick, showWeak }: { data: AnalysisResult; onPick: (i: number) => void; showWeak: boolean }) {
+  const all = data.confluence.setups;
+  const rows = [...all].filter((c) => showWeak || c.grade === "A" || c.grade === "B").reverse().slice(0, 15);
+  const good = all.filter((c) => c.verdict === "meaningful confluence" && c.result_r !== null);
+  const total = good.reduce((a, c) => a + (c.result_r ?? 0), 0);
+  return (
+    <section className="card">
+      <h2>Confluence <span className="muted small">(video 19; analysis only, no orders)</span></h2>
+      <h3>6-step workflow, now</h3>
+      <ol className="checklist">
+        {data.confluence.workflow.map((w) => (
+          <li key={w.step}><b className={w.status === "ok" ? "up" : w.status === "warn" ? "down" : ""}>{STEP_ICON[w.status]} {w.title}</b>: {w.detail}</li>
+        ))}
+      </ol>
+      <h3>Setups at zones {showWeak ? "" : <span className="muted small">(grade A / B; tick "Also weak confluence" for all)</span>}</h3>
+      <p className="muted small">{all.length} confirmed zone tests scored; {all.filter((c) => c.verdict === "meaningful confluence").length} meaningful (3+ independent factors, at most one reducer, not against the higher timeframe).
+        {good.length > 0 && <> Hypothetical result of those: {total >= 0 ? "+" : ""}{total.toFixed(1)}R over {good.length}.</>}</p>
+      {rows.length === 0 ? <p className="muted">No setup with meaningful confluence yet.</p> : (
+        <table>
+          <thead><tr><th>Entry</th><th>Zone</th><th>Setup</th><th>Factors</th><th>Grade</th><th>Reducers</th><th className="num">Entry</th><th className="num">Stop</th><th className="num">Target</th><th>R:R</th><th>Outcome</th></tr></thead>
+          <tbody>
+            {rows.map((c) => (
+              <tr key={`${c.zone_kind}-${c.zone_id}-${c.entry_index}`} onClick={() => onPick(c.entry_index)} style={{ cursor: "pointer" }} title={c.note}>
+                <td>{day(c.entry_ts)}</td>
+                <td className="small">{c.zone_kind} {money(c.bottom)}–{money(c.top)}</td>
+                <td className={c.direction === "bullish" ? "up" : "down"}>{c.direction === "bullish" ? "long" : "short"}</td>
+                <td className="small">{c.factors.map((f) => `${mark(f.status)}`).join(" ")} ({c.met}/{c.applicable})</td>
+                <td className={c.grade === "A" || c.grade === "B" ? "up" : "down"}><b>{c.grade}</b> <span className="small">{c.verdict === "cut size or pass" ? "cut size or pass" : ""}</span></td>
+                <td className="small">{c.reducers.length || ""}</td>
+                <td className="num">{money(c.entry)}</td><td className="num">{money(c.stop)}</td>
+                <td className="num" title={c.target_source ?? ""}>{c.target !== null ? money(c.target) : "—"}</td>
+                <td className={c.meets_rr ? "up" : ""}>{c.rr !== null ? `1:${c.rr.toFixed(1)}${c.meets_rr ? " ✓" : ""}` : "—"}</td>
+                <td className={`small ${c.outcome === "target" ? "up" : c.outcome === "stopped" ? "down" : ""}`}>{c.outcome === "open" ? "open" : c.outcome === "target" ? "target" : "stopped"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p className="muted small">Factors column: structure · level · liquidity · time · reaction (– = not applicable; session timing is not used on 4H / Daily).</p>
+    </section>
+  );
+}
+
+function ConfluenceDetail({ c }: { c: ConfluenceSetup }) {
+  return (
+    <div className="swinginfo">
+      <p><span className={`badge ${c.grade === "A" || c.grade === "B" ? "up" : "down"}`}>Confluence {c.grade} · {c.met}/{c.applicable} independent factors</span>{" "}
+        <b className={c.verdict === "meaningful confluence" ? "up" : "down"}>{c.verdict}</b>. {c.note}</p>
+      <ul className="checklist">
+        {c.factors.map((f) => <li key={f.key}>{mark(f.status)} <b>{FACTOR_TEXT[f.key]}</b>: {f.detail}</li>)}
+      </ul>
+      <p className="muted small">The video's 8-factor checklist ({c.direction === "bullish" ? "bullish" : "bearish mirror"}):</p>
+      <ul className="checklist">
+        {c.checklist.map((q) => <li key={q.name}>{mark(q.passed)} <b>{CHECK8[q.name] ?? q.name}</b>: {q.detail}</li>)}
+      </ul>
+      {c.reducers.length > 0 && <p className="small down">Reducers: {c.reducers.join(" ")}</p>}
+      <p className="small">Entry {money(c.entry)}, stop {money(c.stop)} beyond the whole zone and sweep wick
+        {c.target !== null ? <>, target {money(c.target)} ({c.target_source}), <b className={c.meets_rr ? "up" : ""}>1:{c.rr?.toFixed(1)}</b></> : ", no target level"}.</p>
     </div>
   );
 }
