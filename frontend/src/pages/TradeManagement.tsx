@@ -14,7 +14,7 @@ const r = (x: number) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}R`;
 export default function TradeManagement() {
   const [f, setF] = useState({
     symbol: "INFY", entry: 6400, stop: 6320, t1: 6480, t1pct: 50, t2: 6640, timeframe: "1d", mode: "breakeven_after_bos" as Mode,
-    beLevel: 6520 as number | "", zone: 6330 as number | "", choch: true, news: "", timeStop: 12, progress: 1, note: "",
+    beLevel: 6520 as number | "", zone: 6330 as number | "", choch: true, news: "", timeStop: 12, progress: 1, note: "", grade: "B", invalidation: 6330 as number | "", checklist: false,
     rangeLow: "" as number | "", rangeHigh: "" as number | "",
   });
   const [plans, setPlans] = useState<TradePlan[]>([]);
@@ -39,7 +39,7 @@ export default function TradeManagement() {
     try {
       const news = f.news.split(/[\s,]+/).filter(Boolean);
       const p = await api.createPlan({
-        symbol: f.symbol, direction: "bullish", entry: f.entry, stop: f.stop, note: f.note,
+        symbol: f.symbol, direction: "bullish", entry: f.entry, stop: f.stop, note: f.note, setup_grade: f.grade || null, checklist_done: f.checklist, invalidation: f.invalidation === "" ? null : f.invalidation,
         range_low: f.rangeLow === "" ? null : f.rangeLow, range_high: f.rangeHigh === "" ? null : f.rangeHigh,
         targets: [{ price: f.t1, close_pct: f.t1pct, label: "T1" }, { price: f.t2, close_pct: 100, label: "T2" }],
         rules: { timeframe: f.timeframe, stop_mode: f.mode, breakeven_level: f.beLevel === "" ? null : f.beLevel, exit_zone_close: f.zone === "" ? null : f.zone,
@@ -72,6 +72,13 @@ export default function TradeManagement() {
         <label className="check"><input type="checkbox" checked={f.choch} onChange={() => setF({ ...f, choch: !f.choch })} /> Opposing CHoCH on the entry timeframe</label>
         <label title="RBI policy, Budget, results days: YYYY-MM-DD, comma separated. Exit at the close before one.">Scheduled events<input placeholder="2027-02-01, 2027-02-06" value={f.news} onChange={(e) => setF({ ...f, news: e.target.value })} /></label>
         <div className="row wrap"><label>Time stop (candles){n("timeStop", 1)}</label><label>…unless reached (R){n("progress", 0.25)}</label></div>
+        <h3>Setup quality (video 23 tilt checks)</h3>
+        <div className="row wrap">
+          <label title="From the confluence scorer. C or D counts as a tilt sign.">Setup grade<select value={f.grade} onChange={(e) => setF({ ...f, grade: e.target.value })}>
+            <option value="">none</option>{["A", "B", "C", "D"].map((g) => <option key={g}>{g}</option>)}</select></label>
+          <label title="The level that proves the idea wrong. No grade and no level = no clear level (a tilt sign).">Invalidation level{n("invalidation", 0.05, true)}</label>
+        </div>
+        <label className="check"><input type="checkbox" checked={f.checklist} onChange={() => setF({ ...f, checklist: !f.checklist })} /> I went through the pre-trade checklist (Risk tab)</label>
         <div className="row wrap" title="Video 24: low and high of the impulse leg that broke structure (Chart analysis → Premium vs discount). With both set, the risk gate refuses a buy above the 50% line.">
           <label>Impulse range low{n("rangeLow", 0.05, true)}</label><label>Impulse range high{n("rangeHigh", 0.05, true)}</label>
         </div>
@@ -177,17 +184,48 @@ export default function TradeManagement() {
         </section>
 
         <section className="card">
-          <h2>Journal</h2>
+          <h2>Trade journal <span className="muted small">(results, exits and how you felt: videos 21-23)</span></h2>
           {jr && <>
             <p className="muted small">{jr.note}</p>
             {jr.by_style.length > 0 && <div className="stats">{jr.by_style.map((s) => <Stat key={s.style} k={`${s.style} (${s.trades})`} v={r(s.total_r)} cls={tone(s.total_r)} />)}</div>}
-            {jr.entries.length === 0 ? <p className="muted">No closed trades yet.</p> : (
-              <table>
-                <thead><tr><th>Closed</th><th>Plan</th><th>Symbol</th><th>Style</th><th>Exit</th><th className="num">Result</th><th>Warnings</th></tr></thead>
+            {jr.entries.length === 0 ? <p className="muted">No trades yet.</p> : (
+              <div className="scroll-x"><table className="journal">
+                <thead><tr><th>Opened</th><th>Plan</th><th>Symbol</th><th>Style</th><th>Exit</th><th className="num">Result</th><th>Before</th><th>During</th><th>After</th><th>Flags</th><th>Tilt check</th></tr></thead>
                 <tbody>{jr.entries.map((e) => (
-                  <tr key={e.plan_id}><td>{day(e.closed_at)}</td><td>{e.plan_id}</td><td>{e.symbol}</td><td className="small">{e.style}</td>
-                    <td className="small">{EXITS[e.exit_reason as keyof typeof EXITS] ?? e.exit_reason}</td><td className={`num ${tone(e.result_r)}`}>{r(e.result_r)}</td>
-                    <td className="small down">{e.warnings.join(" ")}</td></tr>
+                  <tr key={e.plan_id}><td>{day(e.opened_at)}</td><td>{e.plan_id}</td><td>{e.symbol}</td><td className="small">{e.style}</td>
+                    <td className="small">{e.status === "open" ? "open" : EXITS[e.exit_reason as keyof typeof EXITS] ?? e.exit_reason}</td>
+                    <td className={`num ${tone(e.result_r ?? 0)}`}>{e.result_r === null ? "–" : r(e.result_r)}</td>
+                    {(["before", "during", "after"] as const).map((ph) => (
+                      <td key={ph}><select value={e.emotions[ph] ?? ""} onChange={async (ev) => { await api.setEmotions(e.plan_id, { [ph]: ev.target.value }); load(); }}>
+                        <option value="">–</option>{jr.emotions.map((m) => <option key={m}>{m}</option>)}</select></td>
+                    ))}
+                    <td className="small">{[...e.flags.map((f) => <div key={f.code + f.detail} className="down" title={f.detail}>{f.side === "fear" ? "😨" : "🤑"} {f.title}</div>),
+                      ...e.warnings.map((w) => <div key={w} className="down">⚠ {w}</div>)]}</td>
+                    <td className="small tiltcell">
+                      <select value={e.tag ?? ""} onChange={async (ev) => { await api.markTilt(e.plan_id, { tag: ev.target.value }); load(); }}>
+                        <option value="">tag: {e.suggested_tag} (suggested)</option><option value="plan">Plan</option><option value="tilt">Tilt</option></select>
+                      {e.tilt_signs.map((x) => <div key={x} className="down">⚠ {x.replace(/_/g, " ")}</div>)}
+                      {(["physical_tension", "arguing_with_chart"] as const).map((m) => (
+                        <label key={m} className="check"><input type="checkbox" checked={e.tilt_signs.includes(m)} onChange={async () => {
+                          const cur = e.tilt_signs.filter((x) => x === "physical_tension" || x === "arguing_with_chart");
+                          await api.markTilt(e.plan_id, { manual: cur.includes(m) ? cur.filter((x) => x !== m) : [...cur, m] }); load();
+                        }} /> {m.replace(/_/g, " ")}</label>))}
+                      <select value="" onChange={async (ev) => { if (!ev.target.value) return; await api.markTilt(e.plan_id, { triggers: [...new Set([...e.triggers, ev.target.value])] }); load(); }}>
+                        <option value="">+ trigger…</option>{["missed winner", "stopped by a few points", "outside stress"].map((t) => <option key={t}>{t}</option>)}</select>
+                      {e.triggers.length > 0 && <div className="muted">triggers: {e.triggers.join(", ")}</div>}
+                      <input placeholder="one sentence: what happened, how you feel" defaultValue={e.emotions.note} onBlur={async (ev) => { if (ev.target.value !== e.emotions.note) { await api.setEmotions(e.plan_id, { note: ev.target.value }); load(); } }} />
+                    </td></tr>
+                ))}</tbody>
+              </table></div>
+            )}
+            <h3>Emotional fingerprint</h3>
+            <ul className="checklist">{jr.fingerprint.insights.map((i) => <li key={i}>{i}</li>)}</ul>
+            {jr.fingerprint.rows.length > 0 && (
+              <table>
+                <thead><tr><th>When</th><th>Feeling</th><th className="num">Trades</th><th className="num">Win rate</th><th className="num">Average</th><th className="num">Fear flags</th><th className="num">Greed flags</th></tr></thead>
+                <tbody>{jr.fingerprint.rows.map((x) => (
+                  <tr key={x.phase + x.emotion}><td>{x.phase}</td><td>{x.emotion}</td><td className="num">{x.trades}</td><td className="num">{x.win_rate}%</td>
+                    <td className={`num ${tone(x.avg_r ?? 0)}`}>{x.avg_r === null ? "–" : r(x.avg_r)}</td><td className="num">{x.fear_flags}</td><td className="num">{x.greed_flags}</td></tr>
                 ))}</tbody>
               </table>
             )}

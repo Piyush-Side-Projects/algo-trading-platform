@@ -95,7 +95,8 @@ def _gate():
 def test_gate_refuses_buy_in_premium():
     g, d = _gate()
     ltp = d.quote("SBIN").ltp
-    base = dict(symbol="SBIN", entry=ltp, stop=round(ltp * 0.97, 2), targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)])
+    base = dict(symbol="SBIN", entry=ltp, stop=round(ltp * 0.97, 2), targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)],
+                setup_grade="B", checklist_done=True)  # a clean plan, so the video 23 tilt checks pass
     prem = g.create_plan(TradePlan(**base, range_low=round(ltp * 0.8, 2), range_high=round(ltp * 1.05, 2)))
     o = g.place_order(OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=prem.id))
     assert o.status.value == "REJECTED" and "premium" in o.message
@@ -109,7 +110,7 @@ def test_gate_rule_off_and_no_range():
     ltp = d.quote("INFY").ltp
     p = g.create_plan(TradePlan(symbol="INFY", entry=ltp, stop=round(ltp * 0.97, 2),
                                 targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)],
-                                range_low=round(ltp * 0.8, 2), range_high=round(ltp * 1.05, 2)))
+                                setup_grade="B", checklist_done=True, range_low=round(ltp * 0.8, 2), range_high=round(ltp * 1.05, 2)))
     assert g.place_order(OrderRequest(symbol="INFY", side=Side.BUY, quantity=1, plan_id=p.id)).status.value == "FILLED"
 
 

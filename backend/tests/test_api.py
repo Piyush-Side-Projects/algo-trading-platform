@@ -43,7 +43,8 @@ def test_buy_sell_roundtrip_through_the_risk_gate():
     bare = client.post("/api/broker/orders", json={"symbol": "SBIN", "side": "BUY", "quantity": 10}).json()
     assert bare["status"] == "REJECTED" and "plan" in bare["message"]  # no written plan: refused by the gate
     plan = client.post("/api/broker/plans", json={"symbol": "SBIN", "entry": ltp, "stop": round(ltp * 0.97, 2),
-                                                  "targets": [{"price": round(ltp * 1.09, 2), "close_pct": 100}]}).json()
+                                                  "targets": [{"price": round(ltp * 1.09, 2), "close_pct": 100}],
+                                                  "setup_grade": "B", "checklist_done": True}).json()
     buy = client.post("/api/broker/orders", json={"symbol": "sbin", "side": "BUY", "quantity": 10, "plan_id": plan["id"]}).json()
     assert buy["status"] == "FILLED" and buy["symbol"] == "SBIN"
     assert client.get("/api/broker/positions").json()[0]["quantity"] == 10
@@ -57,7 +58,8 @@ def test_buy_sell_roundtrip_through_the_risk_gate():
 
 
 def test_limit_order_rests_and_cancels():
-    plan = client.post("/api/broker/plans", json={"symbol": "TCS", "entry": 1.0, "stop": 0.9, "targets": [{"price": 1.3, "close_pct": 100}]}).json()
+    plan = client.post("/api/broker/plans", json={"symbol": "TCS", "entry": 1.0, "stop": 0.9, "targets": [{"price": 1.3, "close_pct": 100}],
+                                                  "setup_grade": "A", "checklist_done": True}).json()
     o = client.post("/api/broker/orders", json={"symbol": "TCS", "side": "BUY", "quantity": 1, "order_type": "LIMIT",
                                                 "limit_price": 1.0, "plan_id": plan["id"]}).json()
     assert o["status"] == "OPEN"

@@ -102,6 +102,40 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
 
+### Trading psychology (video 22)
+
+Code: `app/risk/psychology.py`, **Psychology** tab. The aim is a system where fear and greed never get a vote.
+
+| Guardrail (risk gate, any broker) | Default |
+| --- | --- |
+| Step away after losses in a row | `pause_after_losses` 2 (same IST day; 0 = off): new buys paused until the next session |
+| After a big win | `big_win_r` 2R; `after_big_win` 1 = no sizing up (risk % capped at the winning trade's), 2 = stop for the day, 0 = off |
+| Overtrading | `max_new_trades_day` 3 (0 = off) |
+| Loss limits | -3R day / -6R week, as before |
+
+- **Feelings in the trade journal**: each trade journal row (Trade management tab, `GET /api/broker/journal`) carries how you felt before / during / after (calm, anxious, frustrated, excited) next to its result, exit and flags. The emotional fingerprint sits under the journal and shows average R, win rate and fear/greed flags per feeling, and says when it becomes meaningful (`fingerprint_trades` 20).
+- **Fear / greed flags** from the trade record: skipped a plan right after a loss, sold a winner before the first target for no written reason, stop inside the invalidation level or under 0.5 average ranges, breakeven before a BOS, late fill (≥ `late_entry_r` 0.25R past the plan); oversizing (orders refused over 1R), target moved mid-trade, chasing (< `chase_min_rr` 2R left at the fill), holding a loser (tried to widen the stop, or closed beyond `loser_beyond_r` 1.1R), trading again the same day after a big win.
+- **One setup, three traders**: the video's example in INR (entry ₹6,400, stop ₹6,320, target ₹6,640). Fearful -1R, greedy +0.25R of her own 4% risk (+1R in 1% units, and a size delivery can't fund), planned +3R.
+- **R, not money**: live rupee P&L is hidden by default (toggle in the top bar, kept in the browser); the Orders tab shows realised R for the day and week instead.
+
+### Revenge trading and tilt (video 23)
+
+Code: `app/risk/tilt.py`, the risk gate, the **Psychology** tab and the trade journal on **Trade management**.
+
+| Gate rule (any broker) | Default |
+| --- | --- |
+| Cooling-off after a loss | `cooldown_minutes` 60 (swing pace; 0 = off): no new buy for an hour after a losing close |
+| Fast re-entry window | `reentry_minutes` 120: a buy within 2 hours of a loss counts as a tilt sign |
+| Half risk after losses in a row | `halve_after_losses` 2: risk halved until the next win (the streak counts across days) |
+| Journal sentence after a loss | `journal_after_loss` 1, at least `journal_min_chars` 15 characters on the losing trade's journal row before the next buy |
+| Stop at tilt signs | `tilt_stop_signs` 2: two or more signs on a new buy refuse it and end the day |
+| Recovery day | the first trading day after a tilt-stop day or a day that hit the daily loss limit runs at `recovery_risk_factor` 0.5 |
+| Personal trigger rules | editable list; default "stopped by a few points" = 60-minute break (actions: break, stop for the day, half risk) |
+
+- **Seven warning signs**: five are read from the order (size up after a loss, re-entry within the window, low-quality setup = grade C/D or no grade and no invalidation, pre-trade checklist not ticked, money-recovery words in the plan). Physical tension and arguing with the market are ticked by hand on the journal row.
+- **Plan / Tilt tags** on each journal row, with a suggested tag from the signs, plus the triggers you noted.
+- **Maths of tilt**: doubling-down calculator (the video's 1%/2%/4%/8% run on ₹10 lakh = ₹1.5 lakh lost, -15%, 17.65% needed to recover vs -4% for four normal 1% losses) and revenge vs planned after a -1R stop-out in INR (revenge entry ₹6,450, stop ₹6,420 at 3% risk takes the day to -4R; the planned ₹6,400 trade ends the day at +2R or -2R).
+
 ### Broker-agnostic risk gate (videos 20-21)
 
 Real trades will go through Kite; that connection is added later. Every broker is wrapped in `RiskGate` (`app/risk/gate.py`) behind the same `Broker` interface, so the risk rules stay the same when a Kite adapter (`app/broker/kite.py`, `ALGO_BROKER=kite`) is plugged in. Today the gate wraps the in-memory `DemoBroker`, which is only the test and demo implementation. No live orders are wired.

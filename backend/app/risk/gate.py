@@ -24,7 +24,9 @@ from app.broker.base import Broker
 from app.core.models import Funds, Order, OrderRequest, OrderStatus, OrderType, Position, Side
 from app.data.base import MarketDataProvider
 from app.risk.management import Amendment, AmendResult, TradePlan, amend_plan, exit_check
+from app.risk.psychology import IST, AmendLog, Emotions, ExitFill, GuardStatus, TradeRecord, guard_status
 from app.risk.rules import LossLimits, LossStatus, RiskParams
+from app.risk.tilt import DEFAULT_RULES, TiltStatus, TriggerRule, candidate_signs, tilt_status
 from pydantic import BaseModel
 
 
@@ -60,6 +62,9 @@ class RiskGate(Broker):
         self.plans: dict[str, TradePlan] = {}
         self.journal: list[JournalEntry] = []
         self._open: dict[str, tuple] = {}  # symbol -> (plan id, opened, banked pnl, warnings, risk at entry)
+        self.records: dict[str, TradeRecord] = {}  # plan id -> what actually happened (video 22)
+        self.trigger_rules: list[TriggerRule] = [r.model_copy() for r in DEFAULT_RULES]  # personal trigger rules (video 23)
+        self.tilt_days: set = set()  # IST dates on which the tilt stop fired (recovery protocol)
 
     @property
     def is_live(self) -> bool:  # type: ignore[override]
@@ -68,7 +73,16 @@ class RiskGate(Broker):
     def risk_status(self) -> LossStatus:
         return self.limits.status(self.clock(), self.params)
 
+    def guard(self) -> GuardStatus:
+        return guard_status(list(self.records.values()), self.clock(), self.params,
+                            self.inner.funds().equity * self.params.risk_pct / 100)
+
+    def tilt(self) -> TiltStatus:
+        return tilt_status(list(self.records.values()), self.clock(), self.params, self.trigger_rules, self.tilt_days)
+
     def _reject(self, req: OrderRequest, reason: str) -> Order:
+        if req.plan_id in self.records:
+            self.records[req.plan_id].refusals.append(reason)
         o = Order(**req.model_dump(), id=f"gate-{len(self._rejected) + 1}", status=OrderStatus.REJECTED,
                   created_at=self.clock(), message=f"risk gate: {reason}")
         self._rejected.append(o)
@@ -81,13 +95,49 @@ class RiskGate(Broker):
             p = plan.model_copy(update={"id": pid, "symbol": plan.symbol.upper(), "status": "planned", "locked": False,
                                         "created_at": self.clock()})
             self.plans[pid] = p
+            self.records[pid] = TradeRecord(plan_id=pid, symbol=p.symbol, direction=p.direction, planned_entry=p.entry,
+                                            planned_stop=p.stop, planned_targets=[t.price for t in p.targets],
+                                            invalidation=p.invalidation, avg_range=p.avg_range, created_at=p.created_at)
             return p
+
+    def cancel_plan(self, plan_id: str) -> TradePlan:
+        """Drop a plan that was never executed (the journal keeps it: skipping valid setups is a fear pattern)."""
+        with self._lock:
+            plan = self.plans[plan_id]
+            if plan.status != "planned":
+                raise ValueError(f"{plan_id} is {plan.status}: only a planned trade can be cancelled")
+            self.plans[plan_id] = plan.model_copy(update={"status": "cancelled"})
+            self.records[plan_id] = self.records[plan_id].model_copy(update={"status": "cancelled", "cancelled_at": self.clock()})
+            return self.plans[plan_id]
+
+    def set_tilt(self, plan_id: str, manual: list[str] | None, triggers: list[str] | None, tag: str | None) -> TradeRecord:
+        with self._lock:
+            upd = {}
+            if manual is not None:
+                upd["tilt_manual"] = manual
+            if triggers is not None:
+                upd["triggers"] = triggers
+            if tag is not None:
+                upd["tag"] = tag or None
+            self.records[plan_id] = self.records[plan_id].model_copy(update=upd)
+            return self.records[plan_id]
+
+    def set_emotions(self, plan_id: str, e: Emotions) -> TradeRecord:
+        with self._lock:
+            rec = self.records[plan_id]
+            merged = rec.emotions.model_copy(update={k: v for k, v in e.model_dump().items() if v not in (None, "")})
+            self.records[plan_id] = rec.model_copy(update={"emotions": merged})
+            return self.records[plan_id]
 
     def amend(self, plan_id: str, a: Amendment) -> AmendResult:
         with self._lock:
             plan = self.plans[plan_id]
             px = self._data.quote(plan.symbol).ltp if plan.status == "open" else None
             res = amend_plan(plan, a, px)
+            if plan_id in self.records:
+                self.records[plan_id].amendments.append(AmendLog(ts=self.clock(), stop=a.stop, targets_changed=a.targets is not None,
+                                                                 bos_confirmed=a.bos_confirmed, accepted=res.accepted, errors=res.errors,
+                                                                 warnings=res.warnings, while_open=plan.status == "open"))
             if res.accepted:
                 self.plans[plan_id] = res.plan
                 if plan.status == "open" and plan.symbol in self._trade:
@@ -102,6 +152,14 @@ class RiskGate(Broker):
         st = self.limits.status(self.clock(), self.params)
         if st.blocked:
             return st.reason
+        g = self.guard()
+        if g.blocked:
+            return g.reason
+        t = self.tilt()
+        if t.blocked:
+            if t.tilt_score >= self.params.tilt_stop_signs > 0:
+                self.tilt_days.add(self.clock().astimezone(IST).date())
+            return t.reason
         ref = req.limit_price if req.order_type == OrderType.LIMIT and req.limit_price else self._data.quote(req.symbol).ltp
         plan = self.plans.get(req.plan_id or "")
         if plan is None:
@@ -126,10 +184,24 @@ class RiskGate(Broker):
         equity = self.inner.funds().equity
         one_r = equity * self.params.risk_pct / 100
         risk = (ref - req.stop_price) * req.quantity
+        signs = candidate_signs(list(self.records.values()), self.clock(), self.params, risk / equity * 100, plan)
+        allsigns = sorted(set(signs) | set(t.tilt_signs_today))
+        self._pending_signs = signs
+        if self.params.tilt_stop_signs and len(allsigns) >= self.params.tilt_stop_signs:
+            self.tilt_days.add(self.clock().astimezone(IST).date())
+            return (f"on tilt: {len(allsigns)} warning signs ({', '.join(s.replace('_', ' ') for s in allsigns)}). "
+                    "Stop trading for the day (video 23)")
+        if t.risk_factor < 1 and risk > one_r * t.risk_factor * RISK_TOLERANCE:
+            ok = int(one_r * t.risk_factor // (ref - req.stop_price))
+            return (f"risk is cut to {t.risk_factor:g}x today ({'; '.join(t.risk_reasons)}): this risks {risk / one_r:.2f}R; "
+                    f"size {ok:,} shares or fewer")
         if risk > one_r * RISK_TOLERANCE:
             ok = int(one_r // (ref - req.stop_price))
             return (f"risks ₹{risk:,.0f} = {risk / one_r:.2f}R, above 1R (₹{one_r:,.0f} = {self.params.risk_pct:g}% of equity); "
                     f"size {ok:,} shares or fewer")
+        if g.max_risk_pct_now is not None and risk / equity * 100 > g.max_risk_pct_now * RISK_TOLERANCE:
+            return (f"no sizing up after a big win: this risks {risk / equity * 100:.2f}% of equity, more than the "
+                    f"{g.max_risk_pct_now:.2f}% used on the winning trade")
         cap = equity * self.params.max_position_pct / 100
         if ref * req.quantity > cap:
             return f"needs ₹{ref * req.quantity:,.0f}, above the max position size (₹{cap:,.0f}, {self.params.max_position_pct:g}% of equity)"
@@ -149,6 +221,10 @@ class RiskGate(Broker):
                 self.plans[plan.id] = plan.model_copy(update={"status": "open", "locked": True})
                 self._open[req.symbol] = (plan.id, self.clock(), 0.0, [], (o.filled_price - req.stop_price) * req.quantity)
                 risk = (o.filled_price - req.stop_price) * req.quantity
+                eq = self.inner.funds().equity
+                self.records[plan.id] = self.records[plan.id].model_copy(update={
+                    "status": "open", "fill_price": o.filled_price, "opened_at": self.clock(), "quantity": req.quantity,
+                    "risk_pct": round(risk / eq * 100, 4) if eq else None, "tilt_auto": list(getattr(self, "_pending_signs", []))})
                 old, old_stop = self._trade.get(req.symbol, (0.0, req.stop_price))
                 self._trade[req.symbol] = (old + risk, max(old_stop, req.stop_price) if old else req.stop_price)
                 one_r = self.inner.funds().equity * self.params.risk_pct / 100
@@ -168,6 +244,8 @@ class RiskGate(Broker):
                     left = risk - risk * req.quantity / p.quantity
                     if pid:
                         self._open[req.symbol] = (pid, opened, banked + pnl, ws + warn, r0)
+                        self.records[pid].exits.append(ExitFill(ts=self.clock(), price=o.filled_price, quantity=req.quantity,
+                                                                reason=req.exit_reason, r=round(r, 3)))
                     if left > 1e-9:
                         self._trade[req.symbol] = (left, stop)
                     else:
@@ -175,6 +253,8 @@ class RiskGate(Broker):
                         if pid:
                             self._open.pop(req.symbol)
                             self.plans[pid] = self.plans[pid].model_copy(update={"status": "closed"})
+                            self.records[pid] = self.records[pid].model_copy(update={
+                                "status": "closed", "closed_at": self.clock(), "result_r": round((banked + pnl) / r0, 3)})
                             self.journal.append(JournalEntry(plan_id=pid, symbol=req.symbol, style=style_of(self.plans[pid]),
                                                              opened_at=opened, closed_at=self.clock(), result_r=round((banked + pnl) / r0, 3),
                                                              exit_reason=req.exit_reason or "unspecified", warnings=ws + warn))
@@ -225,3 +305,5 @@ class RiskGate(Broker):
         self.plans.clear()
         self.journal.clear()
         self._open.clear()
+        self.records.clear()
+        self.tilt_days.clear()
