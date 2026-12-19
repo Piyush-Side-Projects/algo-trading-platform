@@ -1,4 +1,4 @@
-"""Liquidity pools and sweeps (video 11).
+"""Liquidity pools and sweeps.
 
 Pools are levels where resting orders cluster:
 
@@ -13,7 +13,7 @@ A pool exists from the candle its swing is confirmed (no look-ahead) until a can
 trades beyond it by more than the equal tolerance. That candle is classified:
 
 * sweep: long wick beyond the pool and a strong close back on the other side
-  (the video's signature of an institution filling against the stops);
+  (the signature of an institution filling against the stops);
 * tapped: traded beyond and closed back inside, without the long wick / strong close;
 * broken: closed beyond the pool (the orders were run, not swept).
 
@@ -21,7 +21,7 @@ After a sweep, the same window as the CHoCH snap-back check (`snapback_candles`)
 decides whether the rejection held (no close back beyond the pool) or price broke
 through anyway.
 
-The video gives no numbers, so every threshold is an editable default.
+The source gives no numbers, so every threshold is an editable default.
 """
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ class Sweep(BaseModel):
     status: str  # "pending" | "held" | "broke_through"
     resolved_index: int | None = None
     note: str
-    volume: VolumeTag | None = None  # video 14
+    volume: VolumeTag | None = None  #
 
 
 class RoundLevel(BaseModel):

@@ -75,7 +75,7 @@ class SimulatedDataProvider(MarketDataProvider):
     def history(self, symbol: str, interval: str = "1d", bars: int = 250) -> list[Candle]:
         if interval not in _INTERVALS:
             raise ValueError(f"Unsupported interval {interval!r}; use one of {list(_INTERVALS)}")
-        # Anchor to the current day so the series (and paper fills) stay stable within a day.
+        # Anchor to the current day so the series stays stable within a day.
         end = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
         return list(_series(symbol, interval, end)[-min(bars, MAX_BARS):])
 

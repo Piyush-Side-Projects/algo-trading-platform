@@ -1,4 +1,4 @@
-"""Market structure engine (video 7).
+"""Market structure engine.
 
 Rules implemented, all on candle data only:
 
@@ -20,7 +20,7 @@ Rules implemented, all on candle data only:
   inside first is a liquidity sweep and is not counted (Piyush's call, 2026-12-19).
 * While ranging, closes beyond swings are not labelled.
 
-Swing significance (video 8): `strength` is how many candles a swing holds on each
+Swing significance: `strength` is how many candles a swing holds on each
 side. Minor < 3 <= intermediate < 5 <= major by default (both cut-offs editable).
 Strength keeps growing while later candles stay below/above the swing, so a recent
 swing can be promoted as more candles close. Each swing also carries the size of the
@@ -44,8 +44,8 @@ from app.core.models import Candle
 MAX_STRENGTH = 100  # cap for the significance count
 
 
-# Video 8: minimum candles each side by timeframe (4H: 2, Daily: 3). Intraday below 4H isn't
-# covered by the video, so it uses the 4H value.
+# minimum candles each side by timeframe (4H: 2, Daily: 3). Intraday below 4H isn't
+# covered by the source, so it uses the 4H value.
 SWING_LENGTH_BY_INTERVAL = {"1d": 3, "4h": 2, "1h": 2, "15m": 2, "5m": 2, "1m": 2}
 
 
@@ -56,7 +56,7 @@ def default_swing_length(interval: str) -> int:
 class StructureParams(BaseModel):
     swing_length: int = Field(0, ge=0, le=20, description=(
         "External structure: candles on each side a swing high/low must beat. "
-        "0 = by timeframe (video 8: 3 on Daily, 2 on 4H and below)."))
+        "0 = by timeframe (3 on Daily, 2 on 4H and below)."))
     internal_swing_length: int = Field(1, ge=1, le=20, description=(
         "Internal structure: smaller swing size for the finer layer used for entry timing."))
     choch_to_reverse: int = Field(2, ge=1, le=5, description=(
@@ -71,7 +71,7 @@ class StructureParams(BaseModel):
 
 
 class ChochParams(BaseModel):
-    """Video 9. The video gives no numbers; these are adjustable starting points."""
+    """CHoCH settings. No source numbers; these are adjustable starting points."""
     lookback: int = Field(10, ge=2, le=100, description=(
         "Candles before the break used for the average range, body and volume."))
     min_body_pct: float = Field(0.6, ge=0, le=1, description=(
@@ -91,7 +91,7 @@ class ChochParams(BaseModel):
 
 
 class BosParams(BaseModel):
-    """Video 10. Break candle and volume checks reuse the CHoCH settings (lookback, body, beyond, volume)."""
+    """BOS settings. Break candle and volume checks reuse the CHoCH settings (lookback, body, beyond, volume)."""
     clean_efficiency: float = Field(0.5, ge=0, le=1, description=(
         "Clean pullback: net move / total close-to-close travel of the pullback leg is at least this (1 = straight line)."))
     max_linger: int = Field(5, ge=0, le=50, description=(
@@ -137,7 +137,7 @@ class StructureEvent(BaseModel):
     confirmed_reversal: bool = False  # this CHoCH completed the count and flipped the trend (at counted_index)
     trend_after: str
     trend_bos_count: int = 0  # BOS in the current trend before this event (trend maturity)
-    # ---- CHoCH only (video 9). These look at candles after the break, so they update as candles close.
+    # ---- CHoCH only. These look at candles after the break, so they update as candles close.
     strength: str | None = None  # "strong" | "weak" | "sweep" (snapped back) | "pending"
     strength_score: int | None = None
     checks: list[QualityCheck] = []
@@ -146,16 +146,16 @@ class StructureEvent(BaseModel):
     retest_index: int | None = None  # candle that revisited the level and failed to reclaim it
     confirmed_index: int | None = None
     failed_index: int | None = None  # candle that closed back beyond the level (reclaimed it)
-    # ---- BOS only (video 10). retest_index / failed_index above are shared.
+    # ---- BOS only. retest_index / failed_index above are shared.
     retest_status: str | None = None  # "awaiting" | "retest_held" | "failed" | "no_retest"
     # ---- Higher-timeframe alignment (both kinds), filled in by the API when an HTF is used.
     htf_trend: str | None = None
     htf_alignment: str | None = None  # "aligned" | "against" | "htf_ranging"
-    volume: VolumeTag | None = None  # video 14: confirms / questions / neutral
+    volume: VolumeTag | None = None  # confirms / questions / neutral
 
 
 class Pullback(BaseModel):
-    """Video 9: price tests the last HL (uptrend) / LH (downtrend) but closes on the trend side."""
+    """price tests the last HL (uptrend) / LH (downtrend) but closes on the trend side."""
     index: int
     ts: datetime
     trend: str
@@ -238,7 +238,7 @@ def find_swings(candles: list[Candle], n: int, intermediate: int = 3, major: int
 
 
 def spacing(swings: list[Swing], kind: str) -> str:
-    """Video 8: widening gaps between successive swing highs (or lows) = building momentum,
+    """widening gaps between successive swing highs (or lows) = building momentum,
     shrinking gaps = the side in control is tiring. Uses the last three swings of that kind."""
     prices = [s.price for s in swings if s.kind == kind][-3:]
     if len(prices) < 3:
@@ -383,7 +383,7 @@ def analyze_structure(candles: list[Candle], swing_length: int = 2, choch_to_rev
 
 
 def break_checks(ev: StructureEvent, candles: list[Candle], p: ChochParams) -> list[QualityCheck]:
-    """Checks shared by BOS (video 10) and CHoCH (video 9): break candle and volume."""
+    """Checks shared by BOS and CHoCH: break candle and volume."""
     t, level, c = ev.index, ev.level, candles[ev.index]
     rng_avg = avg_range(candles, t, p.lookback)
     vol_avg = _avg([x.volume for x in candles[max(0, t - p.lookback):t]])
@@ -402,7 +402,7 @@ def break_checks(ev: StructureEvent, candles: list[Candle], p: ChochParams) -> l
 
 def assess_bos(ev: StructureEvent, candles: list[Candle], p: ChochParams, bp: "BosParams",
                next_same: int | None) -> None:
-    """Video 10: strong vs weak BOS, then the retest entry status.
+    """strong vs weak BOS, then the retest entry status.
 
     Written for a bullish BOS (a swing high closed through); a bearish BOS is the mirror.
     `next_same` is the index of the next BOS in the same direction, if any.
@@ -451,7 +451,7 @@ def assess_bos(ev: StructureEvent, candles: list[Candle], p: ChochParams, bp: "B
 
 
 def assess_choch(ev: StructureEvent, candles: list[Candle], swings: list[Swing], p: ChochParams) -> None:
-    """Video 9: strong vs weak, then the two-step confirmation (new opposing swing, retest and hold).
+    """strong vs weak, then the two-step confirmation (new opposing swing, retest and hold).
 
     Directions below are written for a bearish CHoCH (an uptrend's higher low broken);
     a bullish CHoCH is the mirror image.
@@ -515,7 +515,7 @@ class Alignment(BaseModel):
 
 
 def internal_realignments(external: StructureResult, internal: StructureResult) -> list[Alignment]:
-    """Video 7, step 4: during a pullback the internal layer runs against the external
+    """During a pullback the internal layer runs against the external
     trend; the first internal CHoCH back in the external direction marks the realignment."""
     out = []
     prev: StructureEvent | None = None

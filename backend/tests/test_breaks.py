@@ -1,17 +1,17 @@
-"""Video 28: liquidity sweep vs real breakout."""
+"""Liquidity sweep vs real breakout."""
 from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
-from app.analysis.breaks import BreakParams, analyze_breaks, break_examples
+from app.analysis.breaks import BreakParams, analyze_breaks
 from app.analysis.liquidity import LiquidityResult, Pool
 from app.analysis.structure import analyze_structure
-from app.broker.demo import DemoBroker
 from app.core.models import Candle, OrderRequest, Side
 from app.data.simulated import SimulatedDataProvider
 from app.main import app
 from app.risk.gate import RiskGate
 from app.risk.management import TargetLeg, TradePlan
+from tests.helpers import submit
 
 T0 = datetime(2026, 1, 1, 3, 45, tzinfo=timezone.utc)  # 9:15 IST; daily candles
 
@@ -44,7 +44,7 @@ def test_sweep_wick_close_back_and_opposite_displacement():
     assert leans["close"] == "rejection" and leans["follow_through"] == "rejection" and leans["displacement"] == "rejection"
     assert leans["context"] == "rejection"  # equal highs = obvious bait
     assert br.verdict == "sweep" and br.extreme == 103
-    assert any("mistake 1" in m for m in br.mistakes) and any("mistake 4" in m for m in br.mistakes)
+    assert any("breakout candle" in m for m in br.mistakes) and any("sweep extreme" in m for m in br.mistakes)
 
 
 def test_breakout_strong_close_follow_through_and_retest():
@@ -76,37 +76,26 @@ def test_gap_through_level_leans_sweep():
     assert t.lean == "rejection" and "Gapped" in t.detail
 
 
-def test_examples_nse_and_original():
-    e = break_examples()
-    ex1, ex2 = e["examples"]
-    assert ex1["original"]["rr"] == 2.8 and ex2["original"]["rr"] == 3.8
-    assert ex1["nse"]["rr"] == 2.8 and ex1["nse"]["shares"] == 250 and ex1["nse"]["win_rupees"] == 28000
-    assert ex2["nse"]["rr"] == 3.8 and ex2["nse"]["win_rupees"] == 38000 and ex2["nse"]["position"] <= 500000
-    assert ex1["nse"]["direction"] == "long"  # delivery can't short: shown the other way up
-    assert e["breakout_candle_entry"]["rr"] == 1.4
-
-
 def test_gate_break_rule():
     d = SimulatedDataProvider()
-    g = RiskGate(DemoBroker(d, 1_000_000), d)
+    g = RiskGate(d)
     ltp = d.quote("SBIN").ltp
     base = dict(symbol="SBIN", entry=ltp, stop=round(ltp * 0.97, 2), targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)],
                 setup_grade="B", checklist_done=True)
     for side, verdict, word in (("up", "mixed", "mixed"), ("up", "developing", "follow-through"), ("up", "sweep", "swept"),
                                 ("down", "breakout", "breakdown")):
         pl = g.create_plan(TradePlan(break_side=side, break_verdict=verdict, **base))
-        o = g.place_order(OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=pl.id))
+        o = submit(g, OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=pl.id))
         assert o.status.value == "REJECTED" and word in o.message
         g.cancel_plan(pl.id)
     ok = g.create_plan(TradePlan(break_side="down", break_verdict="sweep", **base))
-    assert g.place_order(OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=ok.id)).status.value == "FILLED"
+    assert submit(g, OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=ok.id)).status.value == "FILLED"
 
 
 def test_api():
     c = TestClient(app)
     j = c.post("/api/analysis", json={"symbol": "SBIN", "interval": "1d"}).json()
     br = j["breaks"]
-    assert len(br["checklist"]) == 5 and len(br["mistakes"]) == 4
     for b in br["breaks"]:
         assert len(b["signs"]) == 5 and b["verdict"] in ("sweep", "breakout", "mixed", "developing")
         if b["setup"] and b["setup"]["entry_index"] is not None:
@@ -115,5 +104,4 @@ def test_api():
         if s["break_verdict"] == "mixed":
             assert any("mixed signs" in r for r in s["reducers"])
     assert any(p["name"] == "majority" for p in c.get("/api/analysis/params").json()["breaks"])
-    assert c.get("/api/risk/location").json()["breaks"]["examples"][1]["nse"]["rr"] == 3.8
     assert c.post("/api/analysis", json={"symbol": "SBIN", "interval": "4h", "breaks": {"majority": 4}}).status_code == 200

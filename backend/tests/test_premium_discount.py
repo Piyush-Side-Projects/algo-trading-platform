@@ -1,17 +1,17 @@
-"""Video 24: premium vs discount."""
+"""Premium vs discount."""
 from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
 from app.analysis.premium_discount import (PdParams, analyze_premium_discount, filter_verdict, half_of,
-                                           location_at, location_comparison, location_example, zone_location)
+                                           location_at, zone_location)
 from app.analysis.structure import analyze_structure
-from app.broker.demo import DemoBroker
 from app.core.models import Candle, OrderRequest, Side
 from app.data.simulated import SimulatedDataProvider
 from app.main import app
 from app.risk.gate import RiskGate
 from app.risk.management import TargetLeg, TradePlan
+from tests.helpers import submit
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -77,32 +77,21 @@ def test_broken_range_is_stale_and_ltf_warning():
     assert any("Mixed timeframes" in w for w in pd.state.warnings)
 
 
-def test_video_examples_in_inr():
-    c = location_comparison()
-    a, b = c["rows"]
-    assert a.half == "premium" and a.r_multiple == 0.83  # video ~0.8R
-    assert b.half == "discount" and b.r_multiple == 4.33  # video ~4.3R
-    e = location_example()
-    assert e["r_multiple"] == 4.0 and e["shares"] == 166 and e["position_pct"] == 35.0
-    assert e["capped_shares"] == 166  # ₹2.2 lakh position: fits the 50% cap, no shrinking
-    assert c["original"]["market"].startswith("Bitcoin") and len(c["steps"]) == 4
-
-
 def _gate():
     d = SimulatedDataProvider()
-    return RiskGate(DemoBroker(d, 1_000_000), d), d
+    return RiskGate(d), d
 
 
 def test_gate_refuses_buy_in_premium():
     g, d = _gate()
     ltp = d.quote("SBIN").ltp
     base = dict(symbol="SBIN", entry=ltp, stop=round(ltp * 0.97, 2), targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)],
-                setup_grade="B", checklist_done=True)  # a clean plan, so the video 23 tilt checks pass
+                setup_grade="B", checklist_done=True)  # a clean plan, so the tilt checks pass
     prem = g.create_plan(TradePlan(**base, range_low=round(ltp * 0.8, 2), range_high=round(ltp * 1.05, 2)))
-    o = g.place_order(OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=prem.id))
+    o = submit(g, OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=prem.id))
     assert o.status.value == "REJECTED" and "premium" in o.message
     disc = g.create_plan(TradePlan(**base, range_low=round(ltp * 0.9, 2), range_high=round(ltp * 1.3, 2)))
-    assert g.place_order(OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=disc.id)).status.value == "FILLED"
+    assert submit(g, OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=disc.id)).status.value == "FILLED"
 
 
 def test_gate_rule_off_and_no_range():
@@ -112,7 +101,7 @@ def test_gate_rule_off_and_no_range():
     p = g.create_plan(TradePlan(symbol="INFY", entry=ltp, stop=round(ltp * 0.97, 2),
                                 targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)],
                                 setup_grade="B", checklist_done=True, range_low=round(ltp * 0.8, 2), range_high=round(ltp * 1.05, 2)))
-    assert g.place_order(OrderRequest(symbol="INFY", side=Side.BUY, quantity=1, plan_id=p.id)).status.value == "FILLED"
+    assert submit(g, OrderRequest(symbol="INFY", side=Side.BUY, quantity=1, plan_id=p.id)).status.value == "FILLED"
 
 
 def test_plan_range_validation():
@@ -123,7 +112,7 @@ def test_plan_range_validation():
         TradePlan(symbol="X", entry=100, stop=95, targets=[TargetLeg(price=110, close_pct=100)], range_low=120, range_high=90)
 
 
-def test_api_analysis_and_examples():
+def test_api_analysis():
     c = TestClient(app)
     j = c.post("/api/analysis", json={"symbol": "SBIN", "interval": "1d"}).json()
     pd = j["premium_discount"]
@@ -135,7 +124,5 @@ def test_api_analysis_and_examples():
         if s["location"] == wrong:
             assert s["verdict"] == "cut size or pass"
             assert any("of the range" in r for r in s["reducers"])
-    ex = c.get("/api/risk/location").json()
-    assert ex["example"]["r_multiple"] == 4.0
     assert c.post("/api/analysis", json={"symbol": "SBIN", "interval": "4h", "premium_discount": {"equilibrium_pct": 60}}).status_code == 200
     assert PdParams().equilibrium_pct == 50

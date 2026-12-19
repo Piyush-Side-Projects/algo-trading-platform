@@ -1,8 +1,8 @@
-"""Candle analyzer (video 4: candle anatomy).
+"""Candle analyzer: candle anatomy.
 
 For every candle it measures the body, wicks and range, tags the four core
 candle types, answers the four-question checklist, and flags the sequence
-("context") rules. The video gives no numbers, so every threshold lives in
+("context") rules. The source gives no numbers, so every threshold lives in
 `CandleParams` with a standard textbook default and can be changed from the UI.
 
 Pure functions over a list of candles: no data source, broker or I/O here.
@@ -184,7 +184,7 @@ def checklist(i: int, candles: list[Candle], ms: list[dict], p: CandleParams) ->
 
 
 def context_notes(i: int, candles: list[Candle], ms: list[dict], p: CandleParams) -> list[str]:
-    """Sequence rules from the video, evaluated on the candles ending at index i."""
+    """Sequence rules, evaluated on the candles ending at index i."""
     notes: list[str] = []
     n = p.momentum_run
     if i + 1 >= n:

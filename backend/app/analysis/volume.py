@@ -1,10 +1,10 @@
-"""Volume analysis (video 14).
+"""Volume analysis.
 
 Volume measures participation (conviction), never direction or who traded. So nothing here creates
 a signal on its own: every read either confirms or questions something the structure already shows.
 
 * Per-candle read: price up/down (close vs previous close) x volume up/down (vs the recent average),
-  mapped to the video's four combinations and read against the current structure trend.
+  mapped to the four combinations and read against the current structure trend.
 * Key-candle tags: BOS/CHoCH break candles, sweep candles and FVG displacement candles.
 * Volume profile: volume per price level, approximated from OHLCV by spreading each candle's volume
   evenly across its high-low range (no tick or depth data), with high- and low-volume nodes.
@@ -91,7 +91,7 @@ class KeyCandle(BaseModel):
 
 
 class VolumeSummary(BaseModel):
-    """The video's 3-step confirmation framework for the most recent key candle."""
+    """The 3-step confirmation framework for the most recent key candle."""
     trend: str
     key: KeyCandle | None = None
     steps: list[str] = []
@@ -121,9 +121,9 @@ def _level(r: float, p: VolumeParams) -> str:
 
 
 def classify_candles(candles: list[Candle], trend_by_bar: list[str], p: VolumeParams) -> list[CandleVolume]:
-    """Video 14's four combinations, read against the structure trend on each candle.
+    """The four combinations, read against the structure trend on each candle.
 
-    The video's table is written for an uptrend: up+low volume warns of exhaustion and down+low volume
+    The table is written for an uptrend: up+low volume warns of exhaustion and down+low volume
     is a healthy pullback. In a bearish trend the same logic is mirrored; when ranging there is only a
     conviction read (no pullback or exhaustion label), because there is no trend to pull back in.
     """
