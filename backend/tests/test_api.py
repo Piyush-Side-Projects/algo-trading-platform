@@ -23,7 +23,7 @@ def test_watchlist_and_history():
 
 def test_kite_not_connected_shows_no_made_up_rows():
     k = client.get("/api/kite").json()
-    assert k["status"]["connected"] is False and "not connected" in k["status"]["message"]
+    assert k["status"]["connected"] is False and "Kite login" in k["status"]["message"]
     assert k["orders"] == k["trades"] == k["positions"] == k["holdings"] == [] and k["funds"] is None
     s = client.post("/api/kite/sync").json()
     assert s["connected"] is False and s["new_fills"] == 0 and s["check_ins"] == []

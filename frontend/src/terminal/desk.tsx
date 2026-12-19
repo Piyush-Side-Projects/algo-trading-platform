@@ -1,11 +1,13 @@
-// Shared state for the cockpit: selected symbol and timeframe, the chart's analysis, scanner rows and the gate status.
+// Shared state for the cockpit: symbol and timeframe, the chart's analysis, scanner rows, gate status, Kite account,
+// position calls and the new-trade check-ins.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api } from "../api";
-import { defaults } from "../pages/Analysis";
-import type { AnalysisParamSpecs, AnalysisResult, Funds, GateRisk, Health, ModelStatus, PsychologyResult, Quote, TiltInfo, TradePlan } from "../types";
+import { api, type AnalysisBody } from "../api";
+import type { AnalysisParamSpecs, AnalysisResult, CheckIn, Funds, GateRisk, GuardStatus, Health, KiteSnapshot, ModelStatus,
+  PositionCall, Quote, TiltInfo } from "../types";
+import { defaults } from "./layers";
 import { scan, type ScanRow } from "./scanner";
 
-// Swing default (Piyush trades swing): structure on Weekly, setup on Daily, entry on 4H.
+// Swing default: structure on Weekly, setup on Daily, entry on 4H.
 export const TIMEFRAMES = [
   { role: "HTF", interval: "1w", label: "1W" },
   { role: "MTF", interval: "1d", label: "1D" },
@@ -13,11 +15,11 @@ export const TIMEFRAMES = [
 ] as const;
 const SCAN_INTERVAL = "1d";
 const BARS: Record<string, number> = { "1w": 200, "1d": 250, "4h": 300 };
+const SYNC_MS = 60_000; // read new Kite fills once a minute while connected
 
-type Groups = Omit<Parameters<typeof api.analysis>[0], "symbol" | "interval" | "bars" | "htf">;
-// Every engine's defaults, keyed as the backend lists them (later engines such as the 7-stage model are picked up too).
+type Groups = Omit<AnalysisBody, "symbol" | "interval" | "bars" | "htf">;
 function defaultBody(s: AnalysisParamSpecs): Groups {
-  return Object.fromEntries(Object.entries(s).filter(([k]) => k !== "mtf").map(([k, v]) => [k, defaults(v)])) as unknown as Groups;
+  return Object.fromEntries(Object.entries(s).map(([k, v]) => [k, defaults(v)])) as Groups;
 }
 
 interface Desk {
@@ -34,10 +36,13 @@ interface Desk {
   scanning: boolean;
   gate: GateRisk | null;
   tilt: TiltInfo | null;
-  psych: PsychologyResult | null;
-  plans: TradePlan[];
+  guard: GuardStatus | null;
   funds: Funds | null;
-  model: ModelStatus | null; // video 31 rollout: risk allowed now for 7-stage trades
+  model: ModelStatus | null; // 7-stage rollout: risk allowed now
+  kite: KiteSnapshot | null;
+  calls: PositionCall[];
+  checkIns: CheckIn[];
+  answerCheckIn: (id: string, emotion: string, note: string) => Promise<void>;
   refreshAccount: () => void;
 }
 
@@ -61,10 +66,12 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [scanning, setScanning] = useState(false);
   const [gate, setGate] = useState<GateRisk | null>(null);
   const [tilt, setTilt] = useState<TiltInfo | null>(null);
-  const [psych, setPsych] = useState<PsychologyResult | null>(null);
-  const [plans, setPlans] = useState<TradePlan[]>([]);
+  const [guard, setGuard] = useState<GuardStatus | null>(null);
   const [funds, setFunds] = useState<Funds | null>(null);
   const [model, setModel] = useState<ModelStatus | null>(null);
+  const [kite, setKite] = useState<KiteSnapshot | null>(null);
+  const [calls, setCalls] = useState<PositionCall[]>([]);
+  const [checkIns, setCheckIns] = useState<CheckIn[]>([]);
 
   useEffect(() => {
     api.health().then(setHealth).catch(() => setOffline(true));
@@ -75,12 +82,30 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const refreshAccount = useCallback(() => {
     api.gateRisk().then(setGate).catch(() => {});
     api.tilt().then(setTilt).catch(() => {});
-    api.psychology().then(setPsych).catch(() => {});
-    api.plans().then(setPlans).catch(() => {});
+    api.guard().then(setGuard).catch(() => {});
     api.funds().then(setFunds).catch(() => {});
     api.modelStatus().then(setModel).catch(() => {});
+    api.kite().then(setKite).catch(() => {});
+    api.positionCalls().then(setCalls).catch(() => {});
+    api.checkIns().then(setCheckIns).catch(() => {});
   }, []);
   useEffect(() => { refreshAccount(); }, [refreshAccount]);
+
+  // New fills on Kite become trades in the journal (and a check-in) the moment the sync sees them.
+  const connected = !!kite?.status.connected;
+  useEffect(() => {
+    if (!connected) return;
+    const tick = () => api.sync().then((r) => { if (r.new_fills) refreshAccount(); else setCheckIns(r.check_ins); }).catch(() => {});
+    tick();
+    const t = window.setInterval(tick, SYNC_MS);
+    return () => window.clearInterval(t);
+  }, [connected, refreshAccount]);
+
+  const answerCheckIn = useCallback(async (id: string, emotion: string, note: string) => {
+    await api.answerCheckIn(id, emotion, note);
+    setCheckIns((c) => c.filter((x) => x.id !== id));
+    refreshAccount();
+  }, [refreshAccount]);
 
   const body = useMemo(() => (specs ? defaultBody(specs) : null), [specs]);
 
@@ -94,7 +119,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     return () => { live = false; };
   }, [symbol, interval, body]);
 
-  // Scanner: one Daily analysis per watched symbol, then sorted into Opportunity / Radar / Universe.
+  // Scanner: one Daily analysis per watched symbol, sorted into Opportunity / Radar / Universe.
   useEffect(() => {
     if (!quotes.length || !body) return;
     let live = true;
@@ -108,7 +133,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
 
   const value: Desk = {
     health, offline, quotes, symbol, setSymbol, interval, setInterval, analysis, analysisError, scanner, scanning,
-    gate, tilt, psych, plans, funds, model, refreshAccount,
+    gate, tilt, guard, funds, model, kite, calls, checkIns, answerCheckIn, refreshAccount,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

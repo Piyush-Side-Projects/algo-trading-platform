@@ -72,7 +72,7 @@ class KiteAccount(BrokerAccount):
 
     def status(self) -> AccountStatus:
         return AccountStatus(broker=self.name, connected=False,
-                             message="Kite not connected. Orders, positions and holdings appear here once the Kite login is wired.")
+                             message="Orders, positions and holdings appear here once the daily Kite login is wired.")
 
     def orders(self) -> list[BrokerOrder]:
         return [order_from_kite(d) for d in self._get("/orders")]  # type: ignore[union-attr]

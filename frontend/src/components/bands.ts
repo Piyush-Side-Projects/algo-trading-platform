@@ -1,4 +1,4 @@
-// Vertical background bands for NSE session segments (video 15), drawn behind the candles.
+// Vertical background bands for NSE session segments, drawn behind the candles.
 import type {
   IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, SeriesAttachedParameter, Time,
 } from "lightweight-charts";
