@@ -4,7 +4,7 @@ import { money, tone } from "../format";
 import type { Funds, LossStatus, Order, Position, Side } from "../types";
 import { Stat } from "./Dashboard";
 
-export default function PaperTrading() {
+export default function Orders() {
   const [funds, setFunds] = useState<Funds | null>(null);
   const [positions, setPositions] = useState<Position[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -20,7 +20,7 @@ export default function PaperTrading() {
   const [raise, setRaise] = useState<Record<string, string>>({});
 
   const refresh = useCallback(async () => {
-    const [f, p, o, r] = await Promise.all([api.funds(), api.positions(), api.orders(), api.paperRisk()]);
+    const [f, p, o, r] = await Promise.all([api.funds(), api.positions(), api.orders(), api.gateRisk()]);
     setFunds(f); setPositions(p); setOrders(o); setLoss(r.status);
   }, []);
 
@@ -38,8 +38,8 @@ export default function PaperTrading() {
   return (
     <div className="grid two">
       <section className="card form">
-        <h2>Paper order</h2>
-        <p className="muted small">Simulated fills only. No orders are sent to any broker.</p>
+        <h2>Order</h2>
+        <p className="muted small">Demo broker (in memory) until the Kite connection is added. Every order passes the risk gate first: a buy needs a structural stop, a target, at most 1R of risk and no loss limit hit.</p>
         <label>Symbol<input value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} /></label>
         <div className="seg wide">
           {(["BUY", "SELL"] as Side[]).map((s) => <button key={s} className={s === side ? `active ${s.toLowerCase()}` : ""} onClick={() => setSide(s)}>{s}</button>)}
@@ -57,7 +57,7 @@ export default function PaperTrading() {
         <button className={`primary ${side.toLowerCase()}`} onClick={submit}>{side} {symbol}</button>
         {msg && <p className="small">{msg}</p>}
         <hr />
-        <button onClick={async () => { await api.reset(); setMsg("Paper account reset"); await refresh(); }}>Reset paper account</button>
+        <button onClick={async () => { await api.reset(); setMsg("Demo account reset"); await refresh(); }}>Reset demo account</button>
       </section>
       <section className="card">
         {funds && (

@@ -1,5 +1,5 @@
 """Simple bar-by-bar backtester: long-only, one symbol, fills at signal close.
-Kept separate from the paper broker so either can be redesigned independently."""
+Kept separate from the broker so either can be redesigned independently."""
 from datetime import datetime
 
 from pydantic import BaseModel

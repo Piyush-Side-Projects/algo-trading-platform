@@ -80,18 +80,18 @@ def backtest(req: BacktestRequest, d: MarketDataProvider = Depends(deps.data_pro
                         req.position_fraction, req.cost_bps)
 
 
-@router.get("/paper/orders", response_model=list[Order])
+@router.get("/broker/orders", response_model=list[Order])
 def orders(b: Broker = Depends(deps.broker)):
     return b.orders()
 
 
-@router.post("/paper/orders", response_model=Order)
+@router.post("/broker/orders", response_model=Order)
 def place_order(req: OrderRequest, b: Broker = Depends(deps.broker)):
     req.symbol = req.symbol.upper()
     return b.place_order(req)
 
 
-@router.delete("/paper/orders/{order_id}", response_model=Order)
+@router.delete("/broker/orders/{order_id}", response_model=Order)
 def cancel_order(order_id: str, b: Broker = Depends(deps.broker)):
     try:
         return b.cancel_order(order_id)
@@ -99,17 +99,17 @@ def cancel_order(order_id: str, b: Broker = Depends(deps.broker)):
         raise HTTPException(404, "order not found")
 
 
-@router.get("/paper/positions", response_model=list[Position])
+@router.get("/broker/positions", response_model=list[Position])
 def positions(b: Broker = Depends(deps.broker)):
     return b.positions()
 
 
-@router.get("/paper/funds", response_model=Funds)
+@router.get("/broker/funds", response_model=Funds)
 def funds(b: Broker = Depends(deps.broker)):
     return b.funds()
 
 
-@router.post("/paper/reset")
+@router.post("/broker/reset")
 def reset(b: Broker = Depends(deps.broker)):
     b.reset()
     return {"status": "reset"}

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { day, money, tone } from "../format";
-import type { AccountResult, PaperRisk, ParamSpec, PlanResult, ToolsResult } from "../types";
+import type { AccountResult, GateRisk, ParamSpec, PlanResult, ToolsResult } from "../types";
 import { Stat } from "./Dashboard";
 import { ParamGroup } from "./Analysis";
 
-// Video 20: risk management. Size from the stop, measure in R, cap the losses. Paper only.
+// Video 20: risk management. Size from the stop, measure in R, cap the losses. No live orders yet.
 
 type Plan = { direction: "bullish" | "bearish"; entry: number; stop: number; target: number | ""; invalidation: number; sweep: number | ""; avgRange: number | ""; prevStop: number | ""; equity: number | "" };
 const VIDEO: Plan = { direction: "bullish", entry: 6400, stop: 6320, target: 6640, invalidation: 6340, sweep: 6324, avgRange: 60, prevStop: "", equity: 1_000_000 };
@@ -20,7 +20,7 @@ const rupees = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 export default function Risk() {
   const [specs, setSpecs] = useState<ParamSpec[]>([]);
   const [rp, setRp] = useState<Record<string, number>>({});
-  const [paper, setPaper] = useState<PaperRisk | null>(null);
+  const [gate, setGate] = useState<GateRisk | null>(null);
   const [plan, setPlan] = useState<Plan>(VIDEO);
   const [res, setRes] = useState<PlanResult | null>(null);
   const [tools, setTools] = useState({ risk_pct: 1, compare_pct: 10, losses: 10, win_rate: 40, win_r: 2, loss_r: 1, trades: 100 });
@@ -29,8 +29,8 @@ export default function Risk() {
   const [ar, setAr] = useState<AccountResult | null>(null);
   const [err, setErr] = useState("");
 
-  const loadPaper = useCallback(() => api.paperRisk().then((p) => { setPaper(p); setRp((v) => (Object.keys(v).length ? v : p.params)); }), []);
-  useEffect(() => { api.riskParams().then(setSpecs).catch((e) => setErr(e.message)); loadPaper().catch(() => {}); }, [loadPaper]);
+  const loadGate = useCallback(() => api.gateRisk().then((p) => { setGate(p); setRp((v) => (Object.keys(v).length ? v : p.params)); }), []);
+  useEffect(() => { api.riskParams().then(setSpecs).catch((e) => setErr(e.message)); loadGate().catch(() => {}); }, [loadGate]);
 
   useEffect(() => {
     if (!Object.keys(rp).length) return;
@@ -57,10 +57,10 @@ export default function Risk() {
     <div className="grid two">
       <section className="card form">
         <h2>Risk settings <span className="muted small">(video 20)</span></h2>
-        <p className="muted small">Paper only. NSE delivery pays the full amount, so no leverage is assumed: size is whole shares, rounded down, and capped by cash and the max position size.</p>
+        <p className="muted small">No live orders are wired yet. NSE delivery pays the full amount, so no leverage is assumed: size is whole shares, rounded down, and capped by cash and the max position size.</p>
         <ParamGroup title="Rules" specs={specs} values={rp} set={setRp} labels={LABELS} />
-        <button onClick={async () => { try { setPaper(await api.setPaperRisk(rp)); } catch (e) { setErr((e as Error).message); } }}>Use these for the paper account</button>
-        <p className="muted small">The paper account uses its own copy of these settings for loss limits and 1R. The calculators on this page use the values above straight away.</p>
+        <button onClick={async () => { try { setGate(await api.setGateRisk(rp)); } catch (e) { setErr((e as Error).message); } }}>Use these in the risk gate</button>
+        <p className="muted small">The risk gate (which every order passes, now on the demo broker, later on Kite) keeps its own copy for loss limits, 1R and the order checks. The calculators on this page use the values above straight away.</p>
       </section>
 
       <div className="stack">
@@ -80,7 +80,7 @@ export default function Risk() {
             <label title="Wick of the liquidity sweep, if any">Sweep wick{num("sweep", true)}</label>
             <label title="Average candle range, for the too-tight and fixed-distance checks">Avg range{num("avgRange", true)}</label>
             <label title="Previous stop, to catch a widened stop">Previous stop{num("prevStop", true)}</label>
-            <label title="Blank = paper account equity">Equity (₹){num("equity", true)}</label>
+            <label title="Blank = broker account equity">Equity (₹){num("equity", true)}</label>
           </div>
           {res && <>
             <div className="stats">
@@ -101,16 +101,16 @@ export default function Risk() {
         </section>
 
         <section className="card">
-          <h2>Loss limits (paper account)</h2>
-          {paper && <>
+          <h2>Loss limits (risk gate)</h2>
+          {gate && <>
             <div className="stats">
-              <Stat k="Today" v={`${paper.status.day_r.toFixed(2)}R of -${paper.status.daily_limit_r}R`} cls={tone(paper.status.day_r)} />
-              <Stat k="This week" v={`${paper.status.week_r.toFixed(2)}R of -${paper.status.weekly_limit_r}R`} cls={tone(paper.status.week_r)} />
-              <Stat k="New buys" v={paper.status.blocked ? "blocked" : "allowed"} cls={paper.status.blocked ? "down" : "up"} />
+              <Stat k="Today" v={`${gate.status.day_r.toFixed(2)}R of -${gate.status.daily_limit_r}R`} cls={tone(gate.status.day_r)} />
+              <Stat k="This week" v={`${gate.status.week_r.toFixed(2)}R of -${gate.status.weekly_limit_r}R`} cls={tone(gate.status.week_r)} />
+              <Stat k="New buys" v={gate.status.blocked ? "blocked" : "allowed"} cls={gate.status.blocked ? "down" : "up"} />
             </div>
-            <p className="muted small">{paper.status.reason || `Sells that close positions always go through. ${paper.status.trades_today} result(s) today, ${paper.status.trades_this_week} this week (IST).`}</p>
+            <p className="muted small">{gate.status.reason || `Sells that close positions always go through. ${gate.status.trades_today} result(s) today, ${gate.status.trades_this_week} this week (IST).`}</p>
           </>}
-          <button className="link" onClick={() => loadPaper()}>Refresh</button>
+          <button className="link" onClick={() => loadGate()}>Refresh</button>
         </section>
 
         <section className="card">

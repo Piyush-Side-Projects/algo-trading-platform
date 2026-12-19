@@ -202,7 +202,7 @@ export interface PlanResult { size: SizeResult; stop: StopResult; loss: LossStat
 export interface StreakRow { loss: number; equity: number; drawdown_pct: number; recovery_needed_pct: number }
 export interface Expectancy { per_trade_r: number; trades: number; wins: number; losses: number; win_r_total: number; loss_r_total: number; net_r: number; approx_return_pct: number; compounded_return_pct: number; breakeven_win_rate: number }
 export interface ToolsResult { streak: StreakRow[]; streak_compare: StreakRow[]; recovery: { drawdown_pct: number; recovery_needed_pct: number }[]; expectancy: Expectancy }
-export interface PaperRisk { params: Record<string, number>; status: LossStatus }
+export interface GateRisk { params: Record<string, number>; status: LossStatus }
 export interface AccountTrade {
   entry_index: number; entry_ts: string; direction: string; zone: string; grade: string; entry: number; stop: number; target: number | null;
   shares: number; capital: number; capped_by: string | null; one_r: number; outcome: string; result_r: number; pnl: number; equity_after: number; stop_moves: number;

@@ -4,7 +4,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from app.broker.paper import PaperBroker
+from app.broker.demo import DemoBroker
+from app.risk.gate import RiskGate
 from app.core.models import Candle, OrderRequest, Quote, Side
 from app.data.base import MarketDataProvider
 from app.main import app
@@ -114,7 +115,7 @@ def test_breakeven_and_trail_only_move_toward_profit():
         b[1] >= a[1] for a, b in zip(trail.stop_path, trail.stop_path[1:]))  # the lower swing never lowers the stop
 
 
-# ---------- paper broker: R results and loss limits ----------
+# ---------- risk gate (any broker): R results and loss limits ----------
 
 class _Feed(MarketDataProvider):
     def __init__(self):
@@ -127,13 +128,13 @@ class _Feed(MarketDataProvider):
         return Quote(symbol=symbol, ltp=self.px, change=0, change_pct=0, ts=T0)
 
 
-def test_paper_broker_records_r_and_blocks_new_buys_at_the_daily_limit():
+def test_gate_records_r_and_blocks_new_buys_at_the_daily_limit():
     feed = _Feed()
     now = [datetime(2026, 12, 15, 5, 0, tzinfo=timezone.utc)]  # Tuesday 10:30 IST
-    b = PaperBroker(feed, 1_000_000, clock=lambda: now[0])
+    b = RiskGate(DemoBroker(feed, 1_000_000), feed, clock=lambda: now[0])
     for _ in range(3):  # three 1R losers: buy 100 at 100 with stop 98 → ₹200 risk; sell at 98
         feed.px = 100
-        o = b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=100, stop_price=98))
+        o = b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=100, stop_price=98, target_price=106))
         assert o.status == "FILLED"
         feed.px = 98
         s = b.place_order(OrderRequest(symbol="X", side=Side.SELL, quantity=100))
@@ -141,18 +142,24 @@ def test_paper_broker_records_r_and_blocks_new_buys_at_the_daily_limit():
     st = b.risk_status()
     assert st.day_r == -3 and st.blocked
     feed.px = 100
-    assert b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=1, stop_price=98)).status == "REJECTED"
+    assert b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=1, stop_price=98, target_price=106)).status == "REJECTED"
     now[0] += timedelta(days=1)  # next day: day limit clears, week is at -3R of -6R
     st = b.risk_status()
     assert not st.blocked and st.week_r == -3
-    assert b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=1, stop_price=98)).status == "FILLED"
+    assert b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=1, stop_price=98, target_price=106)).status == "FILLED"
 
 
-def test_paper_stop_can_rise_never_widen_and_buy_stop_must_be_below():
+def test_gate_order_rules_and_stop_never_widens():
     feed = _Feed()
-    b = PaperBroker(feed, 1_000_000)
-    assert b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=10, stop_price=101)).status == "REJECTED"
-    b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=10, stop_price=95))
+    b = RiskGate(DemoBroker(feed, 1_000_000), feed)
+    buy = lambda **k: b.place_order(OrderRequest(symbol="X", side=Side.BUY, **k))
+    assert "stop is required" in buy(quantity=10).message
+    assert buy(quantity=10, stop_price=101, target_price=110).status == "REJECTED"  # stop above entry
+    assert "target" in buy(quantity=10, stop_price=95).message  # target not locked
+    big = buy(quantity=3000, stop_price=95, target_price=110)  # ₹15,000 risk > 1R ₹10,000
+    assert big.status == "REJECTED" and "2,000 shares or fewer" in big.message
+    assert "max position" in buy(quantity=6000, stop_price=99, target_price=110).message  # ₹6 lakh > 50% cap
+    assert buy(quantity=10, stop_price=95, target_price=110).status == "FILLED"
     assert b.set_stop("X", 97).stop == 97
     with pytest.raises(ValueError):
         b.set_stop("X", 96)
@@ -161,7 +168,7 @@ def test_paper_stop_can_rise_never_widen_and_buy_stop_must_be_below():
 # ---------- API ----------
 
 def test_risk_api_plan_tools_account():
-    client.post("/api/paper/reset")
+    client.post("/api/broker/reset")
     plan = client.post("/api/risk/plan", json={"entry": 6400, "stop": 6320, "target": 6640, "invalidation": 6330,
                                                "equity": 1_000_000, "params": {"max_position_pct": 100}}).json()
     assert plan["size"]["shares"] == 125 and plan["target_r"] == 3 and plan["ready"] and len(plan["checklist"]) == 5
@@ -172,4 +179,4 @@ def test_risk_api_plan_tools_account():
     acc = client.post("/api/risk/account", json={"symbol": "INFY", "interval": "1d", "risk": {"management": 2}}).json()
     assert acc["management"] == "trail below swings" and all(x["shares"] >= 0 for x in acc["trades"])
     assert {p["name"] for p in client.get("/api/risk/params").json()} >= {"risk_pct", "daily_limit_r", "weekly_limit_r"}
-    assert client.get("/api/paper/risk").json()["status"]["blocked"] is False
+    assert client.get("/api/broker/risk").json()["status"]["blocked"] is False

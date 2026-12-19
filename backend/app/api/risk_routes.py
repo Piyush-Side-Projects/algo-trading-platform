@@ -1,12 +1,12 @@
-"""Risk management endpoints (video 20). Calculators, the pre-trade plan, paper loss limits, and
-analysis setups replayed in R with compounding 1R. Paper only: nothing here can place a live order."""
+"""Risk management endpoints (video 20): calculators, the pre-trade plan, the risk gate's loss limits and
+stop moves, and analysis setups replayed in R with compounding 1R. No live orders are wired yet."""
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.analysis.pipeline import AnalysisRequest
 from app.api import deps
 from app.api.routes import _specs, analysis
-from app.broker import Broker
+from app.risk.gate import RiskGate
 from app.data import MarketDataProvider
 from app.core.models import Position
 from app.risk.rules import (MANAGEMENT, ChecklistItem, Expectancy, LossStatus, RiskParams, RStep, SizeResult, StopResult,
@@ -33,8 +33,8 @@ class PlanRequest(BaseModel):
     sweep_extreme: float | None = Field(None, description="Wick of the liquidity sweep, if there was one.")
     avg_range: float | None = Field(None, description="Average candle range, for the too-tight / fixed-distance checks.")
     previous_stop: float | None = Field(None, description="The stop before a move, to catch widening.")
-    equity: float | None = Field(None, description="Account equity in INR; default = paper account equity.")
-    available_cash: float | None = Field(None, description="Cash for the trade; default = paper account cash.")
+    equity: float | None = Field(None, description="Account equity in INR; default = broker account equity.")
+    available_cash: float | None = Field(None, description="Cash for the trade; default = broker account cash.")
     lot_size: int = Field(1, ge=1)
     params: RiskParams | None = None
 
@@ -50,8 +50,8 @@ class PlanResult(BaseModel):
 
 
 @router.post("/risk/plan", response_model=PlanResult)
-def plan(req: PlanRequest, b: Broker = Depends(deps.broker)):
-    p = req.params or b.risk
+def plan(req: PlanRequest, b: RiskGate = Depends(deps.broker)):
+    p = req.params or b.params
     f = b.funds()
     equity = req.equity if req.equity is not None else f.equity
     cash = req.available_cash if req.available_cash is not None else (f.cash if req.equity is None else equity)
@@ -96,30 +96,30 @@ def tools(req: ToolsRequest):
                        recovery=rec, expectancy=expectancy(req.win_rate, req.win_r, req.loss_r, req.trades, req.risk_pct))
 
 
-# ---------- paper loss limits and stops ----------
+# ---------- risk gate: loss limits and stops ----------
 
-class PaperRisk(BaseModel):
+class GateRisk(BaseModel):
     params: RiskParams
     status: LossStatus
 
 
-@router.get("/paper/risk", response_model=PaperRisk)
-def paper_risk(b: Broker = Depends(deps.broker)):
-    return PaperRisk(params=b.risk, status=b.risk_status())
+@router.get("/broker/risk", response_model=GateRisk)
+def gate_risk(b: RiskGate = Depends(deps.broker)):
+    return GateRisk(params=b.params, status=b.risk_status())
 
 
-@router.put("/paper/risk", response_model=PaperRisk)
-def set_paper_risk(p: RiskParams, b: Broker = Depends(deps.broker)):
-    b.risk = p
-    return PaperRisk(params=b.risk, status=b.risk_status())
+@router.put("/broker/risk", response_model=GateRisk)
+def set_gate_risk(p: RiskParams, b: RiskGate = Depends(deps.broker)):
+    b.params = p
+    return GateRisk(params=b.params, status=b.risk_status())
 
 
 class StopMove(BaseModel):
     stop: float = Field(gt=0)
 
 
-@router.put("/paper/positions/{symbol}/stop", response_model=Position)
-def move_stop(symbol: str, req: StopMove, b: Broker = Depends(deps.broker)):
+@router.put("/broker/positions/{symbol}/stop", response_model=Position)
+def move_stop(symbol: str, req: StopMove, b: RiskGate = Depends(deps.broker)):
     try:
         return b.set_stop(symbol.upper(), req.stop)
     except KeyError:

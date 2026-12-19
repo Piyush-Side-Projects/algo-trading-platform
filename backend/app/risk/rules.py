@@ -9,7 +9,7 @@
   buffer), never from a money amount. A stop inside structure, a stop far past it (a fixed distance), a stop
   too tight for normal noise and a widened stop are flagged or rejected.
 * Drawdown / recovery / expectancy calculators, breakeven-or-trail trade management, and day / week loss
-  limits in R (the paper broker refuses new buys once one is hit). Analysis and paper trading only.
+  limits in R (the risk gate, app/risk/gate.py, refuses new buys once one is hit). No live orders are wired yet.
 """
 from __future__ import annotations
 

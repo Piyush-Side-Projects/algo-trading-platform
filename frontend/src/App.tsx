@@ -5,10 +5,10 @@ import Dashboard from "./pages/Dashboard";
 import Analysis from "./pages/Analysis";
 import Mtf from "./pages/Mtf";
 import Backtest from "./pages/Backtest";
-import PaperTrading from "./pages/PaperTrading";
+import Orders from "./pages/Orders";
 import Risk from "./pages/Risk";
 
-const TABS = { dashboard: "Market", analysis: "Chart analysis", mtf: "Multi-timeframe", backtest: "Backtest", risk: "Risk", paper: "Paper trading" } as const;
+const TABS = { dashboard: "Market", analysis: "Chart analysis", mtf: "Multi-timeframe", backtest: "Backtest", risk: "Risk", orders: "Orders" } as const;
 type Tab = keyof typeof TABS;
 
 export default function App() {
@@ -33,7 +33,7 @@ export default function App() {
           {down ? <span className="badge down">Backend offline</span>
             : health && <>
               <span className="badge">data: {health.data_provider}</span>
-              <span className={`badge ${health.live_trading ? "down" : "up"}`}>{health.live_trading ? "LIVE" : "PAPER ONLY"}</span>
+              <span className={`badge ${health.live_trading ? "down" : "up"}`}>{health.live_trading ? "LIVE" : "NO LIVE ORDERS"}</span>
             </>}
         </div>
       </header>
@@ -44,7 +44,7 @@ export default function App() {
         {tab === "mtf" && <Mtf />}
         {tab === "backtest" && <Backtest />}
         {tab === "risk" && <Risk />}
-        {tab === "paper" && <PaperTrading />}
+        {tab === "orders" && <Orders />}
       </main>
     </div>
   );
