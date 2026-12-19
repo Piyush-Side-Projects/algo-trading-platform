@@ -38,6 +38,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from app.analysis.volume import VolumeTag
 from app.core.models import Candle
 
 MAX_STRENGTH = 100  # cap for the significance count
@@ -150,6 +151,7 @@ class StructureEvent(BaseModel):
     # ---- Higher-timeframe alignment (both kinds), filled in by the API when an HTF is used.
     htf_trend: str | None = None
     htf_alignment: str | None = None  # "aligned" | "against" | "htf_ranging"
+    volume: VolumeTag | None = None  # video 14: confirms / questions / neutral
 
 
 class Pullback(BaseModel):

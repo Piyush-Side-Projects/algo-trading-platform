@@ -604,3 +604,94 @@ def test_analysis_api_fvgs():
     assert all(g["size_ratio"] >= 0.5 and g["bottom"] < g["top"] for g in r["fvgs"])
     specs = client.get("/api/analysis/params").json()
     assert {p["name"] for p in specs["fvg"]} >= {"min_size_ratio", "displacement_ratio", "min_timeframe_minutes"}
+
+
+# ---------- volume (video 14) ----------
+
+from app.analysis.volume import (VolumeParams, analyze_volume, classify_candles, tag_event, tag_fvg, tag_sweep,
+                                 volume_profile)
+
+
+def with_volume(cs, vols):
+    return [c.model_copy(update={"volume": v}) for c, v in zip(cs, vols)]
+
+
+def test_four_price_volume_combinations_in_uptrend():
+    cs = with_volume(from_closes([100, 101, 102, 103, 104, 106, 107, 106]), [1000, 1000, 1000, 1000, 1000, 2000, 500, 500])
+    p = VolumeParams(lookback=4)
+    v = classify_candles(cs, ["bullish"] * len(cs), p)
+    assert (v[5].combo, v[5].signal, v[5].alignment) == ("up_up", "continuation", "aligned")
+    assert (v[6].combo, v[6].signal, v[6].alignment) == ("up_down", "exhaustion_warning", "diverging")
+    assert (v[7].combo, v[7].signal, v[7].alignment) == ("down_down", "healthy_pullback", "aligned")
+    assert v[3].combo is None and v[3].level == "average"  # volume at the average: no read
+
+
+def test_combinations_mirror_in_downtrend_and_ranging_has_no_trend_label():
+    cs = with_volume(from_closes([110, 109, 108, 107, 106, 104, 105]), [1000] * 5 + [2000, 400])
+    p = VolumeParams(lookback=4)
+    v = classify_candles(cs, ["bearish"] * len(cs), p)
+    assert (v[5].combo, v[5].signal) == ("down_up", "continuation")
+    assert (v[6].combo, v[6].signal) == ("up_down", "healthy_pullback")
+    r = classify_candles(cs, ["ranging"] * len(cs), p)
+    assert r[5].combo == "down_up" and r[5].signal is None and r[5].alignment is None
+
+
+def test_key_candle_tags_confirm_or_question():
+    cs = strong_choch_candles()
+    s = analyze_structure(cs, 2, 2)
+    ev = s.events[-1]
+    p = VolumeParams(lookback=10)
+    hi = with_volume(cs, [1000] * ev.index + [3000] + [1000] * (len(cs) - ev.index - 1))
+    lo = with_volume(cs, [1000] * ev.index + [300] + [1000] * (len(cs) - ev.index - 1))
+    assert tag_event(hi, ev, p).verdict == "confirms"
+    assert tag_event(lo, ev, p).verdict == "questions"
+    assert tag_event(with_volume(cs, [1000] * len(cs)), ev, p).verdict == "neutral"
+
+
+def test_sweep_volume_needs_very_high_volume_and_recovery():
+    cs = ladder(EQH, 17, (107, 111, 106.5, 107.5))
+    sw = analyze_liquidity(cs, find_swings(cs, 2), LiquidityParams()).sweeps[0]
+    p = VolumeParams(lookback=10)
+    vols = lambda v: [1000] * 17 + [v] + [1000] * (len(cs) - 18)
+    assert tag_sweep(with_volume(cs, vols(2000)), sw, p).verdict == "confirms"
+    assert tag_sweep(with_volume(cs, vols(1300)), sw, p).verdict == "neutral"  # high but not 'very high'
+    assert tag_sweep(with_volume(cs, vols(500)), sw, p).verdict == "questions"
+    assert tag_sweep(with_volume(cs, vols(2000)), sw.model_copy(update={"status": "broke_through"}), p).verdict == "questions"
+
+
+def test_fvg_displacement_volume_tag():
+    cs = from_closes([100, 100.5, 100, 100.5, 100, 100.5, 100, 100.5, 100, 100.5, 100, 106, 106.5, 107])
+    g = find_fvgs(cs)[0]
+    vols = [1000] * len(cs); vols[g.index] = 2500
+    assert tag_fvg(with_volume(cs, vols), g, VolumeParams(lookback=10)).verdict == "confirms"
+
+
+def test_volume_profile_nodes_and_range():
+    # 10 candles trading 100-102 (heavy), then one fast candle through 102-110 (thin).
+    cs = [C(i, 101, 102, 100, 101) for i in range(10)] + [C(10, 102, 110, 102, 110)]
+    prof = volume_profile(cs, VolumeParams(profile_bins=10))
+    assert prof.rows[0].node == "hvn" and prof.rows[-1].node == "lvn"
+    assert 100 <= prof.poc <= 102
+    assert abs(sum(r.volume for r in prof.rows) - 11000) < 1
+    part = volume_profile(cs, VolumeParams(profile_bins=10), start=10, end=10)
+    assert part.rows[0].low == 102 and part.start_index == 10
+
+
+def test_volume_summary_and_no_standalone_signals():
+    cs = strong_choch_candles()
+    s = analyze_structure(cs, 2, 2)
+    r = analyze_volume(cs, s.events, [], [], s.trend_by_bar, s.trend)
+    assert len(r.key_candles) == len(s.events)  # one read per structural candle, nothing extra
+    assert all(e.volume is not None for e in s.events)
+    assert r.summary.key.index == s.events[-1].index and len(r.summary.steps) == 3
+    empty = analyze_volume(cs, [], [], [], s.trend_by_bar, s.trend)
+    assert empty.key_candles == [] and empty.summary.overall == "no_key_candle"
+
+
+def test_analysis_api_volume():
+    r = client.post("/api/analysis", json={"symbol": "TCS", "volume": {"profile_bins": 30}}).json()
+    v = r["volume"]
+    assert len(v["profile"]["rows"]) == 30 and len(v["candles"]) == len(r["candles"])
+    assert all(e["volume"]["verdict"] in ("confirms", "questions", "neutral") for e in r["external"]["events"])
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["volume"]} >= {"lookback", "high_ratio", "low_ratio", "hvn_ratio", "lvn_ratio"}

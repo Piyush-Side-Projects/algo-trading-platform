@@ -44,6 +44,7 @@ export interface StructureEvent {
   retest_status: BosRetest | null;
   // higher-timeframe alignment (both kinds)
   htf_trend: Trend | null; htf_alignment: "aligned" | "against" | "htf_ranging" | null;
+  volume: VolumeTag | null; // video 14
 }
 export type BosRetest = "awaiting" | "retest_held" | "failed" | "no_retest";
 export type ChochStrength = "strong" | "weak" | "sweep" | "pending";
@@ -60,6 +61,7 @@ export interface AnalysisResult {
   symbol: string; interval: string; candles: Candle[]; candle_analysis: CandleAnalysis[];
   external: StructureResult; internal: StructureResult; realignments: Alignment[];
   htf_interval: string | null; htf_trend: Trend | null; liquidity: LiquidityResult; order_blocks: OrderBlock[]; fvgs: Fvg[];
+  volume: VolumeResult;
 }
 export interface Fvg {
   id: number; direction: Direction; index: number; ts: string; start_ts: string; known_index: number; bottom: number; top: number;
@@ -67,6 +69,7 @@ export interface Fvg {
   status: "fresh" | "entered" | "partial" | "mitigated" | "invalidated"; touch_index: number | null; depth: number | null;
   reaction: "close_away" | "engulfing" | null; reaction_index: number | null; invalidated_index: number | null;
   htf_trend: Trend | null; htf_alignment: "aligned" | "against" | "htf_ranging" | null; ob_id: number | null;
+  volume: VolumeTag | null;
 }
 export interface OrderBlock {
   id: number; direction: Direction; index: number; ts: string; high: number; low: number; displacement_end: number;
@@ -85,8 +88,25 @@ export interface Pool {
 export interface Sweep {
   index: number; ts: string; side: PoolSide; direction: Direction; pool_id: number; pool_kind: "swing" | "equal"; level: number;
   extreme: number; wick_pct: number; close_location: number; touches: number; status: "pending" | "held" | "broke_through";
-  resolved_index: number | null; note: string;
+  resolved_index: number | null; note: string; volume: VolumeTag | null;
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[] }
+
+// ---- Volume (video 14): confirms or questions structure, never a standalone signal ----
+export type VolumeLevel = "high" | "average" | "low";
+export interface VolumeTag { index: number; ratio: number; level: VolumeLevel; verdict: "confirms" | "questions" | "neutral"; note: string }
+export interface CandleVolume {
+  index: number; ratio: number; level: VolumeLevel; price: "up" | "down" | "flat";
+  combo: "up_up" | "up_down" | "down_up" | "down_down" | null;
+  signal: "continuation" | "exhaustion_warning" | "healthy_pullback" | "counter_trend_conviction" | null;
+  alignment: "aligned" | "diverging" | null; note: string;
+}
+export interface ProfileRow { low: number; high: number; volume: number; node: "hvn" | "lvn" | "normal" }
+export interface VolumeProfile { start_index: number; end_index: number; rows: ProfileRow[]; poc: number | null }
+export interface KeyCandle { index: number; ts: string; kind: "BOS" | "CHoCH" | "sweep" | "FVG"; direction: Direction; tag: VolumeTag }
+export interface VolumeSummary {
+  trend: Trend; key: KeyCandle | null; steps: string[]; overall: "aligned" | "diverging" | "mixed" | "neutral" | "no_key_candle"; recent_warnings: number;
+}
+export interface VolumeResult { candles: CandleVolume[]; profile: VolumeProfile; key_candles: KeyCandle[]; summary: VolumeSummary }

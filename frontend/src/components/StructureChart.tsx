@@ -6,7 +6,8 @@ import {
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import { ZonesPrimitive, type Zone } from "./zones";
-import type { AnalysisResult, BosRetest, Fvg, OrderBlock, Pool, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
+import { ProfilePrimitive, type ProfileSettings } from "./profile";
+import type { VolumeTag, AnalysisResult, BosRetest, Fvg, OrderBlock, Pool, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
 
 export interface Layers {
   externalSwings: boolean;
@@ -30,6 +31,8 @@ export interface Layers {
   usedFvgs: boolean; // invalidated gaps
   weakFvgs: boolean; // gaps below the strong score
   confluence: boolean; // highlight OB + FVG overlap
+  volumeProfile: boolean; // video 14: horizontal volume-at-price for the candles on screen
+  volumeTags: boolean; // vol✓ / vol? on BOS, CHoCH, sweep and FVG labels
 }
 
 export const FVG_STATUS_TEXT: Record<Fvg["status"], string> = {
@@ -55,6 +58,9 @@ export const CONFIRMATION_TEXT: Record<ChochConfirmation, string> = {
 export const RETEST_TEXT: Record<BosRetest, string> = {
   awaiting: "awaiting retest", retest_held: "retest held", failed: "failed (closed back through)", no_retest: "ran without a retest",
 };
+
+// Video 14: volume only confirms (vol✓) or questions (vol?) a structural candle; average volume adds nothing.
+export const volMark = (v: VolumeTag | null | undefined) => (!v ? "" : v.verdict === "confirms" ? " vol✓" : v.verdict === "questions" ? " vol?" : "");
 
 function eventTag(e: StructureEvent, internal: boolean) {
   const base = `${internal ? "i" : ""}${e.kind}`;
@@ -91,7 +97,7 @@ export const toTime = (ts: string) => (Math.floor(Date.parse(ts) / 1000) + IST_O
 const bullishPattern = (p: Pattern) => p.startsWith("bullish") || p === "hammer";
 const bearishPattern = (p: Pattern) => p.startsWith("bearish") || p === "inverted_hammer";
 
-function structureMarkers(s: StructureResult, swings: boolean, events: boolean, internal: boolean, minLevel: SwingLevel): SeriesMarker<Time>[] {
+function structureMarkers(s: StructureResult, swings: boolean, events: boolean, internal: boolean, minLevel: SwingLevel, vol = false): SeriesMarker<Time>[] {
   const out: SeriesMarker<Time>[] = [];
   if (swings) {
     for (const sw of visibleSwings(s, minLevel)) {
@@ -106,7 +112,7 @@ function structureMarkers(s: StructureResult, swings: boolean, events: boolean, 
   }
   if (events) {
     for (const e of s.events) {
-      const tag = eventTag(e, internal);
+      const tag = eventTag(e, internal) + (vol && !internal ? volMark(e.volume) : "");
       out.push({
         time: toTime(e.ts), position: e.direction === "bullish" ? "aboveBar" : "belowBar",
         shape: e.direction === "bullish" ? "arrowUp" : "arrowDown",
@@ -125,9 +131,10 @@ interface Props {
   onSelect: (index: number) => void;
   onVisibleRange?: (from: number, to: number) => void; // candle indexes on screen
   height?: number;
+  profile?: ProfileSettings;
 }
 
-export default function StructureChart({ data, layers, selected, onHover, onSelect, onVisibleRange, height = 520 }: Props) {
+export default function StructureChart({ data, layers, selected, onHover, onSelect, onVisibleRange, height = 520, profile }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -136,6 +143,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
   const lines = useRef<ISeriesApi<"Line">[]>([]);
   const priceLines = useRef<IPriceLine[]>([]);
   const zones = useRef<ZonesPrimitive | null>(null);
+  const prof = useRef<ProfilePrimitive | null>(null);
   const indexByTime = useRef(new Map<number, number>());
   const handlers = useRef({ onHover, onSelect, onVisibleRange });
   handlers.current = { onHover, onSelect, onVisibleRange };
@@ -158,6 +166,8 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     markers.current = createSeriesMarkers(candles.current, []);
     zones.current = new ZonesPrimitive();
     candles.current.attachPrimitive(zones.current);
+    prof.current = new ProfilePrimitive();
+    candles.current.attachPrimitive(prof.current);
     const idx = (t: Time | undefined) => (t === undefined ? null : indexByTime.current.get(t as number) ?? null);
     c.subscribeCrosshairMove((p) => handlers.current.onHover(idx(p.time)));
     c.subscribeClick((p) => { const i = idx(p.time); if (i !== null) handlers.current.onSelect(i); });
@@ -172,13 +182,18 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
   useEffect(() => {
     indexByTime.current = new Map(data.candles.map((k, i) => [toTime(k.ts) as number, i]));
     candles.current!.setData(data.candles.map((k) => ({ time: toTime(k.ts), open: k.open, high: k.high, low: k.low, close: k.close })));
-    volume.current!.setData(data.candles.map((k) => ({
-      time: toTime(k.ts), value: k.volume, color: k.close >= k.open ? "rgba(34,197,94,.35)" : "rgba(239,68,68,.35)",
+    volume.current!.setData(data.candles.map((k, i) => ({
+      // Video 14: brighter bars = volume above the recent average, faint = below it.
+      time: toTime(k.ts), value: k.volume,
+      color: `rgba(${k.close >= k.open ? "34,197,94" : "239,68,68"},${({ high: 0.75, average: 0.35, low: 0.15 })[data.volume.candles[i]?.level ?? "average"]})`,
     })));
     chart.current!.timeScale().fitContent();
   }, [data]);
 
   useEffect(() => { volume.current!.applyOptions({ visible: layers.volume }); }, [layers.volume]);
+  useEffect(() => {
+    prof.current!.set(data.candles, profile ?? { bins: 24, hvn: 1.5, lvn: 0.5 }, layers.volumeProfile);
+  }, [data, profile, layers.volumeProfile]);
   useEffect(() => { chart.current!.applyOptions({ timeScale: { timeVisible: data.interval !== "1d" } }); }, [data.interval]);
 
   // Markings: markers + one short line per BOS/CHoCH from the broken swing to the breaking candle.
@@ -190,7 +205,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     priceLines.current = [];
 
     const m: SeriesMarker<Time>[] = [
-      ...structureMarkers(data.external, layers.externalSwings, layers.externalEvents, false, layers.minLevel),
+      ...structureMarkers(data.external, layers.externalSwings, layers.externalEvents, false, layers.minLevel, layers.volumeTags),
       ...structureMarkers(data.internal, layers.internalSwings, layers.internalEvents, true, "minor"),
     ];
     for (const a of data.candle_analysis) {
@@ -232,7 +247,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         m.push({
           time: toTime(sw.ts), position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown",
           color: sw.side === "buy_side" ? BSL : SSL, size: 1,
-          text: `${tag}${sw.status === "held" ? " ✓" : sw.status === "broke_through" ? " ✗" : " …"}`,
+          text: `${tag}${sw.status === "held" ? " ✓" : sw.status === "broke_through" ? " ✗" : " …"}${layers.volumeTags ? volMark(sw.volume) : ""}`,
         });
       }
     }
@@ -304,7 +319,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
       z.push({
         from: toTime(g.start_ts), to: toTime(data.candles[end].ts), top: g.top, bottom: g.bottom, fill: color,
         border: g.status === "invalidated" ? "rgba(139,149,167,.5)" : bull ? "rgba(56,189,248,.7)" : "rgba(251,146,60,.7)",
-        label: `FVG${bull ? "+" : "−"} ${g.strength_score}/4${g.status === "partial" ? " ↓" : g.status === "mitigated" ? " ✓" : ""}`,
+        label: `FVG${bull ? "+" : "−"} ${g.strength_score}/4${g.status === "partial" ? " ↓" : g.status === "mitigated" ? " ✓" : ""}${layers.volumeTags ? volMark(g.volume) : ""}`,
       });
     }
     if (layers.confluence) {

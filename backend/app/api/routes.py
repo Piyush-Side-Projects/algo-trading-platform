@@ -7,6 +7,7 @@ from app.analysis import (CandleAnalysis, CandleParams, StructureParams, Structu
                           analyze_candles, analyze_structure, internal_realignments)
 from app.analysis.liquidity import LiquidityParams, LiquidityResult, analyze_liquidity
 from app.analysis.fvg import Fvg, FvgParams, analyze_fvgs
+from app.analysis.volume import VolumeParams, VolumeResult, analyze_volume
 from app.analysis.orderblocks import OrderBlock, OrderBlockParams, analyze_order_blocks
 from app.analysis.resample import HTF_FOR, htf_candles
 from app.analysis.structure import Alignment, BosParams, ChochParams, annotate_htf, htf_lookup
@@ -127,13 +128,14 @@ class AnalysisParams(BaseModel):
     liquidity: list[ParamSpec]
     order_blocks: list[ParamSpec]
     fvg: list[ParamSpec]
+    volume: list[ParamSpec]
 
 
 @router.get("/analysis/params", response_model=AnalysisParams)
 def analysis_params():
     """Every tunable threshold with its default, so the UI can build the settings form."""
     return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams), liquidity=_specs(LiquidityParams),
-                          order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams))
+                          order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams), volume=_specs(VolumeParams))
 
 
 class AnalysisRequest(BaseModel):
@@ -147,6 +149,7 @@ class AnalysisRequest(BaseModel):
     liquidity: LiquidityParams = LiquidityParams()
     order_blocks: OrderBlockParams = OrderBlockParams()
     fvg: FvgParams = FvgParams()
+    volume: VolumeParams = VolumeParams()
     htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
 
 
@@ -163,6 +166,7 @@ class AnalysisResult(BaseModel):
     liquidity: LiquidityResult
     order_blocks: list[OrderBlock]
     fvgs: list[Fvg]
+    volume: VolumeResult
 
 
 @router.post("/analysis", response_model=AnalysisResult)
@@ -194,8 +198,10 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
     fvgs = analyze_fvgs(candles, req.interval, external.events, external.trend_by_bar, req.fvg, trend_at)
     order_blocks = analyze_order_blocks(candles, external.swings, external.events, liquidity.sweeps,
                                         external.trend_by_bar, req.order_blocks, trend_at, fvgs)
+    volume = analyze_volume(candles, external.events, liquidity.sweeps, fvgs, external.trend_by_bar,
+                            external.trend, req.volume)
     return AnalysisResult(symbol=req.symbol.upper(), interval=req.interval, candles=candles,
                           candle_analysis=analyze_candles(candles, req.candle), external=external,
                           internal=internal, realignments=internal_realignments(external, internal),
                           htf_interval=htf, htf_trend=htf_trend,
-                          liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs)
+                          liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs, volume=volume)

@@ -31,6 +31,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.analysis.structure import Swing
+from app.analysis.volume import VolumeTag
 from app.core.models import Candle
 
 
@@ -94,6 +95,7 @@ class Sweep(BaseModel):
     status: str  # "pending" | "held" | "broke_through"
     resolved_index: int | None = None
     note: str
+    volume: VolumeTag | None = None  # video 14
 
 
 class RoundLevel(BaseModel):

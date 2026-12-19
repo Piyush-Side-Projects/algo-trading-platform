@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from app.analysis.candles import Pattern, engulfing
 from app.analysis.structure import QualityCheck, StructureEvent, alignment, avg_range
+from app.analysis.volume import VolumeTag
 from app.core.models import Candle
 
 INTERVAL_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "1h": 60, "4h": 240, "1d": 1440, "1w": 10080}
@@ -65,6 +66,7 @@ class Fvg(BaseModel):
     htf_trend: str | None = None
     htf_alignment: str | None = None
     ob_id: int | None = None  # order block it overlaps (confluence)
+    volume: VolumeTag | None = None  # video 14: displacement volume read
 
 
 def find_fvgs(candles: list[Candle], p: FvgParams | None = None) -> list[Fvg]:

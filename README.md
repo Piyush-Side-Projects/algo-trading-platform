@@ -101,6 +101,22 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
 
+### Volume (video 14)
+
+Code: `app/analysis/volume.py`. Volume measures participation, not direction or who traded, so it **never creates a signal on its own**. It only confirms or questions what the structure already shows.
+
+| Read | Rule |
+| --- | --- |
+| Per candle | Price up/down = close vs previous close. Volume up = at least `high_ratio` (1.2) x the average of the last `lookback` (20) candles; volume down = at most `low_ratio` (0.8) x; in between = no read. |
+| Four combinations | Uptrend, as in the video's table: up + volume up = continuation, up + volume down = exhaustion warning, down + volume up = counter-trend conviction, down + volume down = healthy pullback. Downtrend: mirrored. Ranging: only the conviction read, no pullback or exhaustion label. Each is marked aligned or diverging with structure. |
+| BOS / CHoCH | Expanding volume on the break candle = confirms (stronger defence on a retest); low volume = questions (thin participation). The BOS/CHoCH strength check keeps its own volume setting under CHoCH. |
+| Sweep | Volume at least `sweep_ratio` (1.5) x average plus a recovery = confirms (liquidity absorbed). Low volume, or price breaking through afterwards = questions. |
+| FVG | High-volume displacement candle = confirms (stronger imbalance); low volume = questions. |
+| Volume profile | Volume per price row for the candles on screen (`profile_bins` 24). Rows at least `hvn_ratio` (1.5) x the average row are high-volume nodes (price tends to slow down); rows at most `lvn_ratio` (0.5) x are low-volume nodes (price tends to move fast). POC = busiest row. **Approximated from candle data:** each candle's volume is spread evenly over its high-low range, because we have no tick or order-book data. |
+| 3-step summary | For the latest key candle (BOS, CHoCH, sweep or FVG): 1) its volume, 2) vs the average (expanding / declining), 3) aligned or diverging with structure, plus the count of recent exhaustion warnings. |
+
+On the chart: brighter volume bars are above average and faint ones below; `vol✓` / `vol?` on BOS, CHoCH, sweep and FVG labels; the profile is drawn as horizontal bars on the right (gold = HVN, faint = LVN) and recomputes as you scroll.
+
 ### Fair value gaps (video 13)
 
 Code: `app/analysis/fvg.py`.
