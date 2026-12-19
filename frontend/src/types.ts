@@ -62,6 +62,7 @@ export interface AnalysisResult {
   external: StructureResult; internal: StructureResult; realignments: Alignment[];
   htf_interval: string | null; htf_trend: Trend | null; liquidity: LiquidityResult; order_blocks: OrderBlock[]; fvgs: Fvg[];
   volume: VolumeResult;
+  sessions: SessionResult;
 }
 export interface Fvg {
   id: number; direction: Direction; index: number; ts: string; start_ts: string; known_index: number; bottom: number; top: number;
@@ -92,7 +93,7 @@ export interface Sweep {
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[] }
 
 // ---- Volume (video 14): confirms or questions structure, never a standalone signal ----
 export type VolumeLevel = "high" | "average" | "low";
@@ -110,3 +111,18 @@ export interface VolumeSummary {
   trend: Trend; key: KeyCandle | null; steps: string[]; overall: "aligned" | "diverging" | "mixed" | "neutral" | "no_key_candle"; recent_warnings: number;
 }
 export interface VolumeResult { candles: CandleVolume[]; profile: VolumeProfile; key_candles: KeyCandle[]; summary: VolumeSummary }
+
+// ---- NSE sessions (video 15) ----
+export type SegmentKey = "opening" | "morning" | "lull" | "afternoon" | "closing";
+export interface Segment { key: SegmentKey; label: string; start: number; end: number; character: string; breakouts: boolean; range_sweeps: boolean }
+export interface DayRange { kind: "opening_range" | "prev_day"; day: string; high: number; low: number; start_index: number; known_index: number; end_index: number }
+export interface SweepSetup {
+  day: string; range_kind: "opening_range" | "prev_day"; side: "high" | "low"; direction: Direction; range_high: number; range_low: number;
+  sweep_index: number; sweep_ts: string; extreme: number; entry_index: number; entry_ts: string; entry: number; stop: number; target: number;
+  rr: number; next_target: number | null; next_rr: number | null; meets_rr: boolean; segment: SegmentKey; sweep_volume_ratio: number;
+  outcome: "target" | "stopped" | "end_of_day" | "open"; outcome_index: number | null; result_r: number | null; note: string;
+}
+export interface SessionResult {
+  available: boolean; note: string; segments: Segment[]; candle_segments: (SegmentKey | null)[]; ranges: DayRange[];
+  setups: SweepSetup[]; current: Segment | null;
+}

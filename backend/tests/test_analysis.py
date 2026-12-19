@@ -695,3 +695,80 @@ def test_analysis_api_volume():
     assert all(e["volume"]["verdict"] in ("confirms", "questions", "neutral") for e in r["external"]["events"])
     specs = client.get("/api/analysis/params").json()
     assert {p["name"] for p in specs["volume"]} >= {"lookback", "high_ratio", "low_ratio", "hvn_ratio", "lvn_ratio"}
+
+
+# ---------- sessions (video 15, NSE) ----------
+
+from app.analysis.sessions import IST, SessionParams, analyze_sessions, day_ranges, segment_of, segments
+from app.analysis.structure import Swing
+
+
+def day_bars(day, rows, step=5):
+    """rows of (o, h, l, c) as 5-minute bars from 9:15 IST on the given day (datetime.date)."""
+    start = datetime(day.year, day.month, day.day, 9, 15, tzinfo=IST)
+    return [Candle(ts=start + timedelta(minutes=step * k), open=o, high=h, low=l, close=c, volume=1000)
+            for k, (o, h, l, c) in enumerate(rows)]
+
+
+D1, D2 = datetime(2026, 12, 14).date(), datetime(2026, 12, 15).date()
+FLAT = (100, 100.5, 99.5, 100)
+
+
+def test_session_segments_in_ist():
+    segs = segments(SessionParams())
+    at = lambda h, m: segment_of(datetime(2026, 12, 15, h, m, tzinfo=IST), segs)
+    assert [at(9, 15), at(10, 20), at(12, 0), at(13, 45), at(15, 25), at(15, 30)] == ["opening", "morning", "lull", "afternoon", "closing", None]
+    lull = next(s for s in segs if s.key == "lull")
+    assert not lull.breakouts and not lull.range_sweeps
+    assert segment_of(datetime(2026, 12, 15, 6, 30, tzinfo=timezone.utc), segs) == "lull"  # 12:00 IST
+
+
+def test_opening_range_and_previous_day_range():
+    rows = [(100, 101, 99, 100), (100, 102, 99.5, 101), (101, 101.5, 98, 99)] + [FLAT] * 10
+    cs = day_bars(D1, [FLAT] * 5 + [(100, 104, 97, 100)]) + day_bars(D2, rows)
+    rs = day_ranges(cs, 5, SessionParams())
+    orr = [r for r in rs if r.kind == "opening_range" and r.day == D2][0]
+    assert (orr.high, orr.low, orr.known_index) == (102, 98, 9)  # first 15 min = three 5m bars
+    pd = [r for r in rs if r.kind == "prev_day"][0]
+    assert (pd.day, pd.high, pd.low) == (D2, 104, 97)
+    assert not [r for r in day_ranges(cs, 60, SessionParams()) if r.kind == "opening_range"]  # 1h too coarse
+
+
+def test_opening_range_sweep_setup_with_risk_reward():
+    rng = [(100, 101, 99, 100)] * 3  # opening range 99-101
+    after = [FLAT, (100, 101.2, 100, 101.1), (101.1, 101.15, 100.4, 100.6)] + [(100.6, 100.7, 99.5, 99.6), (99.6, 99.7, 98.8, 99)] + [FLAT] * 3
+    cs = day_bars(D2, rng + after)
+    r = analyze_sessions(cs, 5, [], SessionParams(use_prev_day=0))
+    s = r.setups[0]
+    assert (s.side, s.direction, s.sweep_index, s.entry_index, s.entry) == ("high", "bearish", 4, 5, 100.6)
+    assert s.extreme == 101.2 and abs(s.stop - 101.2 * 1.0005) < 0.01 and s.target == 99
+    assert abs(s.rr - (100.6 - 99) / (s.stop - 100.6)) < 0.01 and s.meets_rr
+    assert s.outcome == "target" and s.segment == "opening"
+
+
+def test_acceptance_beyond_range_is_not_a_sweep_and_window_ends():
+    rng = [(100, 101, 99, 100)] * 3
+    breakout = [(100, 102, 100, 101.8), (101.8, 103, 101.6, 102.8), (102.8, 104, 102.5, 103.5), (103.5, 104, 103, 103.8)]
+    assert analyze_sessions(day_bars(D2, rng + breakout), 5, [], SessionParams(use_prev_day=0)).setups == []
+    late = day_bars(D2, rng + [FLAT] * 40 + [(100, 101.8, 100, 100.5)] + [FLAT] * 3)  # sweep at 12:50, after setup_until
+    assert analyze_sessions(late, 5, [], SessionParams(use_prev_day=0)).setups == []
+    assert analyze_sessions(late, 5, [], SessionParams(use_prev_day=0, setup_until=1400)).setups
+
+
+def test_long_setup_next_structural_target_and_stop_out():
+    cs = day_bars(D1, [FLAT] * 4) + day_bars(D2, [FLAT, (100, 100.2, 99, 99.1), (99.1, 99.8, 99, 99.7), (99.7, 99.8, 98.5, 98.6)] + [FLAT] * 2)
+    swing = Swing(index=0, ts=cs[0].ts, kind="high", price=103, confirmed_index=1, strength=2, level="minor", move=1, move_pct=1)
+    r = analyze_sessions(cs, 5, [swing], SessionParams())
+    pd = [s for s in r.setups if s.range_kind == "prev_day"][0]
+    assert (pd.side, pd.direction, pd.target, pd.next_target) == ("low", "bullish", 100.5, 103)
+    assert pd.next_rr > pd.rr and pd.outcome == "stopped" and pd.result_r == -1
+
+
+def test_sessions_only_intraday_and_api():
+    assert not analyze_sessions(from_closes([1, 2, 3]), 1440, []).available
+    r = client.post("/api/analysis", json={"symbol": "TCS", "interval": "5m", "bars": 300, "sessions": {"opening_range_minutes": 30}}).json()["sessions"]
+    assert r["available"] and r["current"]["key"] in ("closing", "afternoon")
+    assert all(x["known_index"] > x["start_index"] for x in r["ranges"] if x["kind"] == "opening_range")
+    assert client.post("/api/analysis", json={"symbol": "TCS", "interval": "1d"}).json()["sessions"]["available"] is False
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["sessions"]} >= {"opening_range_minutes", "setup_until", "min_rr", "lull_start"}

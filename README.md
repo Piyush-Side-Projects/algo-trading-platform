@@ -101,6 +101,23 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
 
+### NSE trading sessions (video 15)
+
+Code: `app/analysis/sessions.py`. The video covers forex's Asian, London and New York sessions. Piyush asked for the Indian equity cash market, which has one session (9:15 to 15:30 IST, weekdays), so the ideas are mapped onto parts of that day. Intraday charts only; all times are bar start times in IST and all are editable.
+
+| Video idea | NSE adaptation (default) |
+| --- | --- |
+| Sessions differ in volume, volatility and behaviour | Segments: **opening** 9:15–10:15 (news reaction, whipsaws, wait for it to settle), **morning** 10:15–11:30 (direction forms), **midday lull** 11:30–13:30 (thin, ranging), **afternoon** 13:30–14:30 (Europe opens around 13:30 IST), **closing hour** 14:30–15:30. |
+| Two filter questions: which session, and does it suit my setup? | Each segment says whether it suits breakouts and range sweep entries: breakouts suit morning, afternoon and closing; sweep entries suit opening (once the range has formed) and morning. The lull suits neither. |
+| Asian range whose high/low trap stops | **Opening range** (`opening_range_minutes` 15, can be 30) and the **previous day's high/low** (`use_prev_day` 1). |
+| London-open Asian range sweep | After the range forms and before `setup_until` (11:30), price trades beyond the range high or low, then within `recovery_candles` (3) a candle closes back inside = **entry** at its close. If no candle closes back inside, it is a breakout, not a sweep. |
+| Stop beyond the sweep extreme | Stop `stop_buffer_pct` (0.05%) beyond the most extreme price of the sweep. |
+| Target opposite boundary or next structural level, 1:2 or better | Target = opposite range boundary; also the next confirmed external swing beyond it. R:R for both; `min_rr` (2.0) or better is flagged ✓. |
+
+Each setup also shows the session it fired in, the sweep candle's volume vs average (video 14), and a **hypothetical** outcome from the same day's later candles (target, stopped, or end of day; a candle that touches both counts as stopped). Nothing places an order.
+
+On 1h charts the bars are too coarse for a 15-minute opening range, so only previous-day ranges are used. Sample intraday data now follows NSE hours (weekdays 9:15–15:30 IST, no holiday calendar) with more volume and movement near the open and close.
+
 ### Volume (video 14)
 
 Code: `app/analysis/volume.py`. Volume measures participation, not direction or who traded, so it **never creates a signal on its own**. It only confirms or questions what the structure already shows.
@@ -264,4 +281,4 @@ TradingView's embeddable widgets are iframes that load TradingView's own data an
 
 ## Simulated data notes
 
-Prices are a deterministic mean-reverting random walk per symbol and interval, stable within a day. Intraday and daily series are generated independently, so they don't line up with each other.
+Prices are a deterministic mean-reverting random walk per symbol and interval, stable within a day. Intraday bars follow NSE hours (weekdays 9:15 to 15:30 IST; holidays are not modelled) with a U-shaped volume and volatility profile. Intraday and daily series are generated independently, so they don't line up with each other.

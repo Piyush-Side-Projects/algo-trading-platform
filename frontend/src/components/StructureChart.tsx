@@ -6,6 +6,7 @@ import {
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import { ZonesPrimitive, type Zone } from "./zones";
+import { BandsPrimitive, type Band } from "./bands";
 import { ProfilePrimitive, type ProfileSettings } from "./profile";
 import type { VolumeTag, AnalysisResult, BosRetest, Fvg, OrderBlock, Pool, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
 
@@ -33,6 +34,10 @@ export interface Layers {
   confluence: boolean; // highlight OB + FVG overlap
   volumeProfile: boolean; // video 14: horizontal volume-at-price for the candles on screen
   volumeTags: boolean; // vol✓ / vol? on BOS, CHoCH, sweep and FVG labels
+  sessions: boolean; // video 15: opening / lull / closing shading (intraday)
+  openingRange: boolean;
+  prevDay: boolean; // previous day high / low
+  sweepSetups: boolean; // range sweep setups with entry, stop and target
 }
 
 export const FVG_STATUS_TEXT: Record<Fvg["status"], string> = {
@@ -144,6 +149,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
   const priceLines = useRef<IPriceLine[]>([]);
   const zones = useRef<ZonesPrimitive | null>(null);
   const prof = useRef<ProfilePrimitive | null>(null);
+  const bands = useRef<BandsPrimitive | null>(null);
   const indexByTime = useRef(new Map<number, number>());
   const handlers = useRef({ onHover, onSelect, onVisibleRange });
   handlers.current = { onHover, onSelect, onVisibleRange };
@@ -166,6 +172,8 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     markers.current = createSeriesMarkers(candles.current, []);
     zones.current = new ZonesPrimitive();
     candles.current.attachPrimitive(zones.current);
+    bands.current = new BandsPrimitive();
+    candles.current.attachPrimitive(bands.current);
     prof.current = new ProfilePrimitive();
     candles.current.attachPrimitive(prof.current);
     const idx = (t: Time | undefined) => (t === undefined ? null : indexByTime.current.get(t as number) ?? null);
@@ -329,6 +337,49 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         const top = Math.max(o.high, ...gs.map((g) => g.top)), bottom = Math.min(o.low, ...gs.map((g) => g.bottom));
         z.push({ from: toTime(o.ts), to: toTime(data.candles[lastIdx].ts), top, bottom, fill: "rgba(250,204,21,0.06)",
           border: "rgba(250,204,21,.9)", label: "OB+FVG" });
+      }
+    }
+    // Video 15: NSE session ranges and range sweep setups (intraday only).
+    const ss = data.sessions;
+    const b: Band[] = [];
+    if (ss.available && layers.sessions) {
+      const segFill: Partial<Record<string, string>> = { opening: "rgba(245,158,11,.07)", lull: "rgba(148,163,184,.07)", closing: "rgba(167,139,250,.07)" };
+      const segLabel: Record<string, string> = { opening: "Open", lull: "Lull", closing: "Close", morning: "", afternoon: "" };
+      let run = 0;
+      for (let k = 1; k <= data.candles.length; k++) {
+        const key = ss.candle_segments[run];
+        const sameDay = k < data.candles.length && data.candles[k].ts.slice(0, 10) === data.candles[run].ts.slice(0, 10);
+        if (k < data.candles.length && ss.candle_segments[k] === key && sameDay) continue;
+        if (key && segFill[key]) b.push({ from: toTime(data.candles[run].ts), to: toTime(data.candles[k - 1].ts), fill: segFill[key]!, label: segLabel[key] });
+        run = k;
+      }
+    }
+    bands.current!.setBands(b);
+    if (ss.available) {
+      for (const r of ss.ranges) {
+        const from = toTime(data.candles[r.kind === "opening_range" ? r.start_index : r.start_index].ts), to = toTime(data.candles[r.end_index].ts);
+        if (r.kind === "opening_range" && layers.openingRange) {
+          z.push({ from, to: toTime(data.candles[r.known_index - 1].ts), top: r.high, bottom: r.low, fill: "rgba(245,158,11,.14)", border: "rgba(245,158,11,.8)", label: "OR" });
+          for (const [lvl, lab] of [[r.high, "ORH"], [r.low, "ORL"]] as const)
+            z.push({ from: toTime(data.candles[r.known_index].ts), to, top: lvl, bottom: lvl, fill: "transparent", border: "rgba(245,158,11,.6)", label: lab });
+        }
+        if (r.kind === "prev_day" && layers.prevDay) {
+          for (const [lvl, lab] of [[r.high, "PDH"], [r.low, "PDL"]] as const)
+            z.push({ from, to, top: lvl, bottom: lvl, fill: "transparent", border: "rgba(226,232,240,.55)", label: lab });
+        }
+      }
+      if (layers.sweepSetups) {
+        for (const st of ss.setups) {
+          const bull = st.direction === "bullish";
+          const end = toTime(data.candles[st.outcome_index ?? Math.min(st.entry_index + 12, lastIdx)].ts), start = toTime(st.entry_ts);
+          z.push({ from: start, to: end, top: Math.max(st.entry, st.stop), bottom: Math.min(st.entry, st.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
+          z.push({ from: start, to: end, top: Math.max(st.entry, st.target), bottom: Math.min(st.entry, st.target), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)",
+            label: `1:${st.rr.toFixed(1)}${st.meets_rr ? " ✓" : ""}` });
+          m.push({ time: toTime(st.sweep_ts), position: bull ? "belowBar" : "aboveBar", shape: "circle", color: "#f59e0b", size: 0.6,
+            text: `${st.range_kind === "opening_range" ? "OR" : "PD"}${st.side === "high" ? "H" : "L"} sweep` });
+          m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: bull ? UP : DOWN, size: 1,
+            text: `${bull ? "Long" : "Short"} ${({ target: "→ target", stopped: "→ stop", end_of_day: "→ EOD", open: "" })[st.outcome]}` });
+        }
       }
     }
     m.sort((a, b) => (a.time as number) - (b.time as number));

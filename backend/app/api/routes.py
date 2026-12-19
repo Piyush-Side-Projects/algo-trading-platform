@@ -6,8 +6,9 @@ from pydantic import BaseModel, Field
 from app.analysis import (CandleAnalysis, CandleParams, StructureParams, StructureResult,
                           analyze_candles, analyze_structure, internal_realignments)
 from app.analysis.liquidity import LiquidityParams, LiquidityResult, analyze_liquidity
-from app.analysis.fvg import Fvg, FvgParams, analyze_fvgs
+from app.analysis.fvg import INTERVAL_MINUTES, Fvg, FvgParams, analyze_fvgs
 from app.analysis.volume import VolumeParams, VolumeResult, analyze_volume
+from app.analysis.sessions import SessionParams, SessionResult, analyze_sessions
 from app.analysis.orderblocks import OrderBlock, OrderBlockParams, analyze_order_blocks
 from app.analysis.resample import HTF_FOR, htf_candles
 from app.analysis.structure import Alignment, BosParams, ChochParams, annotate_htf, htf_lookup
@@ -129,13 +130,14 @@ class AnalysisParams(BaseModel):
     order_blocks: list[ParamSpec]
     fvg: list[ParamSpec]
     volume: list[ParamSpec]
+    sessions: list[ParamSpec]
 
 
 @router.get("/analysis/params", response_model=AnalysisParams)
 def analysis_params():
     """Every tunable threshold with its default, so the UI can build the settings form."""
     return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams), liquidity=_specs(LiquidityParams),
-                          order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams), volume=_specs(VolumeParams))
+                          order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams), volume=_specs(VolumeParams), sessions=_specs(SessionParams))
 
 
 class AnalysisRequest(BaseModel):
@@ -150,6 +152,7 @@ class AnalysisRequest(BaseModel):
     order_blocks: OrderBlockParams = OrderBlockParams()
     fvg: FvgParams = FvgParams()
     volume: VolumeParams = VolumeParams()
+    sessions: SessionParams = SessionParams()
     htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
 
 
@@ -167,6 +170,7 @@ class AnalysisResult(BaseModel):
     order_blocks: list[OrderBlock]
     fvgs: list[Fvg]
     volume: VolumeResult
+    sessions: SessionResult
 
 
 @router.post("/analysis", response_model=AnalysisResult)
@@ -200,8 +204,10 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
                                         external.trend_by_bar, req.order_blocks, trend_at, fvgs)
     volume = analyze_volume(candles, external.events, liquidity.sweeps, fvgs, external.trend_by_bar,
                             external.trend, req.volume)
+    sessions = analyze_sessions(candles, INTERVAL_MINUTES.get(req.interval, 24 * 60), external.swings, req.sessions,
+                                req.volume.lookback)
     return AnalysisResult(symbol=req.symbol.upper(), interval=req.interval, candles=candles,
                           candle_analysis=analyze_candles(candles, req.candle), external=external,
                           internal=internal, realignments=internal_realignments(external, internal),
                           htf_interval=htf, htf_trend=htf_trend,
-                          liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs, volume=volume)
+                          liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs, volume=volume, sessions=sessions)
