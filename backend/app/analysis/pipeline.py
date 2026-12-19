@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 from app.analysis.candles import CandleAnalysis, CandleParams, analyze_candles
 from app.analysis.fvg import INTERVAL_MINUTES, Fvg, FvgParams, analyze_fvgs
 from app.analysis.liquidity import LiquidityParams, LiquidityResult, analyze_liquidity
+from app.analysis.orderflow import OrderFlowParams, OrderFlowResult, analyze_order_flow
+from app.analysis.supplydemand import SdZone, SupplyDemandParams, analyze_supply_demand
 from app.analysis.orderblocks import OrderBlock, OrderBlockParams, analyze_order_blocks
 from app.analysis.sessions import SessionParams, SessionResult, analyze_sessions
 from app.analysis.structure import (Alignment, BosParams, ChochParams, StructureParams, StructureResult,
@@ -32,6 +34,8 @@ class AnalysisRequest(BaseModel):
     fvg: FvgParams = FvgParams()
     volume: VolumeParams = VolumeParams()
     sessions: SessionParams = SessionParams()
+    order_flow: OrderFlowParams = OrderFlowParams()
+    supply_demand: SupplyDemandParams = SupplyDemandParams()
     htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
 
 
@@ -50,6 +54,8 @@ class AnalysisResult(BaseModel):
     fvgs: list[Fvg]
     volume: VolumeResult
     sessions: SessionResult
+    order_flow: OrderFlowResult
+    zones: list[SdZone]
 
 
 
@@ -79,8 +85,11 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
                             external.trend, req.volume)
     sessions = analyze_sessions(candles, INTERVAL_MINUTES.get(interval, 24 * 60), external.swings, req.sessions,
                                 req.volume.lookback)
+    order_flow = analyze_order_flow(candles, external.swings, order_blocks, fvgs, external.trend_by_bar,
+                                    req.candle, req.volume, req.order_flow)
+    zones = analyze_supply_demand(candles, external.swings, internal.events, order_blocks, req.supply_demand)
     return AnalysisResult(symbol=symbol, interval=interval, candles=candles,
                           candle_analysis=analyze_candles(candles, req.candle), external=external,
                           internal=internal, realignments=internal_realignments(external, internal),
                           htf_interval=htf_name, htf_trend=htf_trend,
-                          liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs, volume=volume, sessions=sessions)
+                          liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs, volume=volume, sessions=sessions, order_flow=order_flow, zones=zones)

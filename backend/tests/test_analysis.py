@@ -881,3 +881,133 @@ def test_mtf_api_presets_and_validation():
 def test_mtf_defaults_to_swing():
     r = client.post("/api/mtf", json={"symbol": "INFY"}).json()
     assert r["preset"] == "swing" and r["tiers"] == ["1w", "1d", "4h"]
+
+
+# ---------- order flow (video 17) ----------
+
+from app.analysis.orderblocks import OrderBlock
+from app.analysis.orderflow import OrderFlowParams, analyze_order_flow, find_absorptions, key_levels, read_candles
+from app.analysis.volume import VolumeParams as _VP
+
+
+def vol_bars(rows):
+    """rows of (o, h, l, c, volume)."""
+    return [Candle(ts=T0 + timedelta(days=i), open=o, high=h, low=l, close=c, volume=v) for i, (o, h, l, c, v) in enumerate(rows)]
+
+
+BASE_ROWS = [(100, 101, 99, 100.5, 1000), (100.5, 101.5, 99.5, 100, 1000)] * 6  # 12 ordinary candles
+
+
+def test_candle_elements_commitment_and_aggression():
+    cs = vol_bars(BASE_ROWS + [(100, 106, 99.9, 105.9, 3000), (105.9, 106, 100, 100.2, 300), (100.2, 101.5, 97, 100.3, 1000)])
+    f = read_candles(cs, [], CandleParams(), _VP(lookback=10), OrderFlowParams())
+    big_up, big_down, wick = f[12], f[13], f[14]
+    assert "large_bullish_body" in big_up.elements and big_up.commitment == "genuine" and big_up.aggressive == "bullish"
+    assert "large_bearish_body" in big_down.elements and big_down.commitment == "thin"
+    assert "long_lower_wick" in wick.elements and wick.defense is None  # no key level here
+    assert "sellers were absorbed" in big_up.read and "reverse" in big_down.read
+
+
+def test_long_lower_wick_at_key_level_is_defense_and_checklist():
+    cs = vol_bars(BASE_ROWS + [(100.2, 101.5, 97, 100.3, 1600)])
+    swing = Swing(index=0, ts=cs[0].ts, kind="low", price=97.2, confirmed_index=2, strength=3, level="intermediate", move=1, move_pct=1)
+    r = analyze_order_flow(cs, [swing], [], [], ["ranging"] * len(cs), vp=_VP(lookback=10))
+    f = r.candles[-1]
+    assert f.defense == "buyers" and "active defense by buyers" in f.read
+    assert len(f.checklist) == 5 and f.checklist[3].startswith("Yes") and f.checklist[1].startswith("Yes")
+
+
+def test_absorption_at_level_then_breakout_direction():
+    rally = [(78 + 2 * k - 0.3 + 0.3, 80 + 2 * k + 0.3, 78 + 2 * k - 0.3, 80 + 2 * k, 1000) for k in range(11)]  # trending in, not tight
+    tight = [(100, 100.4, 99.8, 100.2, 1000)] * 6
+    cs = vol_bars(rally + tight + [(100.2, 104, 100.1, 103.8, 2000), (103.8, 104.5, 103, 104.2, 1000)])
+    lv = key_levels([Swing(index=0, ts=cs[0].ts, kind="low", price=99.8, confirmed_index=2, strength=3, level="intermediate", move=1, move_pct=1)], [], [])
+    a = find_absorptions(cs, lv, CandleParams(), OrderFlowParams())
+    ab = [x for x in a if x.breakout_index == 17][0]
+    assert ab.start_index >= 10 and ab.end_index == 16
+    assert ab.status == "broke_up" and ab.aggressive_breakout and "buyers were absorbing" in ab.note
+    assert find_absorptions(cs, [], CandleParams(), OrderFlowParams()) == []  # needs a key level
+
+
+def _ob(direction, low, high, idx=1, known=2):
+    return OrderBlock(id=0, direction=direction, index=idx, ts=T0, high=high, low=low, displacement_end=known, known_index=known,
+                      displacement=2, checks=[], criteria_met=3, valid=True, location=[])
+
+
+def test_reactions_defense_unchallenged_exit_and_conflict():
+    above = [(106, 107, 105, 106.5, 1000), (106.5, 107.5, 105.5, 106, 1000)] * 3
+    # shrinking candles down into a bullish OB at 100-102, then a rejection wick: defense, held
+    defend = above + [(106, 106.2, 104, 104.2, 1000), (104.2, 104.3, 103, 103.2, 1000), (103.2, 103.3, 102.5, 102.8, 1000),
+                      (102.8, 103.6, 100.5, 103.4, 1000)] + [(103.4, 104, 103, 103.8, 1000)] * 6
+    r = analyze_order_flow(vol_bars(defend), [], [_ob("bullish", 100, 102)], [], ["bullish"] * len(defend), vp=_VP(lookback=4)).reactions[0]
+    assert (r.side, r.approach, r.outcome, r.conflict) == ("support", "defense", "held", False)
+    # large wickless candles on high volume straight through it: unchallenged, defender exited, conflict
+    charge = above + [(106, 106.05, 102.6, 102.65, 4000), (102.65, 102.7, 98, 98.05, 4000)] + [(98, 98.5, 97, 97.5, 1000)] * 6
+    r2 = analyze_order_flow(vol_bars(charge), [], [_ob("bullish", 100, 102)], [], ["bullish"] * len(charge), vp=_VP(lookback=4)).reactions[0]
+    assert (r2.approach, r2.outcome, r2.defender_exited, r2.expected_hold, r2.conflict) == ("unchallenged", "broke", True, True, True)
+    assert "Warning" in r2.note and "defender exited" in r2.note
+
+
+def test_analysis_api_order_flow_and_4h():
+    r = client.post("/api/analysis", json={"symbol": "TCS", "interval": "4h", "bars": 200}).json()
+    assert r["interval"] == "4h" and r["htf_interval"] == "1d" and len(r["candles"]) == 200
+    assert len(r["order_flow"]["candles"]) == 200 and all(len(c["checklist"]) == 5 for c in r["order_flow"]["candles"])
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["order_flow"]} >= {"absorption_min_candles", "level_tolerance", "tiny_wick_pct"}
+
+
+# ---------- supply and demand zones (video 18) ----------
+
+from app.analysis.supplydemand import SupplyDemandParams, analyze_supply_demand, find_zones
+
+FLAT_ROWS = [(100, 100.6, 99.4, 100.2), (100.2, 100.6, 99.4, 100)] * 6
+
+
+def test_demand_zone_boundaries_quality_and_nested_ob():
+    rows = FLAT_ROWS + [(100, 100.3, 99, 99.6), (99.6, 103, 99.5, 102.9), (102.9, 106, 102.8, 105.9)] + [(105.9, 106.5, 105.5, 106)] * 3
+    cs = bars(rows)
+    z = find_zones(cs, SupplyDemandParams())[0]
+    assert (z.kind, z.base_end, z.departure_end) == ("demand", 12, 14)
+    assert z.bottom == 99 and z.top == max(c.close for c in cs[z.base_start:13])  # lowest low / highest close of the origin
+    assert z.checks[0].passed and z.checks[1].passed and z.quality in ("high", "medium")
+    assert len(find_zones(cs, SupplyDemandParams())) == 1  # the continuation candle is not a second origin
+    zs = analyze_supply_demand(cs, [], [], [_ob("bullish", 99, 100.3, idx=12, known=14)])
+    assert zs[0].ob_id == 0 and zs[0].ob_top == min(100.3, zs[0].top) and zs[0].ob_bottom == 99 and zs[0].status == "fresh"
+
+
+def test_extended_base_scores_lower_and_supply_mirror():
+    base = [(100.1, 100.4, 99.9, 100), (100, 100.3, 99.8, 100.1)] * 3
+    rows = FLAT_ROWS + base + [(100, 100.2, 97, 97.1), (97.1, 97.2, 94, 94.1)] + [(94.1, 94.5, 93.8, 94)] * 3
+    z = find_zones(bars(rows), SupplyDemandParams())[0]
+    assert z.kind == "supply" and z.base_candles == 6 and z.base_end == 17 and not z.checks[2].passed
+    assert z.top == max(c.high for c in bars(rows)[z.base_start:18]) and z.bottom == min(c.close for c in bars(rows)[z.base_start:18])
+
+
+def test_zone_visits_entry_stop_target_and_invalidation():
+    rows = FLAT_ROWS + [(100, 100.3, 99, 99.6), (99.6, 103, 99.5, 102.9), (102.9, 106, 102.8, 105.9), (105.9, 107, 105.5, 106.5),
+                        (106.5, 106.8, 102, 102.2), (102.2, 102.4, 100, 100.2), (100.2, 101.8, 99.2, 101.6), (101.6, 104, 101.5, 103.8),
+                        (103.8, 107.5, 103.7, 107.4)]
+    cs = bars(rows)
+    sw = Swing(index=15, ts=cs[15].ts, kind="high", price=107, confirmed_index=16, strength=2, level="minor", move=1, move_pct=1)
+    z = analyze_supply_demand(cs, [sw], [], [])[0]
+    s = z.setups[0]
+    assert z.visits == [17] and z.status == "tested"  # first return into the zone (top = highest origin close)
+    assert (s.confirmation, s.entry_index, s.entry) == ("close back out", 18, 101.6)
+    assert abs(s.stop - 99 * 0.9995) < 0.01  # beyond the whole zone, wicks included
+    assert (s.target, s.target_source, s.outcome) == (106.5, "next supply zone", "target")
+    broken = analyze_supply_demand(bars(rows[:18] + [(100.2, 100.3, 97, 97.5)]), [], [], [])[0]
+    assert broken.status == "invalidated" and broken.setups == []
+
+
+def test_third_visit_without_reaction_weakens():
+    rows = FLAT_ROWS + [(100, 100.3, 99, 99.6), (99.6, 103, 99.5, 102.9), (102.9, 106, 102.8, 105.9)]
+    for _ in range(3):  # three shallow visits that never move 1 average range away
+        rows += [(101, 101.2, 100.4, 100.6), (100.6, 100.8, 99.4, 99.7), (99.7, 100.4, 99.5, 100.3)]
+    z = analyze_supply_demand(bars(rows), [], [], [], SupplyDemandParams(reaction_ratio=5))[0]
+    assert len(z.visits) >= 3 and z.status == "weakened"
+
+
+def test_analysis_api_supply_demand():
+    r = client.post("/api/analysis", json={"symbol": "INFY", "interval": "1d"}).json()
+    assert all(z["bottom"] < z["top"] and z["quality"] in ("high", "medium", "low") for z in r["zones"])
+    assert {p["name"] for p in client.get("/api/analysis/params").json()["supply_demand"]} >= {"displacement_ratio", "weakened_visits"}

@@ -38,6 +38,12 @@ export interface Layers {
   openingRange: boolean;
   prevDay: boolean; // previous day high / low
   sweepSetups: boolean; // range sweep setups with entry, stop and target
+  absorption: boolean; // video 17: tight ranges at key levels and their breakout
+  flowReactions: boolean; // defense / unchallenged / defender exited / conflict at key levels
+  commitment: boolean; // large candle + high volume (genuine) vs low volume (thin)
+  sdZones: boolean; // video 18: live supply and demand zones
+  usedSdZones: boolean; // invalidated zones
+  sdSetups: boolean; // zone entries with stop and target
 }
 
 export const FVG_STATUS_TEXT: Record<Fvg["status"], string> = {
@@ -342,6 +348,60 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         const top = Math.max(o.high, ...gs.map((g) => g.top)), bottom = Math.min(o.low, ...gs.map((g) => g.bottom));
         z.push({ from: toTime(o.ts), to: toTime(data.candles[lastIdx].ts), top, bottom, fill: "rgba(250,204,21,0.06)",
           border: "rgba(250,204,21,.9)", label: "OB+FVG" });
+      }
+    }
+    // Video 17: order flow.
+    const of = data.order_flow;
+    if (layers.absorption) {
+      for (const a of of.absorptions) {
+        const end = a.breakout_index ?? a.end_index;
+        z.push({ from: toTime(data.candles[a.start_index].ts), to: toTime(data.candles[end].ts), top: a.high, bottom: a.low,
+          fill: "rgba(148,163,184,.10)", border: "rgba(148,163,184,.7)",
+          label: `ABS${a.status === "broke_up" ? " ↑" : a.status === "broke_down" ? " ↓" : a.status === "forming" ? " …" : ""}` });
+      }
+    }
+    if (layers.flowReactions) {
+      for (const r of of.reactions) {
+        // Only the reads the outcome backed up: defense that held, unchallenged that broke, exits and conflicts.
+        const shown = r.conflict || r.defender_exited || (r.approach === "defense" && r.outcome === "held") || (r.approach === "unchallenged" && r.outcome === "broke");
+        if (!shown) continue;
+        const sup = r.side === "support";
+        const text = r.conflict ? "⚠ flow vs level" : r.defender_exited ? "OB exited" : r.approach === "defense" ? "defense" : "unchallenged";
+        m.push({ time: toTime(data.candles[r.touch_index].ts), position: sup ? "belowBar" : "aboveBar", shape: "square",
+          color: r.conflict ? "#f97316" : r.approach === "defense" ? "#a78bfa" : "#f472b6", size: 0.5, text });
+      }
+    }
+    if (layers.commitment) {
+      for (const f of of.candles) {
+        if (!f.commitment) continue;
+        const bull = data.candles[f.index].close >= data.candles[f.index].open;
+        m.push({ time: toTime(data.candles[f.index].ts), position: bull ? "belowBar" : "aboveBar", shape: "circle",
+          color: f.commitment === "genuine" ? "#22c55e" : "#8b95a7", size: 0.3, text: f.commitment === "genuine" ? "C" : "thin" });
+      }
+    }
+    // Video 18: supply and demand zones as ranges, with the nested order block and entries.
+    for (const zn of data.zones) {
+      const dead = zn.status === "invalidated";
+      if (dead ? !layers.usedSdZones : !layers.sdZones) continue;
+      const bull = zn.direction === "bullish";
+      const end = dead ? zn.invalidated_index! : lastIdx;
+      const a = zn.quality === "high" ? 0.16 : zn.quality === "medium" ? 0.11 : 0.06;
+      z.push({ from: toTime(zn.ts), to: toTime(data.candles[end].ts), top: zn.top, bottom: zn.bottom,
+        fill: bull ? `rgba(16,185,129,${a})` : `rgba(244,63,94,${a})`,
+        border: dead ? "rgba(139,149,167,.5)" : bull ? "rgba(16,185,129,.8)" : "rgba(244,63,94,.8)",
+        label: `${bull ? "Demand" : "Supply"} ${zn.score}/3 · ${zn.status === "tested" ? `${zn.visits.length} visit${zn.visits.length > 1 ? "s" : ""}` : zn.status}` });
+      if (zn.ob_top !== null && zn.ob_bottom !== null && !dead)
+        z.push({ from: toTime(zn.ts), to: toTime(data.candles[end].ts), top: zn.ob_top, bottom: zn.ob_bottom, fill: "transparent",
+          border: bull ? "rgba(16,185,129,.9)" : "rgba(244,63,94,.9)", label: "OB entry" });
+      if (layers.sdSetups) {
+        for (const st of zn.setups) {
+          const start = toTime(st.entry_ts), stop = toTime(data.candles[st.outcome_index ?? Math.min(st.entry_index + 10, lastIdx)].ts);
+          z.push({ from: start, to: stop, top: Math.max(st.entry, st.stop), bottom: Math.min(st.entry, st.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
+          if (st.target !== null) z.push({ from: start, to: stop, top: Math.max(st.entry, st.target), bottom: Math.min(st.entry, st.target),
+            fill: "rgba(34,197,94,.13)", border: "rgba(34,197,94,.5)", label: st.rr !== null ? `1:${st.rr.toFixed(1)}${st.meets_rr ? " ✓" : ""}` : undefined });
+          m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: bull ? UP : DOWN, size: 0.9,
+            text: `${bull ? "Long" : "Short"} (${st.confirmation === "rejection candle" ? "rejection" : st.confirmation === "close back out" ? "close out" : "iCHoCH"})` });
+        }
       }
     }
     // Video 15: NSE session ranges and range sweep setups (intraday only).

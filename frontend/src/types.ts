@@ -63,6 +63,8 @@ export interface AnalysisResult {
   htf_interval: string | null; htf_trend: Trend | null; liquidity: LiquidityResult; order_blocks: OrderBlock[]; fvgs: Fvg[];
   volume: VolumeResult;
   sessions: SessionResult;
+  order_flow: OrderFlowResult;
+  zones: SdZone[];
 }
 export interface Fvg {
   id: number; direction: Direction; index: number; ts: string; start_ts: string; known_index: number; bottom: number; top: number;
@@ -93,7 +95,7 @@ export interface Sweep {
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[] }
 
 // ---- Volume (video 14): confirms or questions structure, never a standalone signal ----
 export type VolumeLevel = "high" | "average" | "low";
@@ -142,4 +144,33 @@ export interface MtfResult {
   preset: string; tiers: string[]; four_hour_note: string; ratios: TierRatio[];
   higher: AnalysisResult; medium: AnalysisResult; lower: AnalysisResult; key_levels: KeyLevel[]; zones: MtfZone[]; setups: MtfSetup[];
   current: { higher_bias: Trend | null; medium_trend: Trend | null; lower_trend: Trend; score: number; warning: string | null; in_zone: number[] };
+}
+
+// ---- Order flow (video 17) ----
+export interface CandleFlow {
+  index: number; elements: string[]; read: string; defense: "buyers" | "sellers" | null; commitment: "genuine" | "thin" | null;
+  aggressive: Direction | null; volume_ratio: number; levels: string[]; checklist: string[];
+}
+export interface Absorption {
+  start_index: number; end_index: number; high: number; low: number; level: string;
+  status: "forming" | "broke_up" | "broke_down" | "expired"; breakout_index: number | null; aggressive_breakout: boolean; note: string;
+}
+export interface Reaction {
+  level: string; level_kind: string; side: "support" | "resistance"; touch_index: number; approach: "defense" | "unchallenged" | "mixed";
+  outcome: "held" | "broke" | "pending"; outcome_index: number | null; defender_exited: boolean; expected_hold: boolean; conflict: boolean; note: string;
+}
+export interface OrderFlowResult { candles: CandleFlow[]; absorptions: Absorption[]; reactions: Reaction[] }
+
+// ---- Supply and demand zones (video 18) ----
+export interface ZoneSetup {
+  visit: number; touch_index: number; entry_index: number; entry_ts: string; confirmation: string; entry: number; stop: number;
+  target: number | null; target_source: string | null; rr: number | null; meets_rr: boolean;
+  outcome: "target" | "stopped" | "open"; outcome_index: number | null; result_r: number | null;
+}
+export interface SdZone {
+  id: number; kind: "supply" | "demand"; direction: Direction; top: number; bottom: number; base_start: number; base_end: number;
+  departure_end: number; known_index: number; ts: string; base_candles: number; move_ratio: number; checks: QualityCheck[];
+  score: number; quality: "high" | "medium" | "low"; visits: number[]; strong_reactions: number;
+  status: "fresh" | "tested" | "weakened" | "invalidated"; invalidated_index: number | null;
+  ob_id: number | null; ob_top: number | null; ob_bottom: number | null; setups: ZoneSetup[]; note: string;
 }

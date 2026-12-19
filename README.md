@@ -101,6 +101,33 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
 
+### Supply and demand zones (video 18)
+
+Code: `app/analysis/supplydemand.py`. Zones are price ranges, not lines; any part can react.
+
+| Rule | Default |
+| --- | --- |
+| Significant move (departure) | ≥ `displacement_ratio` 2.0 average ranges within `max_departure_candles` 3 same-direction candles; following same-direction large candles extend it |
+| Origin | the last candle before the move plus earlier basing candles (body ≤ `base_body_ratio` 0.6 average ranges), up to `max_base_candles` 6 |
+| Boundaries | Supply: top = highest high of the origin, bottom = lowest close. Demand: bottom = lowest low, top = highest close |
+| Quality (n/3) | aggressive departure (avg body ≥ `aggressive_body_pct` 60%), strong move (≥ `strong_move_ratio` 3 avg ranges), short time at origin (≤ `short_base` 2 candles). 3 = high, 2 = medium, else low |
+| Freshness | each return into the zone is a visit; fresh → visited n× → weakened when visit `weakened_visits` (3)+ has no strong reaction (≥ `reaction_ratio` 1 avg range away within `react_window` 5); a close through invalidates |
+| Nested order block | a valid OB of the same direction inside the origin gives the sharper "OB entry" box |
+| Execution | within `confirm_window` 5 candles of a visit: rejection candle (close ≥ `rejection_close` 0.67 toward the trade), close back out of the zone, or internal CHoCH (lower-timeframe proxy). Entry on that close, stop beyond the whole zone incl. wicks (+`stop_buffer_pct` 0.05%), target the next opposing zone or untaken swing, `min_rr` 2.0 flagged. Hypothetical outcome only |
+
+### Order flow through candles (video 17)
+
+Code: `app/analysis/orderflow.py`. Confirmation only, never a signal. Body size reuses the candle settings (large ≥ 1.5x / small ≤ 0.5x the recent average body, wick ≥ 30% of range) and volume reuses the volume settings (high ≥ 1.2x / low ≤ 0.8x average).
+
+- **Per candle** (the video's table): large bullish / bearish body, small body, long upper / lower wick. A long wick on a live key level (untaken swing, valid OB, live FVG within `level_tolerance` 0.25 avg ranges) = active defense. Large candle + high volume = genuine commitment; + low volume = thin, reversal-prone. Aggressive = large body with a leading wick ≤ `tiny_wick_pct` 15%.
+- **Absorption**: ≥ `absorption_min_candles` 4 candles within `absorption_max_range` 1.5 avg ranges at a key level; the first close outside within `breakout_window` 10 gives the direction (the absorbing side).
+- **Reaction at key levels** (`approach_candles` 3, `resolve_candles` 5): shrinking bodies then a wick ≥ `defense_wick_pct` 40% = defense; aggressive candles toward the level on high volume with no rejection = unchallenged (likely to break); an OB closed straight through with no reaction = defender exited; **conflict warning** when structure expects the level to hold (OB/FVG in its direction, or a swing on the trend side) but flow is unchallenged.
+- **Five-question checklist** for every candle in the candle panel.
+
+### 4H on the single chart
+
+The Chart analysis page now has 4H (swing view: Daily / 4H). NSE 4H = two session blocks built from 1H bars (9:15–13:15, 13:15–15:30), with the higher timeframe (Daily) resampled from the same bars.
+
 ### Multi-timeframe analysis (video 16)
 
 Code: `app/analysis/mtf.py`, the **Multi-timeframe** tab and `POST /api/mtf`. Three tiers with one job each: **Higher** = context only (bias + key levels), **Medium** = structure and zones of interest, **Lower** = entries only. Analysis only, no orders.
