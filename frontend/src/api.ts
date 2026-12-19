@@ -1,4 +1,4 @@
-import type { BacktestResult, Candle, Funds, Health, Order, Position, Quote, Side, StrategyInfo } from "./types";
+import type { AnalysisParamSpecs, AnalysisResult, BacktestResult, Candle, Funds, Health, Order, Position, Quote, Side, StrategyInfo } from "./types";
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, { headers: { "Content-Type": "application/json" }, ...init });
@@ -25,5 +25,8 @@ export const api = {
   cancelOrder: (id: string) => req<Order>(`/paper/orders/${id}`, { method: "DELETE" }),
   positions: () => req<Position[]>("/paper/positions"),
   funds: () => req<Funds>("/paper/funds"),
+  analysisParams: () => req<AnalysisParamSpecs>("/analysis/params"),
+  analysis: (body: { symbol: string; interval: string; bars: number; candle: Record<string, number>; structure: Record<string, number>; choch: Record<string, number>; bos: Record<string, number>; htf: string }) =>
+    req<AnalysisResult>("/analysis", { method: "POST", body: JSON.stringify(body) }),
   reset: () => req<{ status: string }>("/paper/reset", { method: "POST" }),
 };

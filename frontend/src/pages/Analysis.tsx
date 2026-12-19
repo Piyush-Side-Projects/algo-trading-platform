@@ -1,0 +1,325 @@
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../api";
+import StructureChart, { CONFIRMATION_TEXT, PATTERN_INFO, RETEST_TEXT, STRENGTH_TEXT, visibleSwings, type Layers } from "../components/StructureChart";
+import { day, money } from "../format";
+import type { AnalysisParamSpecs, AnalysisResult, ParamSpec, Pattern, Quote, StructureEvent, StructureResult, SwingLevel, Trend } from "../types";
+
+const INTERVALS = ["5m", "15m", "1h", "1d"];
+const PATTERNS = Object.keys(PATTERN_INFO) as Pattern[];
+
+const DEFAULT_LAYERS: Layers = {
+  externalSwings: true, externalEvents: true, internalSwings: false, internalEvents: false, realignments: false,
+  patterns: Object.fromEntries(PATTERNS.map((p) => [p, p !== "bullish_engulfing" && p !== "bearish_engulfing"])) as Record<Pattern, boolean>,
+  volume: true,
+  minLevel: "minor",
+  pullbacks: false,
+  confirmation: true,
+};
+const CHECK_NAMES: Record<string, string> = {
+  break_candle: "Break candle", volume: "Volume", trend_maturity: "Trend maturity", held_beyond: "Held beyond",
+  clean_pullback: "Clean pullback",
+};
+const ALIGN_TEXT = { aligned: "with HTF", against: "against HTF", htf_ranging: "HTF ranging" } as const;
+
+// Video 8: more than 5 or 6 swing points on one screen of Daily data means simplify.
+const MAX_DAILY_SWINGS_ON_SCREEN = 6;
+const LEVELS: { v: SwingLevel; label: string }[] = [
+  { v: "minor", label: "All" }, { v: "intermediate", label: "Intermediate+" }, { v: "major", label: "Major" },
+];
+
+const defaults = (specs: ParamSpec[]) => Object.fromEntries(specs.map((s) => [s.name, s.default]));
+const pretty = (name: string) => name.replace(/_/g, " ").replace(/\bpct\b/, "(share of range)");
+const signed = (x: number) => `${x >= 0 ? "+" : ""}${money(x)}`;
+
+export default function Analysis() {
+  const [quotes, setQuotes] = useState<Quote[]>([]);
+  const [symbol, setSymbol] = useState("");
+  const [interval, setInterval_] = useState("1d");
+  const [bars, setBars] = useState(250);
+  const [specs, setSpecs] = useState<AnalysisParamSpecs | null>(null);
+  const [candleP, setCandleP] = useState<Record<string, number>>({});
+  const [structP, setStructP] = useState<Record<string, number>>({});
+  const [chochP, setChochP] = useState<Record<string, number>>({});
+  const [bosP, setBosP] = useState<Record<string, number>>({});
+  const [htf, setHtf] = useState("auto");
+  const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
+  const [data, setData] = useState<AnalysisResult | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
+  const [pinned, setPinned] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const [range, setRange] = useState<[number, number] | null>(null);
+
+  useEffect(() => {
+    api.watchlist().then((q) => { setQuotes(q); if (q.length) setSymbol(q[0].symbol); }).catch((e) => setError(e.message));
+    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); })
+      .catch((e) => setError(e.message));
+  }, []);
+
+  // Re-run the analysis shortly after any input changes.
+  useEffect(() => {
+    if (!symbol || !specs) return;
+    const t = setTimeout(() => {
+      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, htf })
+        .then((d) => { setData(d); setError(""); setPinned(null); })
+        .catch((e) => setError(e.message));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [symbol, interval, bars, candleP, structP, chochP, bosP, htf, specs]);
+
+  const shown = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
+  const onScreen = data && range
+    ? visibleSwings(data.external, layers.minLevel).filter((w) => w.index >= range[0] && w.index <= range[1]).length : 0;
+  const tooMany = data?.interval === "1d" && layers.externalSwings && onScreen > MAX_DAILY_SWINGS_ON_SCREEN;
+  const toggle = (k: keyof Omit<Layers, "patterns">) => setLayers({ ...layers, [k]: !layers[k] });
+
+  return (
+    <div className="grid two">
+      <section className="card form">
+        <h2>Chart analysis</h2>
+        <label>Symbol
+          <select value={symbol} onChange={(e) => setSymbol(e.target.value)}>
+            {quotes.map((q) => <option key={q.symbol}>{q.symbol}</option>)}
+          </select>
+        </label>
+        <div className="seg wide">
+          {INTERVALS.map((i) => <button key={i} className={i === interval ? "active" : ""} onClick={() => setInterval_(i)}>{i}</button>)}
+        </div>
+        <label>Higher timeframe for alignment
+          <select value={htf} onChange={(e) => setHtf(e.target.value)}>
+            <option value="auto">Auto (next timeframe up)</option>
+            <option value="off">Off</option>
+            {["1h", "1d", "1w"].map((i) => <option key={i} value={i}>{i}</option>)}
+          </select>
+        </label>
+        <label>Candles <input type="number" min={20} max={2000} value={bars} onChange={(e) => setBars(Number(e.target.value) || 250)} /></label>
+
+        <h3>Show on chart</h3>
+        <Check on={layers.externalSwings} set={() => toggle("externalSwings")} text="Swings (HH / HL / LH / LL)" />
+        <div className="seg wide" title="Hide swings below this significance">
+          {LEVELS.map((l) => (
+            <button key={l.v} className={layers.minLevel === l.v ? "active" : ""} onClick={() => setLayers({ ...layers, minLevel: l.v })}>{l.label}</button>
+          ))}
+        </div>
+        <Check on={layers.externalEvents} set={() => toggle("externalEvents")} text="BOS and CHoCH" />
+        <Check on={layers.confirmation} set={() => toggle("confirmation")} text="Retests and confirmations (BOS and CHoCH)" />
+        <Check on={layers.pullbacks} set={() => toggle("pullbacks")} text="Pullbacks that held (no CHoCH)" />
+        <Check on={layers.internalSwings} set={() => toggle("internalSwings")} text="Internal swings" />
+        <Check on={layers.internalEvents} set={() => toggle("internalEvents")} text="Internal BOS / CHoCH" />
+        <Check on={layers.realignments} set={() => toggle("realignments")} text="Internal realigns with external" />
+        <Check on={layers.volume} set={() => toggle("volume")} text="Volume" />
+        <div className="chips">
+          {PATTERNS.map((p) => (
+            <button key={p} className={`chip ${layers.patterns[p] ? "on" : ""}`}
+              onClick={() => setLayers({ ...layers, patterns: { ...layers.patterns, [p]: !layers.patterns[p] } })}>
+              {PATTERN_INFO[p].label}
+            </button>
+          ))}
+        </div>
+
+        {specs && <>
+          <ParamGroup title="Market structure" specs={specs.structure} values={structP} set={setStructP} />
+          <ParamGroup title="BOS quality (video 10, plus the shared CHoCH settings below)" specs={specs.bos} values={bosP} set={setBosP} />
+          <ParamGroup title="CHoCH quality (video 9; lookback, body, beyond, volume and retest also apply to BOS)" specs={specs.choch} values={chochP} set={setChochP} />
+          <ParamGroup title="Candle thresholds" specs={specs.candle} values={candleP} set={setCandleP} />
+          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setHtf("auto"); }}>Reset to defaults</button>
+        </>}
+      </section>
+
+      <div className="stack">
+        <section className="card">
+          {error && <p className="error">{error}</p>}
+          {data && <>
+            <div className="row spread">
+              <h2>{data.symbol} <span className="muted">{data.interval}</span></h2>
+              <div className="row">
+                <TrendBadge label="External" s={data.external} />
+                <TrendBadge label="Internal" s={data.internal} />
+                {data.htf_interval && data.htf_trend && (
+                  <span className={`badge ${trendTone(data.htf_trend)}`} title="Structure on the higher timeframe used for the alignment flag">
+                    HTF {data.htf_interval}: {data.htf_trend}
+                  </span>
+                )}
+              </div>
+            </div>
+            <p className="muted small spacing">
+              Spacing of highs: <b>{data.external.spacing_highs}</b> · lows: <b>{data.external.spacing_lows}</b>. {data.external.spacing_note}
+            </p>
+            <LastChoch s={data.external} />
+            <LastBos s={data.external} />
+            {tooMany && (
+              <p className="hint">
+                {onScreen} swing points on screen. Video 8: more than 5 or 6 on a Daily screen is structural fog. Show
+                {" "}<button className="link" onClick={() => setLayers({ ...layers, minLevel: layers.minLevel === "minor" ? "intermediate" : "major" })}>fewer levels</button>,
+                raise the swing size, or zoom in.
+              </p>
+            )}
+            <StructureChart data={data} layers={layers} selected={pinned} onHover={setHover} onSelect={setPinned}
+              onVisibleRange={(a, b) => setRange((r) => (r && r[0] === a && r[1] === b ? r : [a, b]))} />
+            <p className="muted small legend">
+              <b style={{ color: "#3b82f6" }}>BOS</b> close beyond the last swing with the trend ·{" "}
+              <b style={{ color: "#f59e0b" }}>CHoCH n</b> close through the last HL/LH against the trend; n = its place in the reversal count once it has held, ✓ = confirmed reversal ·
+              {" "}CHoCH quality: strong / weak / sweep (snapped back) / … (waiting) · Retest, Confirmed, Reclaimed = two-step check ·
+              {" "}Swings: hh minor · HH intermediate · HH★ major (bigger dot = more candles held) ·
+              {" "}M marubozu · D doji · H hammer · IH inverted hammer · E engulfing. Hover a candle for its checklist, click to pin it.
+            </p>
+          </>}
+        </section>
+        {data && shown !== null && <CandlePanel data={data} i={shown} pinned={pinned === shown} />}
+        {data && <EventsTable data={data} onPick={setPinned} />}
+      </div>
+    </div>
+  );
+}
+
+function Check({ on, set, text }: { on: boolean; set: () => void; text: string }) {
+  return <label className="check"><input type="checkbox" checked={on} onChange={set} /> {text}</label>;
+}
+
+function ParamGroup({ title, specs, values, set }: {
+  title: string; specs: ParamSpec[]; values: Record<string, number>; set: (v: Record<string, number>) => void;
+}) {
+  return <>
+    <h3>{title}</h3>
+    {specs.map((s) => (
+      <label key={s.name} title={s.description}>
+        <span>{pretty(s.name)} <span className="muted small">(default {s.name === "swing_length" && s.default === 0 ? "0 = by timeframe" : s.default})</span></span>
+        <input type="number" step={s.type === "int" ? 1 : 0.05} min={s.min ?? undefined} max={s.max ?? undefined}
+          value={values[s.name] ?? s.default}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (e.target.value !== "" && !Number.isNaN(v)) set({ ...values, [s.name]: v });
+          }} />
+        <span className="muted small">{s.description}</span>
+      </label>
+    ))}
+  </>;
+}
+
+function trendTone(t: Trend) { return t === "bullish" ? "up" : t === "bearish" ? "down" : ""; }
+
+function TrendBadge({ label, s }: { label: string; s: StructureResult }) {
+  const warn = s.choch_warnings > 0 ? ` · ${s.choch_warnings} CHoCH warning` : "";
+  return <span className={`badge ${trendTone(s.trend)}`} title={`Swing size ${s.swing_length} candles each side`}>{label} ({s.swing_length}): {s.trend}{warn}</span>;
+}
+
+function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pinned: boolean }) {
+  const c = data.candles[i], a = data.candle_analysis[i];
+  const pctOf = (x: number) => `${(x * 100).toFixed(0)}%`;
+  const events = useMemo(() => [
+    ...data.external.events.filter((e) => e.index === i).map((e) => `${e.kind} ${e.direction} at ${money(e.level)}`),
+    ...data.internal.events.filter((e) => e.index === i).map((e) => `Internal ${e.kind} ${e.direction} at ${money(e.level)}`),
+    ...data.realignments.filter((r) => r.index === i).map((r) => r.note),
+  ], [data, i]);
+  const swings = data.external.swings.filter((w) => w.index === i);
+  const chochs = data.external.events.filter((e) => e.index === i);
+  return (
+    <section className="card">
+      <div className="row spread">
+        <h2>Candle {day(c.ts)} {a.ts.slice(11, 16) !== "00:00" && <span className="muted">{new Date(c.ts).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</span>}</h2>
+        <span className="muted small">{pinned ? "pinned (click another candle to change)" : "hover a candle, click to pin"}</span>
+      </div>
+      <div className="stats">
+        <Stat k="O / H / L / C" v={`${money(c.open)} / ${money(c.high)} / ${money(c.low)} / ${money(c.close)}`} />
+        <Stat k="Body" v={`${money(a.body)} (${pctOf(a.body_pct)})`} cls={a.direction === "bullish" ? "up" : a.direction === "bearish" ? "down" : ""} />
+        <Stat k="Upper wick" v={`${money(a.upper_wick)} (${pctOf(a.upper_wick_pct)})`} />
+        <Stat k="Lower wick" v={`${money(a.lower_wick)} (${pctOf(a.lower_wick_pct)})`} />
+        <Stat k="Range" v={money(a.range)} />
+      </div>
+      {a.patterns.length > 0 && <p>{a.patterns.map((p) => <span key={p} className="badge open">{PATTERN_INFO[p].label}</span>)}</p>}
+      {swings.map((w) => (
+        <p key={w.kind} className="swinginfo">
+          <span className="badge open">{w.level} swing {w.kind}{w.label ? ` (${w.label})` : ""}</span>{" "}
+          held {w.strength}{w.strength >= 100 ? "+" : ""} candles each side · move into it {money(w.move)} ({w.move_pct.toFixed(1)}%)
+          {w.clearance !== null && <> · {w.kind === "high" ? "vs previous high" : "vs previous low"} {signed(w.clearance)}</>}
+        </p>
+      ))}
+      {chochs.map((e) => <ChochDetail key={e.direction} e={e} />)}
+      <h3>Four-question checklist</h3>
+      <ol className="checklist">
+        {a.checklist.map((q) => <li key={q.question}><span className="muted">{q.question}</span><br />{q.answer}</li>)}
+      </ol>
+      {(a.context.length > 0 || events.length > 0) && <>
+        <h3>Context</h3>
+        <ul className="checklist">{[...a.context, ...events].map((n) => <li key={n}>{n}</li>)}</ul>
+      </>}
+    </section>
+  );
+}
+
+function EventsTable({ data, onPick }: { data: AnalysisResult; onPick: (i: number) => void }) {
+  const rows = [...data.external.events].reverse().slice(0, 15);
+  return (
+    <section className="card">
+      <h2>Structure events <span className="muted small">(external, newest first)</span></h2>
+      {rows.length === 0 ? <p className="muted">No BOS or CHoCH yet: structure is still ranging or no swing has been closed through.</p> : (
+        <table>
+          <thead><tr><th>Date</th><th>Event</th><th className="num">Level</th><th>Broken swing</th><th>Quality</th><th>Retest / confirmation</th><th>HTF</th><th>Trend after</th></tr></thead>
+          <tbody>
+            {rows.map((e) => (
+              <tr key={`${e.index}-${e.kind}-${e.direction}`} onClick={() => onPick(e.index)} style={{ cursor: "pointer" }}>
+                <td>{day(e.ts)}</td>
+                <td className={e.direction === "bullish" ? "up" : "down"}>
+                  {e.kind} {e.direction}{e.kind === "CHoCH" && (e.confirmed_reversal ? " (confirmed reversal)" : e.choch_count ? ` (warning ${e.choch_count})`
+                    : e.strength === "sweep" ? " (sweep, not counted)" : " (holding…)")}
+                </td>
+                <td className="num">{money(e.level)}</td>
+                <td>{day(e.swing_ts)}</td>
+                <td>{e.strength ? `${STRENGTH_TEXT[e.strength]} (${e.strength_score}/${e.checks.length})` : ""}</td>
+                <td className="small">{e.confirmation ? CONFIRMATION_TEXT[e.confirmation] : e.retest_status ? RETEST_TEXT[e.retest_status] : ""}</td>
+                <td className={`small ${e.htf_alignment === "against" ? "down" : e.htf_alignment === "aligned" ? "up" : ""}`}>
+                  {e.htf_alignment ? ALIGN_TEXT[e.htf_alignment] : ""}
+                </td>
+                <td className={trendTone(e.trend_after)}>{e.trend_after}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+function Stat({ k, v, cls = "" }: { k: string; v: string; cls?: string }) {
+  return <div className="stat"><div className="muted small">{k}</div><div className={`mid ${cls}`}>{v}</div></div>;
+}
+
+function LastChoch({ s }: { s: StructureResult }) {
+  const e = [...s.events].reverse().find((x) => x.kind === "CHoCH");
+  if (!e || !e.strength || !e.confirmation) return null;
+  return (
+    <p className="muted small spacing">
+      Last CHoCH: <b className={e.direction === "bullish" ? "up" : "down"}>{e.direction}</b> on {day(e.ts)} at {money(e.level)},
+      {" "}<b>{STRENGTH_TEXT[e.strength]}</b> ({e.strength_score}/4 checks), {CONFIRMATION_TEXT[e.confirmation]}.
+    </p>
+  );
+}
+
+function LastBos({ s }: { s: StructureResult }) {
+  const e = [...s.events].reverse().find((x) => x.kind === "BOS");
+  if (!e || !e.strength || !e.retest_status) return null;
+  return (
+    <p className="muted small spacing">
+      Last BOS: <b className={e.direction === "bullish" ? "up" : "down"}>{e.direction}</b> on {day(e.ts)} at {money(e.level)},
+      {" "}<b>{e.strength}</b> ({e.strength_score}/{e.checks.length} checks), {RETEST_TEXT[e.retest_status]}
+      {e.htf_alignment && <>, {ALIGN_TEXT[e.htf_alignment]}{e.htf_alignment === "against" && " (video 10: avoid breaks against the higher timeframe)"}</>}.
+      {e.strength === "weak" && e.retest_status === "awaiting" && " Weak BOS: wait for a retest."}
+    </p>
+  );
+}
+
+function ChochDetail({ e }: { e: StructureEvent }) {
+  const status = e.confirmation ? CONFIRMATION_TEXT[e.confirmation] : e.retest_status ? RETEST_TEXT[e.retest_status] : "";
+  return (
+    <div className="swinginfo">
+      <p>
+        <span className={`badge ${e.direction === "bullish" ? "up" : "down"}`}>{e.kind} {e.direction} · {STRENGTH_TEXT[e.strength ?? "pending"]} {e.strength_score}/{e.checks.length}</span>
+        {" "}{status}{e.htf_alignment && ` · ${ALIGN_TEXT[e.htf_alignment]}`}
+      </p>
+      <ul className="checklist">
+        {e.checks.map((k) => (
+          <li key={k.name}>{k.passed === null ? "…" : k.passed ? "✓" : "✗"} <b>{CHECK_NAMES[k.name] ?? k.name}</b>: {k.detail}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}

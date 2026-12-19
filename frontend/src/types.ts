@@ -16,3 +16,49 @@ export interface Order {
 export interface Position { symbol: string; quantity: number; avg_price: number; ltp: number; pnl: number }
 export interface Funds { cash: number; positions_value: number; equity: number; realised_pnl: number }
 export interface Health { status: string; data_provider: string; broker: string; live_trading: boolean; currency: string }
+
+// ---- Chart analysis (candle analyzer + market structure) ----
+export type Direction = "bullish" | "bearish";
+export type Trend = Direction | "ranging";
+export type Pattern = "bullish_marubozu" | "bearish_marubozu" | "doji" | "hammer" | "inverted_hammer"
+  | "bullish_engulfing" | "bearish_engulfing";
+export interface ChecklistAnswer { question: string; answer: string; value?: number | null }
+export interface CandleAnalysis {
+  index: number; ts: string; direction: Direction | "neutral"; body: number; upper_wick: number; lower_wick: number;
+  range: number; body_pct: number; upper_wick_pct: number; lower_wick_pct: number; close_location: number;
+  patterns: Pattern[]; checklist: ChecklistAnswer[]; context: string[];
+}
+export type SwingLevel = "minor" | "intermediate" | "major";
+export interface Swing {
+  index: number; ts: string; kind: "high" | "low"; price: number; label: string | null; confirmed_index: number;
+  strength: number; level: SwingLevel; move: number; move_pct: number; clearance: number | null;
+}
+export interface StructureEvent {
+  kind: "BOS" | "CHoCH"; direction: Direction; index: number; ts: string; level: number; swing_index: number;
+  swing_ts: string; choch_count: number; confirmed_reversal: boolean; trend_after: Trend; trend_bos_count: number;
+  // CHoCH only (video 9)
+  strength: ChochStrength | null; strength_score: number | null; checks: QualityCheck[];
+  confirmation: ChochConfirmation | null; opposing_swing_index: number | null; retest_index: number | null;
+  confirmed_index: number | null; failed_index: number | null; counted_index: number | null;
+  // BOS only (video 10)
+  retest_status: BosRetest | null;
+  // higher-timeframe alignment (both kinds)
+  htf_trend: Trend | null; htf_alignment: "aligned" | "against" | "htf_ranging" | null;
+}
+export type BosRetest = "awaiting" | "retest_held" | "failed" | "no_retest";
+export type ChochStrength = "strong" | "weak" | "sweep" | "pending";
+export type ChochConfirmation = "awaiting" | "swing_formed" | "retest_held" | "confirmed" | "failed";
+export interface QualityCheck { name: string; passed: boolean | null; detail: string }
+export interface Pullback { index: number; ts: string; trend: Trend; level: number; swing_index: number; wick_through: boolean }
+export type Spacing = "widening" | "shrinking" | "steady" | "n/a";
+export interface StructureResult {
+  swing_length: number; swings: Swing[]; events: StructureEvent[]; trend: Trend; choch_warnings: number; trend_by_bar: Trend[];
+  spacing_highs: Spacing; spacing_lows: Spacing; spacing_note: string; pullbacks: Pullback[];
+}
+export interface Alignment { index: number; ts: string; direction: Direction; note: string }
+export interface AnalysisResult {
+  symbol: string; interval: string; candles: Candle[]; candle_analysis: CandleAnalysis[];
+  external: StructureResult; internal: StructureResult; realignments: Alignment[];
+  htf_interval: string | null; htf_trend: Trend | null;
+}
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[] }

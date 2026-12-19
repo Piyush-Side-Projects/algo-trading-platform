@@ -9,7 +9,7 @@ A starting point for a new stock market strategy and setup: a web UI plus a modu
 | Part | Tech |
 | --- | --- |
 | Backend | Python 3.11+, FastAPI, Pydantic |
-| Frontend | React + TypeScript (Vite), Recharts |
+| Frontend | React + TypeScript (Vite), Recharts, [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (TradingView's open-source chart library) |
 
 ## Run it
 
@@ -31,6 +31,7 @@ Tests: `cd backend && pytest`
 ## What the UI does
 
 - **Market**: watchlist with prices and a price chart per symbol (5m / 15m / 1h / 1d).
+- **Chart analysis**: TradingView-style candlestick chart with our own markings drawn on top: swing points (HH / HL / LH / LL), BOS and CHoCH with the broken level, candle types, and internal-structure layers. Hover a candle to see its measurements and the four-question checklist; click to pin it. Every threshold is editable in the left panel. See [Chart analysis rules](#chart-analysis-rules).
 - **Backtest**: pick a strategy, tune its parameters, run it on a symbol, and see return, drawdown, win rate, the equity curve and every trade.
 - **Paper trading**: place market/limit paper orders, see positions, funds and the order book, cancel open orders, reset the account.
 
@@ -46,6 +47,7 @@ backend/app/
   strategies/          Strategy interface, registry, indicators, sample strategies
   risk/                position sizing rules
   broker/              Broker interface + in-memory PaperBroker
+  analysis/            candle analyzer (candles.py) and market structure engine (structure.py)
   backtest/engine.py   bar-by-bar backtester (long-only, single symbol)
   api/                 FastAPI routes + dependency wiring
 ```
@@ -56,6 +58,101 @@ backend/app/
 - **Real market data**: implement `MarketDataProvider` (`history`, `quote`), add it to `PROVIDERS` in `app/data/__init__.py`, and set `ALGO_DATA_PROVIDER`.
 - **Live broker**: implement `Broker` and add it to `get_broker` in `app/broker/__init__.py`. This is intentionally not done yet.
 
+## Chart analysis rules
+
+Both analyzers are pure functions over a list of candles (`app/analysis/`), so they run the same on simulated data now and on any real feed later. Endpoints: `GET /api/analysis/params` (every setting with its default) and `POST /api/analysis` (candles + analysis for a symbol).
+
+### Candle analyzer (video 4)
+
+Per candle: body, upper wick, lower wick, range (absolute and as a share of the range), and where it closed inside its range.
+
+The video gives no numbers, so these are standard textbook defaults. All are editable in the UI.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `doji_max_body_pct` | 0.10 | Doji: body is at most 10% of the range. Doji is checked first, so a doji is never also a hammer. |
+| `marubozu_min_body_pct` | 0.90 | Marubozu: body is at least 90% of the range (wicks together at most 10%). |
+| `hammer_wick_body_ratio` | 2.0 | Hammer: lower wick at least 2x the body. Inverted hammer: upper wick at least 2x the body. |
+| `hammer_max_other_wick_pct` | 0.10 | ...and the opposite wick at most 10% of the range. |
+| Engulfing | (no setting) | Body fully covers the previous candle's body, opposite colour, and is bigger. |
+| `lookback` | 10 | Candles that count as "recent" for checklist questions 1 and 3. |
+| `large_body_ratio` / `small_body_ratio` | 1.5 / 0.5 | Body vs the recent average body: large (decisive) / small (contested). |
+| `rejection_wick_pct` | 0.30 | A wick of 30%+ of the range is reported as a rejection (question 4). |
+| `momentum_run` | 3 | Context: this many same-colour candles with growing bodies (expanding conviction) or shrinking bodies (losing momentum). |
+| `trend_lookback` / `exhaustion_wick_pct` | 5 / 0.50 | Context: a wick of 50%+ of the range after a 5-candle decline (lower wick) or rally (upper wick) is flagged as the first sign of exhaustion, not a reversal by itself. |
+
+Four-question checklist, answered for every candle:
+1. Where did it open relative to recent price? (gap vs previous close, position in the recent range)
+2. Where did it close relative to its own range? (upper / middle / lower third)
+3. How large is the body compared to recent candles? (multiple of the recent average)
+4. What do the wicks tell you about where price was rejected?
+
+Shapes only: the analyzer names hammer and inverted hammer by shape. The video says they only matter at key levels and with volume; that filter comes when key levels are built. On simulated data each candle opens at the previous close, so engulfing shows up very often; those two markers start switched off on the chart.
+
+### Market structure engine (video 7)
+
+| Rule | Implementation |
+| --- | --- |
+| Swing high / low | High above the highs of `swing_length` candles on each side, lows mirrored. Default follows the timeframe (video 8): 3 on Daily, 2 on 4H and below (`swing_length` = 0 means "by timeframe"; set a number to override). Left side must be strictly lower, right side may tie. A swing only counts once those right-side candles have closed, so nothing looks ahead. `strength` = how many candles each side it dominates (more = more significant). |
+| Labels | Each swing high is HH / LH (EH if equal) vs the previous swing high; lows HL / LL (EL). |
+| State | Starts *ranging*. Turns bullish when the latest swings read HH + HL, bearish on LH + LL. |
+| BOS | A candle **close** beyond the most recent unbroken swing in the trend direction (swing high in an uptrend, swing low in a downtrend). A wick alone does not count. |
+| CHoCH | A candle close through the most recent swing against the trend (last higher low in an uptrend, last lower high in a downtrend). |
+| Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
+| While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
+
+### BOS quality, retest entry and higher-timeframe alignment (video 10)
+
+- **Strong vs weak BOS**: three checks. Break candle and volume use the same settings as the CHoCH checks below (`min_body_pct` 0.6, `beyond_ratio` 0.25, `volume_ratio` 1.2, `lookback` 10). The new settings are:
+
+| Check / setting | Default | Meaning |
+| --- | --- | --- |
+| Clean pullback: `clean_efficiency` | 0.5 | The pullback leg (from the broken swing to the pullback low) must be orderly: net move / total close-to-close travel at least 0.5 (1 = a straight line, low = choppy) |
+| Clean pullback: `max_linger` | 5 | ...and at most 5 candles spent after the pullback low before the break (no long grind at support) |
+| `strong_score` | 2 | Checks (of 3) needed for strong |
+
+  The video also mentions pulling back to a "logical level" (order block, FVG, prior swing low). That part waits until order blocks and FVGs are built.
+- **Retest entry status** (bullish BOS; bearish is the mirror): after moving away, price comes back to within `retest_tolerance` of the broken level and closes above it, so **retest held**. A close back below the level first means **failed** (the BOS failed). If the next BOS comes first, the status is **ran without a retest**; otherwise it is **awaiting retest**. A weak BOS that is still awaiting shows "wait for a retest", per the video.
+- **Higher-timeframe alignment**: every BOS and CHoCH is flagged *with HTF*, *against HTF* or *HTF ranging*, using the structure (same rules) on the next timeframe up: 5m/15m to 1h, 1h to 1d, 1d to weekly (built from daily candles). Only HTF candles that had closed by the event count, so there's no look-ahead. You can choose the HTF or switch it off in the UI. 4H isn't used yet (NSE 4H definition still open). On simulated data each interval is generated separately, so the alignment there is only a demo.
+
+### CHoCH quality and confirmation (video 9)
+
+- **Pullback vs CHoCH**: a candle that reaches the last HL (uptrend) or LH (downtrend), within `retest_tolerance` average ranges, but closes on the trend side is a *normal pullback*: structure intact, shown as "PB held" (switch on "Pullbacks that held"). Only a close through the level is a CHoCH.
+- **Strong vs weak**: each CHoCH gets four checks. The video gives no numbers, so these are adjustable starting points:
+
+| Check | Passes when (default) |
+| --- | --- |
+| Break candle | Body at least 60% of its range (`min_body_pct` 0.6) and the close is at least 0.25 average ranges beyond the level (`beyond_ratio`), average over the last 10 candles (`lookback`) |
+| Volume | Break candle volume at least 1.2x the 10-candle average (`volume_ratio`) |
+| Trend maturity | The trend being broken had at least 2 BOS (`mature_bos`) |
+| Held beyond | No close back inside the level within 3 candles (`snapback_candles`) |
+
+  Rating: **sweep** if price closed back inside within the window (the video's clearest tell of a liquidity sweep), **pending** until the window has passed, otherwise **strong** with at least 3 of 4 checks (`strong_score`) and **weak** below that.
+- **Two-step confirmation** (for a bearish CHoCH; a bullish one is the mirror): (1) a new swing high forms below the swing high before the break (a lower high), and (2) a retest: after moving away, price comes back to within `retest_tolerance` of the broken level and does not close back above it. Status: awaiting, new swing formed, retest held, confirmed, or failed (a close back above the level at any point before confirmation). The chart marks Retest, Confirmed and Reclaimed.
+- The confirmation is shown as status only. The trend flips on `choch_to_reverse` CHoCHs in a row that each held for `snapback_candles` (video 7). Sweeps don't count.
+- Strength and confirmation look at candles after the break, so the latest CHoCH updates as new candles close. Detection of the CHoCH itself never looks ahead.
+
+### Swing significance (video 8)
+
+| Level | Candles held each side (default) | Use |
+| --- | --- | --- |
+| Minor | 1 to 2 | Internal structure and entry timing; too noisy for Daily direction |
+| Intermediate | 3 to 4 (`intermediate_min_candles` = 3) | Core 4H/Daily structure: HH/HL, BOS, CHoCH |
+| Major | 5 or more (`major_min_candles` = 5) | Highest-timeframe anchors |
+
+The video's ranges overlap at 3 and 5 ("3 or fewer", "3 to 5", "5+"), so the cut-offs are settings. "Candles held" (`strength`) counts candles on each side until one goes beyond the swing, so it can keep growing as new candles close.
+
+- **Weight**: each swing reports candles held each side, the size of the move into it (from the opposite extreme since the previous opposite swing, in price and %), and how far it cleared the previous swing of the same kind.
+- **Chart**: minor swings show in lower case (`hh`), intermediate as `HH`, major as `HH★`, and the dot grows with the level. A filter hides lower levels (All / Intermediate+ / Major).
+- **Too many swings**: on Daily, if more than 6 swing points are on screen, the chart suggests showing fewer levels, raising the swing size, or zooming in.
+- **Spacing**: the gaps between the last three swing highs and between the last three swing lows are compared. Widening means momentum is building; shrinking (each new high barely clears the last) means the side in control is tiring.
+
+External vs internal: two runs of the same engine, external with `swing_length` (by timeframe) and internal with `internal_swing_length` (1). The "Realign" marker shows the video's entry condition: the first internal CHoCH back in the direction of the external trend (for example, internal structure closing above its own lower high during a pullback in an external uptrend). For now both layers run on the same timeframe. The multi-timeframe version (Daily external, 4H internal) waits for a decision on how to build 4H candles from the NSE session (9:15 to 15:30 IST).
+
+### Why Lightweight Charts and not a TradingView widget
+
+TradingView's embeddable widgets are iframes that load TradingView's own data and can't take custom markings. Lightweight Charts is TradingView's open-source (Apache 2.0) library: it looks the same, takes our candles, and lets us draw our own markers and lines. The license asks for attribution, which the small TradingView logo on the chart provides. Times on the chart are shown in IST.
+
 ## Open design questions (for later)
 
 - Data source and storage (broker feed vs. vendor, tick vs. bar, database for history)
@@ -63,6 +160,7 @@ backend/app/
 - Multi-symbol portfolio backtests, shorting, intraday square-off
 - Risk limits (max loss per day, exposure caps) and order management
 - Persistence for paper/live orders (currently in memory, lost on restart)
+- Multi-timeframe structure: how to define 4H candles for NSE, and which timeframe feeds the internal layer
 
 ## Simulated data notes
 

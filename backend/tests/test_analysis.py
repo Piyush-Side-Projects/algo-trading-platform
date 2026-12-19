@@ -1,0 +1,387 @@
+from datetime import datetime, timedelta, timezone
+
+from fastapi.testclient import TestClient
+
+from app.analysis.candles import CandleParams, Pattern, analyze_candles
+from app.analysis.resample import weekly
+from app.analysis.structure import (BosParams, ChochParams, StructureParams, annotate_htf, analyze_structure, find_swings, internal_realignments, significance,
+                                    spacing)
+from app.core.models import Candle
+from app.main import app
+
+T0 = datetime(2026, 1, 1)
+
+
+def C(i, o, h, l, c):
+    return Candle(ts=T0 + timedelta(days=i), open=o, high=h, low=l, close=c, volume=1000)
+
+
+def bars(ohlc):
+    return [C(i, *x) for i, x in enumerate(ohlc)]
+
+
+def from_closes(closes, wick=0.5):
+    """Candles that open at the previous close, with fixed-size wicks."""
+    out, prev = [], closes[0]
+    for i, c in enumerate(closes):
+        o = prev
+        out.append(C(i, o, max(o, c) + wick, min(o, c) - wick, c))
+        prev = c
+    return out
+
+
+# ---------- candles ----------
+
+def test_measures():
+    a = analyze_candles(bars([(100, 110, 95, 108)]))[0]
+    assert (a.body, a.upper_wick, a.lower_wick, a.range) == (8, 2, 5, 15)
+    assert a.direction == "bullish" and abs(a.close_location - 13 / 15) < 1e-3
+
+
+def test_single_candle_types():
+    cs = bars([
+        (100, 110, 100, 110),   # bullish marubozu (no wicks)
+        (110, 110.2, 100, 100.1),  # bearish marubozu (body 99%)
+        (100, 105, 95, 100.5),  # doji (body 5% of range)
+        (100, 103.2, 90, 103),  # hammer: lower wick 10 >= 2x body 3, upper wick 0.2
+        (100, 113, 99.8, 103),  # inverted hammer
+    ])
+    pats = [a.patterns for a in analyze_candles(cs)]
+    assert pats[0] == [Pattern.BULLISH_MARUBOZU]
+    assert Pattern.BEARISH_MARUBOZU in pats[1]
+    assert pats[2] == [Pattern.DOJI]
+    assert pats[3] == [Pattern.HAMMER]
+    assert pats[4] == [Pattern.INVERTED_HAMMER]
+
+
+def test_thresholds_are_configurable():
+    c = bars([(100, 105, 95, 100.8)])  # body 8% of range
+    assert analyze_candles(c)[0].patterns == [Pattern.DOJI]
+    assert Pattern.DOJI not in analyze_candles(c, CandleParams(doji_max_body_pct=0.05))[0].patterns
+
+
+def test_engulfing():
+    bull = analyze_candles(bars([(105, 106, 99, 100), (99, 108, 98, 107)]))[1]
+    bear = analyze_candles(bars([(100, 106, 99, 105), (106, 107, 98, 99)]))[1]
+    none = analyze_candles(bars([(105, 106, 99, 100), (101, 104, 100, 103)]))[1]  # doesn't cover the body
+    assert Pattern.BULLISH_ENGULFING in bull.patterns
+    assert Pattern.BEARISH_ENGULFING in bear.patterns
+    assert not any("engulfing" in p for p in none.patterns)
+
+
+def test_checklist_has_four_answers():
+    a = analyze_candles(from_closes([100, 101, 102, 101, 103, 110]))
+    last = a[-1]
+    assert len(last.checklist) == 4
+    assert "upper third" in last.checklist[1].answer
+    assert "large" in last.checklist[2].answer
+    assert "No earlier candles" in a[0].checklist[0].answer
+
+
+def test_context_growing_and_shrinking():
+    grow = analyze_candles(from_closes([100, 101, 103, 106]))[-1].context
+    shrink = analyze_candles(from_closes([100, 106, 109, 110]))[-1].context
+    assert any("growing" in n for n in grow)
+    assert any("shrinking" in n for n in shrink)
+
+
+def test_context_long_lower_wick_after_decline():
+    cs = from_closes([110, 108, 106, 104, 102, 100]) + [C(6, 100, 100.5, 94, 100.2)]
+    assert any("selling exhaustion" in n for n in analyze_candles(cs)[-1].context)
+
+
+# ---------- structure ----------
+
+def test_swings_need_n_candles_each_side():
+    highs = [1, 2, 5, 3, 2, 4, 6, 3, 1, 0]
+    cs = [C(i, h - 0.5, h, h - 1, h - 0.5) for i, h in enumerate(highs)]
+    hs = [s for s in find_swings(cs, 2) if s.kind == "high"]
+    assert [s.index for s in hs] == [2, 6]
+    assert hs[0].confirmed_index == 4 and hs[1].label == "HH"
+    # With N=3 index 2 has only two candles on its left, so it can't qualify.
+    assert [s.index for s in find_swings(cs, 3) if s.kind == "high"] == [6]
+
+
+# Up leg, pullback, higher high, higher low, BOS, then a CHoCH that snaps back (a sweep)
+# and a second CHoCH.
+UPTREND_THEN_REVERSAL = [
+    100, 102, 104, 106, 104, 102, 101, 103, 105, 108, 110, 107, 105, 104, 106, 108, 112, 114,
+    111, 109, 108, 110, 112, 116, 118, 115, 112, 110, 108, 105, 103, 106, 108, 107, 104, 101, 98, 96,
+]
+
+
+def test_bos_choch_and_confirmed_reversal():
+    # Strong CHoCH (held 3 candles -> counts as 1), then a second CHoCH that holds -> confirmed reversal.
+    cs = from_closes(STRONG_CHOCH + [94, 92, 90, 93, 95, 92, 88, 86, 85], wick=0.3)
+    r = analyze_structure(cs, swing_length=2, choch_to_reverse=2)
+    assert ("BOS", "bullish") in [(e.kind, e.direction) for e in r.events]
+    c1, c2 = [e for e in r.events if e.kind == "CHoCH"]
+    assert (c1.index, c1.choch_count, c1.counted_index, c1.confirmed_reversal) == (29, 1, 32, False)
+    assert (c2.index, c2.choch_count, c2.counted_index, c2.confirmed_reversal) == (37, 2, 40, True)
+    # one CHoCH is only a warning; the flip happens when the second one has held its 3 candles
+    assert r.trend_by_bar[39] == "bullish" and r.trend_by_bar[40] == "bearish"
+    assert r.trend == "bearish" and c2.trend_after == "bearish"
+
+
+def test_sweep_does_not_count_toward_reversal():
+    cs = from_closes(UPTREND_THEN_REVERSAL + [95, 93, 91], wick=0.3)
+    r = analyze_structure(cs, swing_length=2, choch_to_reverse=2)
+    sweep, held = [e for e in r.events if e.kind == "CHoCH"]
+    assert sweep.strength == "sweep" and sweep.choch_count == 0 and sweep.counted_index is None
+    assert held.choch_count == 1 and not held.confirmed_reversal
+    assert r.trend == "bullish" and r.choch_warnings == 1
+
+
+def test_single_choch_flips_when_configured():
+    cs = from_closes(STRONG_CHOCH + [94, 92, 90], wick=0.3)
+    r = analyze_structure(cs, swing_length=2, choch_to_reverse=1)
+    first = next(e for e in r.events if e.kind == "CHoCH")
+    assert first.confirmed_reversal and r.trend_by_bar[31] == "bullish" and r.trend_by_bar[32] == "bearish"
+
+
+def test_wick_alone_is_not_a_break():
+    closes = [100, 102, 104, 106, 104, 102, 101, 103, 105, 108, 110, 107, 105, 104, 106, 108]
+    cs = from_closes(closes, wick=0.3)
+    base = analyze_structure(cs, 2)
+    assert base.trend == "bullish" and not base.events
+    # A candle that spikes above the 110 high but closes below it: no BOS.
+    spike = cs + [C(len(cs), 108, 113, 107.5, 109.5)]
+    assert not analyze_structure(spike, 2).events
+    close_above = cs + [C(len(cs), 108, 113, 107.5, 111)]
+    ev = analyze_structure(close_above, 2).events
+    assert len(ev) == 1 and ev[0].kind == "BOS" and ev[0].level == 110.3
+
+
+def test_no_lookahead():
+    cs = from_closes(UPTREND_THEN_REVERSAL, wick=0.3)
+    full = analyze_structure(cs, 2)
+    for cut in range(5, len(cs)):
+        part = analyze_structure(cs[:cut], 2)
+        assert part.trend_by_bar == full.trend_by_bar[:cut]
+        core = lambda evs: [(e.kind, e.direction, e.index, e.level, e.choch_count, e.confirmed_reversal, e.trend_after,
+                             e.trend_bos_count) for e in evs]
+        assert core([e for e in full.events if e.index < cut]) == core(part.events)
+        assert [p for p in full.pullbacks if p.index < cut] == part.pullbacks
+
+
+def test_ranging_when_swings_overlap():
+    cs = from_closes([100, 104, 100, 96, 100, 105, 100, 95, 100, 106, 100, 94, 100], wick=0.2)
+    assert analyze_structure(cs, 1).trend == "ranging"
+
+
+def test_internal_realignment():
+    # External uptrend; the pullback prints internal lower highs/lows (internal turns bearish once
+    # two internal CHoCHs have held), then the internal layer closes back above its lower high
+    # while the external trend is still up. Tight candles so the internal swings follow the closes.
+    base = from_closes(UPTREND_THEN_REVERSAL[:25], wick=0.3)
+    tail = [115.5, 116.8, 114.5, 115.2, 113.5, 114.2, 112.8, 113.6, 115, 116, 118, 120]
+    cs = base + [C(25 + k, p, p + 0.2, p - 0.2, p) for k, p in enumerate(tail)]
+    ext, inner = analyze_structure(cs, 2), analyze_structure(cs, 1)
+    assert set(ext.trend_by_bar[24:]) == {"bullish"}
+    assert inner.trend_by_bar[32] == "bearish"
+    al = internal_realignments(ext, inner)
+    assert len(al) == 1 and al[0].direction == "bullish" and al[0].index == 33
+
+
+# ---------- API ----------
+
+client = TestClient(app)
+
+
+def test_analysis_api():
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["structure"]} >= {"swing_length", "choch_to_reverse"}
+    assert any(p["name"] == "doji_max_body_pct" and p["default"] == 0.1 for p in specs["candle"])
+    r = client.post("/api/analysis", json={"symbol": "tcs", "bars": 200,
+                                          "structure": {"swing_length": 3}}).json()
+    assert r["symbol"] == "TCS" and len(r["candles"]) == 200 == len(r["candle_analysis"])
+    assert r["external"]["swing_length"] == 3 and r["internal"]["swing_length"] == 1
+    assert r["external"]["trend"] in {"bullish", "bearish", "ranging"}
+
+
+def test_analysis_api_rejects_bad_params():
+    assert client.post("/api/analysis", json={"symbol": "TCS", "structure": {"swing_length": -1}}).status_code == 422
+    assert client.post("/api/analysis", json={"symbol": "TCS", "interval": "7m"}).status_code == 400
+
+
+# ---------- swing significance (video 8) ----------
+
+def test_significance_levels():
+    assert [significance(n) for n in (1, 2, 3, 4, 5, 10)] == ["minor", "minor", "intermediate", "intermediate", "major", "major"]
+    assert significance(4, intermediate=2, major=4) == "major"
+
+
+def test_swing_strength_level_move_and_clearance():
+    # Peak 10 at index 6 holds 3 candles on the right before 11 takes it out; 11 is the next swing high.
+    highs = [1, 2, 3, 4, 5, 6, 10, 9, 8, 7, 11, 9, 8, 7]
+    cs = [C(i, h - 0.5, h, h - 1, h - 0.5) for i, h in enumerate(highs)]
+    sw = find_swings(cs, 2)
+    first, second = [s for s in sw if s.kind == "high"]
+    low = next(s for s in sw if s.kind == "low")
+    assert first.index == 6 and first.strength == 3 and first.level == "intermediate"
+    assert first.move == 10 - 3  # no earlier swing low: from the lowest low of the 3 candles it holds
+    assert low.index == 9 and low.price == 6
+    assert second.index == 10 and second.label == "HH" and second.clearance == 1
+    assert second.move == 11 - 6  # from the swing low before it
+    assert second.strength == 3
+
+
+def test_swing_length_defaults_by_timeframe():
+    p = StructureParams()
+    assert p.resolved_swing_length("1d") == 3 and p.resolved_swing_length("1h") == 2
+    assert StructureParams(swing_length=4).resolved_swing_length("1d") == 4
+    r = client.post("/api/analysis", json={"symbol": "TCS", "interval": "1d"}).json()
+    assert r["external"]["swing_length"] == 3
+    assert all(s["strength"] >= 3 and s["level"] != "minor" for s in r["external"]["swings"])
+    r = client.post("/api/analysis", json={"symbol": "TCS", "interval": "1h", "bars": 100}).json()
+    assert r["external"]["swing_length"] == 2
+
+
+def test_spacing_widening_vs_shrinking():
+    def sw(prices):
+        cs = []
+        for k, p in enumerate(prices):  # V-shaped peaks: each peak holds 3 candles each side
+            base = p - 4
+            cs += [C(len(cs) + j, 0, x, x - 1, x - 0.5) for j, x in enumerate([base, base + 1, base + 2, p, base + 2, base + 1])]
+        return find_swings(cs, 2)
+    assert spacing(sw([10, 12, 16]), "high") == "widening"
+    assert spacing(sw([10, 14, 15]), "high") == "shrinking"
+    assert spacing(sw([10, 14]), "high") == "n/a"
+    assert spacing(sw([10, 14, 12]), "high") == "n/a"
+
+
+def test_spacing_note_in_result():
+    r = analyze_structure(from_closes(UPTREND_THEN_REVERSAL[:25], wick=0.3), 2)
+    assert r.trend == "bullish" and r.spacing_highs in {"widening", "shrinking", "steady"}
+    assert r.spacing_note
+
+
+# ---------- CHoCH quality and confirmation (video 9) ----------
+
+# Uptrend with two BOS, a pullback that holds the last HL (107.7), then a full-bodied high-volume
+# close through it, a bounce back up to the level that fails (retest), and a lower high.
+STRONG_CHOCH = UPTREND_THEN_REVERSAL[:25] + [115, 112, 110, 108, 100, 99, 98, 101, 104, 107, 103, 100, 97]
+
+
+def strong_choch_candles():
+    cs = from_closes(STRONG_CHOCH, wick=0.3)
+    cs[29] = cs[29].model_copy(update={"volume": 5000})
+    return cs
+
+
+def test_pullback_that_holds_is_not_a_choch():
+    r = analyze_structure(strong_choch_candles(), 2)
+    pb = r.pullbacks[0]
+    assert pb.index == 28 and pb.level == 107.7 and pb.trend == "bullish" and not pb.wick_through
+    assert all(e.index != 28 for e in r.events)
+
+
+def test_strong_choch_with_two_step_confirmation():
+    r = analyze_structure(strong_choch_candles(), 2)
+    e = next(e for e in r.events if e.kind == "CHoCH")
+    assert (e.index, e.level, e.trend_bos_count) == (29, 107.7, 2)
+    assert {k.name: k.passed for k in e.checks} == {
+        "break_candle": True, "volume": True, "trend_maturity": True, "held_beyond": True}
+    assert e.strength == "strong" and e.strength_score == 4
+    assert e.opposing_swing_index == 34  # the lower high at 107
+    assert e.retest_index == 34  # that bounce reached the broken level and closed below it
+    assert e.confirmation == "confirmed" and e.confirmed_index == 36  # the lower high is known 2 candles later
+
+
+def test_choch_quality_thresholds_are_configurable():
+    r = analyze_structure(strong_choch_candles(), 2, choch=ChochParams(volume_ratio=10, mature_bos=5))
+    e = next(e for e in r.events if e.kind == "CHoCH")
+    assert e.strength_score == 2 and e.strength == "weak"
+
+
+def test_snap_back_marks_a_sweep_and_fails_confirmation():
+    r = analyze_structure(from_closes(UPTREND_THEN_REVERSAL, wick=0.3), 2)
+    e = next(e for e in r.events if e.kind == "CHoCH")
+    assert e.index == 29 and e.strength == "sweep"  # closed back above 107.7 three candles later
+    assert e.confirmation == "failed" and e.failed_index == 32
+
+
+def test_choch_pending_until_snapback_window_passes():
+    cs = strong_choch_candles()[:31]  # only one candle after the break
+    e = next(e for e in analyze_structure(cs, 2).events if e.kind == "CHoCH")
+    assert e.strength == "pending" and e.confirmation == "awaiting"
+    held = next(k for k in e.checks if k.name == "held_beyond")
+    assert held.passed is None
+
+
+def test_analysis_api_has_choch_params():
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["choch"]} >= {"volume_ratio", "snapback_candles", "strong_score"}
+    r = client.post("/api/analysis", json={"symbol": "INFY", "choch": {"snapback_candles": 2}})
+    assert r.status_code == 200
+    for e in r.json()["external"]["events"]:
+        assert e["strength"] is not None
+        assert (e["confirmation"] is not None) == (e["kind"] == "CHoCH")
+        assert (e["retest_status"] is not None) == (e["kind"] == "BOS")
+
+
+# ---------- BOS quality, retest entry and HTF alignment (video 10) ----------
+
+def test_strong_bos_with_clean_pullback_and_retest():
+    cs = from_closes(UPTREND_THEN_REVERSAL[:25], wick=0.3)
+    bos = next(e for e in analyze_structure(cs, 2).events if e.kind == "BOS")
+    assert (bos.index, bos.level) == (16, 110.3)
+    assert {k.name: k.passed for k in bos.checks} == {"break_candle": True, "volume": False, "clean_pullback": True}
+    assert bos.strength == "strong" and bos.strength_score == 2
+    assert bos.retest_status == "retest_held" and bos.retest_index == 18  # dipped back to 110.3 and held
+    cs[16] = cs[16].model_copy(update={"volume": 5000})
+    assert next(e for e in analyze_structure(cs, 2).events if e.kind == "BOS").strength_score == 3
+
+
+def test_choppy_pullback_makes_a_weak_bos():
+    grind = [111, 111.8, 110.5, 111.5, 110.8, 111.3, 110.9, 111.2, 111, 116]
+    cs = from_closes(UPTREND_THEN_REVERSAL[:18] + grind, wick=0.3)
+    bos = [e for e in analyze_structure(cs, 2).events if e.kind == "BOS"][-1]
+    assert bos.index == 27 and bos.level == 114.3
+    clean = next(k for k in bos.checks if k.name == "clean_pullback")
+    assert clean.passed is False
+    assert bos.strength == "weak"
+    assert analyze_structure(cs, 2, bos=BosParams(clean_efficiency=0, max_linger=50)).events[-1].strength == "strong"
+
+
+def test_bos_retest_failed_and_no_retest():
+    failed = from_closes(UPTREND_THEN_REVERSAL[:25] + [117, 116, 113], wick=0.3)
+    e = [e for e in analyze_structure(failed, 2).events if e.kind == "BOS"][-1]
+    assert e.index == 23 and e.retest_status == "failed" and e.failed_index == 27
+    ran = from_closes(UPTREND_THEN_REVERSAL[:25] + [117, 116, 117.5, 119, 121], wick=0.3)
+    evs = [e for e in analyze_structure(ran, 2).events if e.kind == "BOS"]
+    assert evs[1].index == 23 and evs[1].retest_status == "no_retest"  # next BOS came first
+    assert evs[-1].retest_status == "awaiting"
+
+
+def test_htf_alignment_flag_uses_closed_htf_candles_only():
+    cs = from_closes(UPTREND_THEN_REVERSAL[:25], wick=0.3)
+    r = analyze_structure(cs, 2)
+    htf = analyze_structure(cs, 2)
+    annotate_htf(r, htf, cs, timedelta(days=1))
+    bos = next(e for e in r.events if e.kind == "BOS")
+    assert bos.htf_trend == htf.trend_by_bar[bos.index - 1]  # the HTF candle at the same time hasn't closed
+    assert bos.htf_alignment == "aligned"
+    bear = analyze_structure(from_closes(list(reversed(UPTREND_THEN_REVERSAL[:25])), wick=0.3), 2)
+    annotate_htf(r, bear, cs, timedelta(days=1))
+    assert {e.htf_alignment for e in r.events if e.htf_trend == "bearish"} <= {"against"}
+
+
+def test_weekly_resample():
+    monday = datetime(2026, 1, 4, 18, 30, tzinfo=timezone.utc)  # Mon 5 Jan 2026 00:00 IST
+    daily = [Candle(ts=monday + timedelta(days=i), open=100 + i, high=101 + i, low=99 + i, close=100.5 + i, volume=10)
+             for i in range(14)]
+    w = weekly(daily)
+    assert len(w) == 2
+    assert (w[0].open, w[0].high, w[0].low, w[0].close, w[0].volume) == (100, 107, 99, 106.5, 70)
+
+
+def test_analysis_api_htf():
+    r = client.post("/api/analysis", json={"symbol": "TCS", "interval": "1d"}).json()
+    assert r["htf_interval"] == "1w" and r["htf_trend"] in {"bullish", "bearish", "ranging"}
+    assert any(e["htf_alignment"] for e in r["external"]["events"])
+    off = client.post("/api/analysis", json={"symbol": "TCS", "interval": "1h", "htf": "off"}).json()
+    assert off["htf_interval"] is None and all(e["htf_alignment"] is None for e in off["external"]["events"])
+    assert client.post("/api/analysis", json={"symbol": "TCS", "htf": "3h"}).status_code == 400
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["bos"]} == {"clean_efficiency", "max_linger", "strong_score"}
