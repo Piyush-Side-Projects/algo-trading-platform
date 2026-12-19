@@ -3,10 +3,16 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.analysis import (CandleAnalysis, CandleParams, StructureParams, StructureResult,
-                          analyze_candles, analyze_structure, internal_realignments)
+from app.analysis import CandleParams, StructureParams
+from app.analysis.fvg import FvgParams
+from app.analysis.liquidity import LiquidityParams
+from app.analysis.orderblocks import OrderBlockParams
 from app.analysis.resample import HTF_FOR, htf_candles
-from app.analysis.structure import Alignment, BosParams, ChochParams, annotate_htf
+from app.analysis.sessions import SessionParams
+from app.analysis.structure import BosParams, ChochParams
+from app.analysis.volume import VolumeParams
+from app.analysis.mtf import PRESETS, ORDER, MtfParams, MtfResult, analyze_mtf, base_interval
+from app.analysis.pipeline import AnalysisRequest, AnalysisResult, build_analysis
 from app.api import deps
 from app.backtest.engine import BacktestResult, run_backtest
 from app.broker import Broker
@@ -121,35 +127,19 @@ class AnalysisParams(BaseModel):
     structure: list[ParamSpec]
     choch: list[ParamSpec]
     bos: list[ParamSpec]
+    liquidity: list[ParamSpec]
+    order_blocks: list[ParamSpec]
+    fvg: list[ParamSpec]
+    volume: list[ParamSpec]
+    sessions: list[ParamSpec]
+    mtf: list[ParamSpec]
 
 
 @router.get("/analysis/params", response_model=AnalysisParams)
 def analysis_params():
     """Every tunable threshold with its default, so the UI can build the settings form."""
-    return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams))
-
-
-class AnalysisRequest(BaseModel):
-    symbol: str
-    interval: str = "1d"
-    bars: int = Field(default=250, ge=20, le=2000)
-    candle: CandleParams = CandleParams()
-    structure: StructureParams = StructureParams()
-    choch: ChochParams = ChochParams()
-    bos: BosParams = BosParams()
-    htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
-
-
-class AnalysisResult(BaseModel):
-    symbol: str
-    interval: str
-    candles: list[Candle]
-    candle_analysis: list[CandleAnalysis]
-    external: StructureResult
-    internal: StructureResult
-    realignments: list[Alignment]
-    htf_interval: str | None = None
-    htf_trend: str | None = None
+    return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams), liquidity=_specs(LiquidityParams),
+                          order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams), volume=_specs(VolumeParams), sessions=_specs(SessionParams), mtf=_specs(MtfParams))
 
 
 @router.post("/analysis", response_model=AnalysisResult)
@@ -158,25 +148,45 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
         candles = d.history(req.symbol.upper(), req.interval, req.bars)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    s = req.structure
-    levels = (s.intermediate_min_candles, s.major_min_candles)
-    external = analyze_structure(candles, s.resolved_swing_length(req.interval), s.choch_to_reverse, *levels,
-                                 req.choch, req.bos)
-    internal = analyze_structure(candles, s.internal_swing_length, s.choch_to_reverse, *levels, req.choch, req.bos)
-
-    # Higher-timeframe alignment (video 10): structure on the next timeframe up, as of each event.
+    # Higher-timeframe alignment (video 10) uses the next timeframe up from the data provider.
     htf = HTF_FOR.get(req.interval) if req.htf == "auto" else None if req.htf == "off" else req.htf
-    htf_trend = None
+    hdata = None
     if htf:
         try:
             hc, step = htf_candles(d, req.symbol.upper(), htf, candles[0].ts)
         except ValueError as e:
             raise HTTPException(400, str(e))
-        h = analyze_structure(hc, s.resolved_swing_length(htf), s.choch_to_reverse, *levels, req.choch, req.bos)
-        annotate_htf(external, h, hc, step)
-        annotate_htf(internal, h, hc, step)
-        htf_trend = h.trend
-    return AnalysisResult(symbol=req.symbol.upper(), interval=req.interval, candles=candles,
-                          candle_analysis=analyze_candles(candles, req.candle), external=external,
-                          internal=internal, realignments=internal_realignments(external, internal),
-                          htf_interval=htf, htf_trend=htf_trend)
+        hdata = (htf, hc, step)
+    return build_analysis(req.symbol.upper(), req.interval, candles, req, hdata)
+
+
+class MtfRequest(AnalysisRequest):
+    preset: str = Field(default="swing", description='"swing" (default, Weekly/Daily/4H), "intraday", "scalp" or "custom".')
+    lower: str | None = Field(default=None, description="Lower tier choice where the preset offers two (e.g. 1h or 15m).")
+    tiers: list[str] | None = Field(default=None, description="Custom [higher, medium, lower], used when preset is custom.")
+    bars: int = Field(default=300, ge=50, le=2000, description="Lower-tier candles to analyse.")
+    mtf: MtfParams = MtfParams()
+
+
+@router.post("/mtf", response_model=MtfResult)
+def mtf(req: MtfRequest, d: MarketDataProvider = Depends(deps.data_provider)):
+    """Video 16: higher = context, medium = zones, lower = entry. All tiers resampled from one base series."""
+    if req.preset == "custom":
+        if not req.tiers or len(req.tiers) != 3 or any(t not in ORDER for t in req.tiers):
+            raise HTTPException(400, f"Custom tiers need three of {ORDER}")
+        tiers = tuple(req.tiers)
+    elif req.preset in PRESETS:
+        (h, m, lo), choices = PRESETS[req.preset]
+        if req.lower and req.lower not in choices:
+            raise HTTPException(400, f"Lower tier for {req.preset} must be one of {choices}")
+        tiers = (h, m, req.lower or lo)
+    else:
+        raise HTTPException(400, f"Unknown preset {req.preset!r}")
+    if not ORDER.index(tiers[0]) > ORDER.index(tiers[1]) > ORDER.index(tiers[2]):
+        raise HTTPException(400, "Tiers must go from higher to lower timeframe")
+    base = base_interval(tiers)
+    try:
+        candles = d.history(req.symbol.upper(), base, 5000)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return analyze_mtf(candles, tiers, req.preset, req, req.mtf, req.bars)

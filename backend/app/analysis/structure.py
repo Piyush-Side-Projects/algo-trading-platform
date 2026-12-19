@@ -38,6 +38,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from app.analysis.volume import VolumeTag
 from app.core.models import Candle
 
 MAX_STRENGTH = 100  # cap for the significance count
@@ -150,6 +151,7 @@ class StructureEvent(BaseModel):
     # ---- Higher-timeframe alignment (both kinds), filled in by the API when an HTF is used.
     htf_trend: str | None = None
     htf_alignment: str | None = None  # "aligned" | "against" | "htf_ranging"
+    volume: VolumeTag | None = None  # video 14: confirms / questions / neutral
 
 
 class Pullback(BaseModel):
@@ -528,19 +530,27 @@ def internal_realignments(external: StructureResult, internal: StructureResult) 
     return out
 
 
+def htf_lookup(htf: StructureResult, htf_candles: list[Candle], htf_step):
+    """Return f(ts) -> HTF trend as of the last HTF candle that had closed by `ts` (or None)."""
+    import bisect
+    closes = [c.ts + htf_step for c in htf_candles]
+
+    def trend_at(ts: datetime) -> str | None:
+        j = bisect.bisect_right(closes, ts) - 1
+        return htf.trend_by_bar[j] if j >= 0 else None
+    return trend_at
+
+
+def alignment(direction: str, htf_trend: str | None) -> str | None:
+    if htf_trend is None:
+        return None
+    return "htf_ranging" if htf_trend == "ranging" else "aligned" if htf_trend == direction else "against"
+
+
 def annotate_htf(result: StructureResult, htf: StructureResult, htf_candles: list[Candle], htf_step) -> None:
     """Mark each event with the higher-timeframe trend as of the last HTF candle that had
     closed by the event's candle (no look-ahead)."""
-    closes = [c.ts + htf_step for c in htf_candles]
+    trend_at = htf_lookup(htf, htf_candles, htf_step)
     for ev in result.events:
-        j = None
-        for k, close in enumerate(closes):
-            if close <= ev.ts:
-                j = k
-            else:
-                break
-        if j is None:
-            continue
-        ht = htf.trend_by_bar[j]
-        ev.htf_trend = ht
-        ev.htf_alignment = "htf_ranging" if ht == "ranging" else "aligned" if ht == ev.direction else "against"
+        ev.htf_trend = trend_at(ev.ts)
+        ev.htf_alignment = alignment(ev.direction, ev.htf_trend)

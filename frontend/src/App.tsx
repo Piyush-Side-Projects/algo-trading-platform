@@ -3,10 +3,11 @@ import { api } from "./api";
 import type { Health } from "./types";
 import Dashboard from "./pages/Dashboard";
 import Analysis from "./pages/Analysis";
+import Mtf from "./pages/Mtf";
 import Backtest from "./pages/Backtest";
 import PaperTrading from "./pages/PaperTrading";
 
-const TABS = { dashboard: "Market", analysis: "Chart analysis", backtest: "Backtest", paper: "Paper trading" } as const;
+const TABS = { dashboard: "Market", analysis: "Chart analysis", mtf: "Multi-timeframe", backtest: "Backtest", paper: "Paper trading" } as const;
 type Tab = keyof typeof TABS;
 
 export default function App() {
@@ -39,6 +40,7 @@ export default function App() {
         {down && <div className="card error">Can't reach the backend. Start it with <code>uvicorn app.main:app --reload</code> in <code>backend/</code>.</div>}
         {tab === "dashboard" && <Dashboard />}
         {tab === "analysis" && <Analysis />}
+        {tab === "mtf" && <Mtf />}
         {tab === "backtest" && <Backtest />}
         {tab === "paper" && <PaperTrading />}
       </main>

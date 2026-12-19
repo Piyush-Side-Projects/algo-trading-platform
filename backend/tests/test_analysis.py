@@ -3,6 +3,9 @@ from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 
 from app.analysis.candles import CandleParams, Pattern, analyze_candles
+from app.analysis.liquidity import LiquidityParams, analyze_liquidity, auto_round_step, round_levels
+from app.analysis.fvg import FvgParams, analyze_fvgs, find_fvgs
+from app.analysis.orderblocks import OrderBlockParams, analyze_order_blocks
 from app.analysis.resample import weekly
 from app.analysis.structure import (BosParams, ChochParams, StructureParams, annotate_htf, analyze_structure, find_swings, internal_realignments, significance,
                                     spacing)
@@ -385,3 +388,496 @@ def test_analysis_api_htf():
     assert client.post("/api/analysis", json={"symbol": "TCS", "htf": "3h"}).status_code == 400
     specs = client.get("/api/analysis/params").json()
     assert {p["name"] for p in specs["bos"]} == {"clean_efficiency", "max_linger", "strong_score"}
+
+
+# ---------- liquidity pools and sweeps (video 11) ----------
+
+def ladder(highs, sweep_at=None, sweep=None):
+    """Tight candles: high as given, open 1.5 below, close 1 below, low 2 below."""
+    out = []
+    for i, h in enumerate(highs):
+        out.append(C(i, *sweep) if i == sweep_at else C(i, h - 1.5, h, h - 2, h - 1))
+    return out
+
+
+EQH = [102, 104, 106, 108, 110, 108, 106, 104, 103, 105, 107, 108.5, 110.05, 108, 106, 105, 104, 0, 107, 106, 105]
+
+
+def test_equal_highs_merge_into_one_pool():
+    cs = ladder(EQH[:17])
+    sw = find_swings(cs, 2)
+    liq = analyze_liquidity(cs, sw)
+    eq = [p for p in liq.pools if p.kind == "equal"]
+    assert len(eq) == 1 and eq[0].side == "buy_side" and eq[0].touches == 2
+    assert eq[0].level == 110.05 and eq[0].swing_indexes == [4, 12] and eq[0].start_index == 14
+    first = next(p for p in liq.pools if p.swing_indexes == [4])
+    assert first.status == "merged" and first.merged_into == eq[0].id
+    # with a tighter tolerance the two highs stay separate
+    tight = analyze_liquidity(cs, sw, LiquidityParams(equal_tolerance_pct=0.01))
+    assert not any(p.kind == "equal" for p in tight.pools)
+
+
+def test_sweep_of_equal_highs_held():
+    cs = ladder(EQH, sweep_at=17, sweep=(109.5, 111, 107.8, 108))  # long upper wick, closes near the low
+    liq = analyze_liquidity(cs, find_swings(cs, 2))
+    s = liq.sweeps[0]
+    assert (s.index, s.side, s.direction, s.pool_kind, s.level, s.touches) == (17, "buy_side", "bearish", "equal", 110.05, 2)
+    assert s.status == "held" and s.resolved_index == 20
+    assert next(p for p in liq.pools if p.id == s.pool_id).status == "swept"
+
+
+def test_tapped_broken_and_broke_through():
+    weak = ladder(EQH, sweep_at=17, sweep=(108, 110.5, 107.5, 109.8))  # closed back below, weak close
+    assert analyze_liquidity(weak, find_swings(weak, 2)).sweeps == []
+    pool = [p for p in analyze_liquidity(weak, find_swings(weak, 2)).pools if p.kind == "equal"][0]
+    assert pool.status == "tapped"
+    run = ladder(EQH, sweep_at=17, sweep=(108, 112, 107.8, 111.5))  # closed above: orders run
+    assert [p for p in analyze_liquidity(run, find_swings(run, 2)).pools if p.kind == "equal"][0].status == "broken"
+    fail = ladder(EQH[:18] + [111.5, 112, 113], sweep_at=17, sweep=(109.5, 111, 107.8, 108))
+    s = analyze_liquidity(fail, find_swings(fail, 2)).sweeps[0]
+    assert s.status == "broke_through" and s.resolved_index == 18
+
+
+def test_sell_side_sweep_and_thresholds():
+    mirror = [C(i, 300 - (h - 1.5), 300 - (h - 2), 300 - h, 300 - (h - 1)) for i, h in enumerate(EQH)]
+    mirror[17] = C(17, 300 - 109.5, 300 - 107.8, 300 - 111, 300 - 108)
+    liq = analyze_liquidity(mirror, find_swings(mirror, 2))
+    assert liq.sweeps[0].side == "sell_side" and liq.sweeps[0].direction == "bullish"
+    strict = analyze_liquidity(mirror, find_swings(mirror, 2), LiquidityParams(sweep_wick_pct=0.9))
+    assert strict.sweeps == []
+
+
+def test_pools_only_exist_after_their_swing_is_confirmed():
+    cs = ladder(EQH, sweep_at=17, sweep=(109.5, 111, 107.8, 108))
+    sw = find_swings(cs, 2)
+    for p in analyze_liquidity(cs, sw).pools:
+        assert p.start_index >= max(s.confirmed_index for s in sw if s.index in p.swing_indexes)
+
+
+def test_round_levels():
+    assert [auto_round_step(x) for x in (50, 250, 800, 2500, 12000, 40000)] == [5, 10, 50, 100, 500, 1000]
+    lv = round_levels(2537.4, 100, 2)
+    assert [r.price for r in lv] == [2400, 2500, 2600, 2700]
+    assert [r.side for r in lv] == ["below", "below", "above", "above"]
+
+
+def test_analysis_api_liquidity():
+    r = client.post("/api/analysis", json={"symbol": "TCS", "liquidity": {"round_step": 25, "round_count": 2}}).json()
+    liq = r["liquidity"]
+    assert liq["round_step"] == 25 and len(liq["round_levels"]) == 4
+    assert all(p["side"] in {"buy_side", "sell_side"} for p in liq["pools"])
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["liquidity"]} >= {"equal_tolerance_pct", "sweep_wick_pct", "round_step"}
+
+
+# ---------- order blocks (video 12) ----------
+
+def ob_candles(touch=None, after=None, leg_volume=3000):
+    """Flat base, a bearish OB candle (index 10, zone 99.2-100.8), a two-candle bullish
+    displacement leaving a gap, a drift higher, then an optional return to the zone."""
+    cs = [C(i, 100, 100.5, 99.5, 100.2) for i in range(10)]
+    cs.append(C(10, 100.5, 100.8, 99.2, 99.5))  # OB: last bearish candle
+    cs.append(C(11, 99.5, 101.7, 99.4, 101.5))  # displacement 1
+    cs.append(C(12, 101.5, 103.7, 101.3, 103.5))  # displacement 2 (low 101.3 > OB high 100.8: FVG)
+    cs[11] = cs[11].model_copy(update={"volume": leg_volume})
+    cs[12] = cs[12].model_copy(update={"volume": leg_volume})
+    cs += [C(13 + k, 103.5 - k * 0.5, 104 - k * 0.5, 102.8 - k * 0.5, 103 - k * 0.5) for k in range(3)]
+    if touch:
+        cs.append(C(len(cs), *touch))
+    for a in after or []:
+        cs.append(C(len(cs), *a))
+    return cs
+
+
+def run_ob(cs, **kw):
+    return analyze_order_blocks(cs, find_swings(cs, 2), [], [], ["ranging"] * len(cs), OrderBlockParams(**kw))
+
+
+def test_bullish_order_block_detected_and_valid():
+    obs = run_ob(ob_candles())
+    ob = next(o for o in obs if o.index == 10)
+    assert ob.direction == "bullish" and (ob.low, ob.high) == (99.2, 100.8)
+    assert ob.known_index == 12 and ob.displacement_end == 12
+    assert {c.name: c.passed for c in ob.checks} == {"displacement": True, "imbalance": True, "location": True}
+    assert ob.valid and ob.fvg == (100.8, 101.3) and "at a prior swing low" in ob.location
+    assert ob.status == "untouched"
+
+
+def test_order_block_needs_displacement_and_volume():
+    assert not any(o.index == 10 for o in run_ob(ob_candles(), displacement_ratio=10))
+    weak = next(o for o in run_ob(ob_candles(leg_volume=1000)) if o.index == 10)
+    assert weak.criteria_met == 2 and not weak.valid
+    assert next(o for o in run_ob(ob_candles(leg_volume=1000), min_criteria=2) if o.index == 10).valid
+
+
+def test_mitigation_held_with_wick_and_close_away():
+    ob = next(o for o in run_ob(ob_candles(touch=(101.8, 102, 100.4, 101.6))) if o.index == 10)
+    assert ob.status == "held" and ob.reaction == "wick_close_away" and ob.touch_index == 16
+    assert {c.name: c.passed for c in ob.interpretation} == {"location": True, "structure": False, "reaction": True}
+    assert ob.interpretation_score == 2  # chart trend is ranging, so structure doesn't agree
+
+
+def test_mitigation_slow_and_invalidated():
+    slow = next(o for o in run_ob(ob_candles(touch=(101.8, 102, 100.2, 100.6), after=[(100.6, 101.5, 100.5, 101.3)]))
+                if o.index == 10)
+    assert slow.status == "held" and slow.reaction == "slow" and slow.reaction_index == 17
+    dead = next(o for o in run_ob(ob_candles(touch=(101.8, 102, 98.5, 98.9))) if o.index == 10)
+    assert dead.status == "invalidated" and dead.invalidated_index == 16
+    # a wick below the low that closes back inside is not an invalidation
+    wick = next(o for o in run_ob(ob_candles(touch=(101.8, 102, 98.8, 99.6))) if o.index == 10)
+    assert wick.status == "mitigating"
+
+
+def test_order_block_htf_alignment():
+    cs = ob_candles(touch=(101.8, 102, 100.4, 101.6))
+    obs = analyze_order_blocks(cs, find_swings(cs, 2), [], [], ["ranging"] * len(cs), OrderBlockParams(),
+                               htf_trend_at=lambda ts: "bullish")
+    ob = next(o for o in obs if o.index == 10)
+    assert ob.htf_alignment == "aligned" and ob.interpretation_score == 3
+
+
+def test_analysis_api_order_blocks():
+    r = client.post("/api/analysis", json={"symbol": "RELIANCE", "order_blocks": {"min_criteria": 2}}).json()
+    for ob in r["order_blocks"]:
+        assert ob["low"] <= ob["high"] and ob["known_index"] > ob["index"]
+        assert ob["valid"] == (ob["criteria_met"] >= 2)
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["order_blocks"]} >= {"displacement_ratio", "volume_ratio", "min_criteria"}
+
+
+# ---------- fair value gaps (video 13) ----------
+
+def gap_at(gaps, index):
+    return next(g for g in gaps if g.index == index)
+
+
+def test_fvg_detection_zone_and_strength():
+    cs = ob_candles()
+    g = gap_at(analyze_fvgs(cs, "1d", [], ["ranging"] * len(cs)), 11)
+    assert g.direction == "bullish" and (g.bottom, g.top) == (100.8, 101.3) and g.known_index == 12
+    assert {c.name: c.passed for c in g.checks} == {
+        "displacement": True, "timeframe": True, "context": False, "freshness": True}
+    assert g.strength == "strong" and g.status == "fresh"
+    hourly = gap_at(analyze_fvgs(cs, "1h", [], ["ranging"] * len(cs)), 11)
+    assert hourly.strength_score == 2 and hourly.strength == "weak"  # 1h is below the 4H timeframe weight
+    aligned = gap_at(analyze_fvgs(cs, "1d", [], ["ranging"] * len(cs), htf_trend_at=lambda ts: "bullish"), 11)
+    assert aligned.htf_alignment == "aligned" and not next(c for c in aligned.checks if c.name == "context").passed  # no BOS
+
+
+def test_fvg_size_filter_and_bearish():
+    cs = ob_candles()
+    assert not any(g.index == 11 for g in find_fvgs(cs, FvgParams(min_size_ratio=1)))
+    mirror = [C(i, 300 - c.open, 300 - c.low, 300 - c.high, 300 - c.close) for i, c in enumerate(cs)]
+    g = gap_at(find_fvgs(mirror), 11)
+    assert g.direction == "bearish" and (g.bottom, g.top) == (198.7, 199.2)
+
+
+def test_fvg_mitigation_partial_and_invalidation():
+    def status(touch, after=None):
+        cs = ob_candles(touch=touch, after=after)
+        return gap_at(analyze_fvgs(cs, "1d", [], ["ranging"] * len(cs)), 11)
+    m = status((101.8, 102, 101.0, 101.6))
+    assert m.status == "mitigated" and m.reaction == "close_away" and m.touch_index == 16 and m.depth == 0.6
+    p = status((101.8, 102, 101.1, 101.2), after=[(101.5, 102, 101.4, 101.9)])
+    assert p.status == "partial" and not next(c for c in p.checks if c.name == "freshness").passed
+    assert p.strength == "weak"  # downgraded from strong once it was entered without a reaction
+    x = status((101.8, 102, 100.5, 100.6))
+    assert x.status == "invalidated" and x.invalidated_index == 16
+
+
+def test_order_block_and_fvg_confluence():
+    cs = ob_candles()
+    gaps = analyze_fvgs(cs, "1d", [], ["ranging"] * len(cs))
+    obs = analyze_order_blocks(cs, find_swings(cs, 2), [], [], ["ranging"] * len(cs), OrderBlockParams(), fvgs=gaps)
+    ob = next(o for o in obs if o.index == 10)
+    g = gap_at(gaps, 11)
+    assert g.id in ob.fvg_ids and g.ob_id == ob.id
+    # the OB imbalance criterion uses the same size filter
+    small = analyze_fvgs(cs, "1d", [], ["ranging"] * len(cs), FvgParams(min_size_ratio=5))
+    weak = next(o for o in analyze_order_blocks(cs, find_swings(cs, 2), [], [], ["ranging"] * len(cs),
+                                                 OrderBlockParams(), fvgs=small) if o.index == 10)
+    assert not next(c for c in weak.checks if c.name == "imbalance").passed
+
+
+def test_analysis_api_fvgs():
+    r = client.post("/api/analysis", json={"symbol": "RELIANCE", "fvg": {"min_size_ratio": 0.5}}).json()
+    assert all(g["size_ratio"] >= 0.5 and g["bottom"] < g["top"] for g in r["fvgs"])
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["fvg"]} >= {"min_size_ratio", "displacement_ratio", "min_timeframe_minutes"}
+
+
+# ---------- volume (video 14) ----------
+
+from app.analysis.volume import (VolumeParams, analyze_volume, classify_candles, tag_event, tag_fvg, tag_sweep,
+                                 volume_profile)
+
+
+def with_volume(cs, vols):
+    return [c.model_copy(update={"volume": v}) for c, v in zip(cs, vols)]
+
+
+def test_four_price_volume_combinations_in_uptrend():
+    cs = with_volume(from_closes([100, 101, 102, 103, 104, 106, 107, 106]), [1000, 1000, 1000, 1000, 1000, 2000, 500, 500])
+    p = VolumeParams(lookback=4)
+    v = classify_candles(cs, ["bullish"] * len(cs), p)
+    assert (v[5].combo, v[5].signal, v[5].alignment) == ("up_up", "continuation", "aligned")
+    assert (v[6].combo, v[6].signal, v[6].alignment) == ("up_down", "exhaustion_warning", "diverging")
+    assert (v[7].combo, v[7].signal, v[7].alignment) == ("down_down", "healthy_pullback", "aligned")
+    assert v[3].combo is None and v[3].level == "average"  # volume at the average: no read
+
+
+def test_combinations_mirror_in_downtrend_and_ranging_has_no_trend_label():
+    cs = with_volume(from_closes([110, 109, 108, 107, 106, 104, 105]), [1000] * 5 + [2000, 400])
+    p = VolumeParams(lookback=4)
+    v = classify_candles(cs, ["bearish"] * len(cs), p)
+    assert (v[5].combo, v[5].signal) == ("down_up", "continuation")
+    assert (v[6].combo, v[6].signal) == ("up_down", "healthy_pullback")
+    r = classify_candles(cs, ["ranging"] * len(cs), p)
+    assert r[5].combo == "down_up" and r[5].signal is None and r[5].alignment is None
+
+
+def test_key_candle_tags_confirm_or_question():
+    cs = strong_choch_candles()
+    s = analyze_structure(cs, 2, 2)
+    ev = s.events[-1]
+    p = VolumeParams(lookback=10)
+    hi = with_volume(cs, [1000] * ev.index + [3000] + [1000] * (len(cs) - ev.index - 1))
+    lo = with_volume(cs, [1000] * ev.index + [300] + [1000] * (len(cs) - ev.index - 1))
+    assert tag_event(hi, ev, p).verdict == "confirms"
+    assert tag_event(lo, ev, p).verdict == "questions"
+    assert tag_event(with_volume(cs, [1000] * len(cs)), ev, p).verdict == "neutral"
+
+
+def test_sweep_volume_needs_very_high_volume_and_recovery():
+    cs = ladder(EQH, 17, (107, 111, 106.5, 107.5))
+    sw = analyze_liquidity(cs, find_swings(cs, 2), LiquidityParams()).sweeps[0]
+    p = VolumeParams(lookback=10)
+    vols = lambda v: [1000] * 17 + [v] + [1000] * (len(cs) - 18)
+    assert tag_sweep(with_volume(cs, vols(2000)), sw, p).verdict == "confirms"
+    assert tag_sweep(with_volume(cs, vols(1300)), sw, p).verdict == "neutral"  # high but not 'very high'
+    assert tag_sweep(with_volume(cs, vols(500)), sw, p).verdict == "questions"
+    assert tag_sweep(with_volume(cs, vols(2000)), sw.model_copy(update={"status": "broke_through"}), p).verdict == "questions"
+
+
+def test_fvg_displacement_volume_tag():
+    cs = from_closes([100, 100.5, 100, 100.5, 100, 100.5, 100, 100.5, 100, 100.5, 100, 106, 106.5, 107])
+    g = find_fvgs(cs)[0]
+    vols = [1000] * len(cs); vols[g.index] = 2500
+    assert tag_fvg(with_volume(cs, vols), g, VolumeParams(lookback=10)).verdict == "confirms"
+
+
+def test_volume_profile_nodes_and_range():
+    # 10 candles trading 100-102 (heavy), then one fast candle through 102-110 (thin).
+    cs = [C(i, 101, 102, 100, 101) for i in range(10)] + [C(10, 102, 110, 102, 110)]
+    prof = volume_profile(cs, VolumeParams(profile_bins=10))
+    assert prof.rows[0].node == "hvn" and prof.rows[-1].node == "lvn"
+    assert 100 <= prof.poc <= 102
+    assert abs(sum(r.volume for r in prof.rows) - 11000) < 1
+    part = volume_profile(cs, VolumeParams(profile_bins=10), start=10, end=10)
+    assert part.rows[0].low == 102 and part.start_index == 10
+
+
+def test_volume_summary_and_no_standalone_signals():
+    cs = strong_choch_candles()
+    s = analyze_structure(cs, 2, 2)
+    r = analyze_volume(cs, s.events, [], [], s.trend_by_bar, s.trend)
+    assert len(r.key_candles) == len(s.events)  # one read per structural candle, nothing extra
+    assert all(e.volume is not None for e in s.events)
+    assert r.summary.key.index == s.events[-1].index and len(r.summary.steps) == 3
+    empty = analyze_volume(cs, [], [], [], s.trend_by_bar, s.trend)
+    assert empty.key_candles == [] and empty.summary.overall == "no_key_candle"
+
+
+def test_analysis_api_volume():
+    r = client.post("/api/analysis", json={"symbol": "TCS", "volume": {"profile_bins": 30}}).json()
+    v = r["volume"]
+    assert len(v["profile"]["rows"]) == 30 and len(v["candles"]) == len(r["candles"])
+    assert all(e["volume"]["verdict"] in ("confirms", "questions", "neutral") for e in r["external"]["events"])
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["volume"]} >= {"lookback", "high_ratio", "low_ratio", "hvn_ratio", "lvn_ratio"}
+
+
+# ---------- sessions (video 15, NSE) ----------
+
+from app.analysis.sessions import IST, SessionParams, analyze_sessions, day_ranges, segment_of, segments
+from app.analysis.structure import Swing
+
+
+def day_bars(day, rows, step=5):
+    """rows of (o, h, l, c) as 5-minute bars from 9:15 IST on the given day (datetime.date)."""
+    start = datetime(day.year, day.month, day.day, 9, 15, tzinfo=IST)
+    return [Candle(ts=start + timedelta(minutes=step * k), open=o, high=h, low=l, close=c, volume=1000)
+            for k, (o, h, l, c) in enumerate(rows)]
+
+
+D1, D2 = datetime(2026, 12, 14).date(), datetime(2026, 12, 15).date()
+FLAT = (100, 100.5, 99.5, 100)
+
+
+def test_session_segments_in_ist():
+    segs = segments(SessionParams())
+    at = lambda h, m: segment_of(datetime(2026, 12, 15, h, m, tzinfo=IST), segs)
+    assert [at(9, 15), at(10, 20), at(12, 0), at(13, 45), at(15, 25), at(15, 30)] == ["opening", "morning", "lull", "afternoon", "closing", None]
+    lull = next(s for s in segs if s.key == "lull")
+    assert not lull.breakouts and not lull.range_sweeps
+    assert segment_of(datetime(2026, 12, 15, 6, 30, tzinfo=timezone.utc), segs) == "lull"  # 12:00 IST
+
+
+def test_opening_range_and_previous_day_range():
+    rows = [(100, 101, 99, 100), (100, 102, 99.5, 101), (101, 101.5, 98, 99)] + [FLAT] * 10
+    cs = day_bars(D1, [FLAT] * 5 + [(100, 104, 97, 100)]) + day_bars(D2, rows)
+    rs = day_ranges(cs, 5, SessionParams())
+    orr = [r for r in rs if r.kind == "opening_range" and r.day == D2][0]
+    assert (orr.high, orr.low, orr.known_index) == (102, 98, 9)  # first 15 min = three 5m bars
+    pd = [r for r in rs if r.kind == "prev_day"][0]
+    assert (pd.day, pd.high, pd.low) == (D2, 104, 97)
+    assert not [r for r in day_ranges(cs, 60, SessionParams()) if r.kind == "opening_range"]  # 1h too coarse
+
+
+def test_opening_range_sweep_setup_with_risk_reward():
+    rng = [(100, 101, 99, 100)] * 3  # opening range 99-101
+    after = [FLAT, (100, 101.2, 100, 101.1), (101.1, 101.15, 100.4, 100.6)] + [(100.6, 100.7, 99.5, 99.6), (99.6, 99.7, 98.8, 99)] + [FLAT] * 3
+    cs = day_bars(D2, rng + after)
+    r = analyze_sessions(cs, 5, [], SessionParams(use_prev_day=0))
+    s = r.setups[0]
+    assert (s.side, s.direction, s.sweep_index, s.entry_index, s.entry) == ("high", "bearish", 4, 5, 100.6)
+    assert s.extreme == 101.2 and abs(s.stop - 101.2 * 1.0005) < 0.01 and s.target == 99
+    assert abs(s.rr - (100.6 - 99) / (s.stop - 100.6)) < 0.01 and s.meets_rr
+    assert s.outcome == "target" and s.segment == "opening"
+
+
+def test_acceptance_beyond_range_is_not_a_sweep_and_window_ends():
+    rng = [(100, 101, 99, 100)] * 3
+    breakout = [(100, 102, 100, 101.8), (101.8, 103, 101.6, 102.8), (102.8, 104, 102.5, 103.5), (103.5, 104, 103, 103.8)]
+    assert analyze_sessions(day_bars(D2, rng + breakout), 5, [], SessionParams(use_prev_day=0)).setups == []
+    late = day_bars(D2, rng + [FLAT] * 40 + [(100, 101.8, 100, 100.5)] + [FLAT] * 3)  # sweep at 12:50, after setup_until
+    assert analyze_sessions(late, 5, [], SessionParams(use_prev_day=0)).setups == []
+    assert analyze_sessions(late, 5, [], SessionParams(use_prev_day=0, setup_until=1400)).setups
+
+
+def test_long_setup_next_structural_target_and_stop_out():
+    cs = day_bars(D1, [FLAT] * 4) + day_bars(D2, [FLAT, (100, 100.2, 99, 99.1), (99.1, 99.8, 99, 99.7), (99.7, 99.8, 98.5, 98.6)] + [FLAT] * 2)
+    swing = Swing(index=0, ts=cs[0].ts, kind="high", price=103, confirmed_index=1, strength=2, level="minor", move=1, move_pct=1)
+    r = analyze_sessions(cs, 5, [swing], SessionParams())
+    pd = [s for s in r.setups if s.range_kind == "prev_day"][0]
+    assert (pd.side, pd.direction, pd.target, pd.next_target) == ("low", "bullish", 100.5, 103)
+    assert pd.next_rr > pd.rr and pd.outcome == "stopped" and pd.result_r == -1
+
+
+def test_sessions_only_intraday_and_api():
+    assert not analyze_sessions(from_closes([1, 2, 3]), 1440, []).available
+    r = client.post("/api/analysis", json={"symbol": "TCS", "interval": "5m", "bars": 300, "sessions": {"opening_range_minutes": 30}}).json()["sessions"]
+    assert r["available"] and r["current"]["key"] in ("closing", "afternoon")
+    assert all(x["known_index"] > x["start_index"] for x in r["ranges"] if x["kind"] == "opening_range")
+    assert client.post("/api/analysis", json={"symbol": "TCS", "interval": "1d"}).json()["sessions"]["available"] is False
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["sessions"]} >= {"opening_range_minutes", "setup_until", "min_rr", "lull_start"}
+
+
+# ---------- multi-timeframe (video 16) ----------
+
+from app.analysis.mtf import MtfParams, Zone, find_setups, ratio_check, resample
+from app.analysis.pipeline import AnalysisRequest, build_analysis
+
+
+def hourly(day, rows):
+    start = datetime(day.year, day.month, day.day, 9, 15, tzinfo=IST)
+    return [Candle(ts=start + timedelta(hours=k), open=o, high=h, low=l, close=c, volume=1000)
+            for k, (o, h, l, c) in enumerate(rows)]
+
+
+def test_nse_four_hour_blocks_and_daily():
+    rows = [(100, 101, 99, 100), (100, 103, 99, 102), (102, 102, 98, 99), (99, 100, 97, 98),
+            (98, 99, 96, 97), (97, 105, 97, 104), (104, 104, 101, 103)]
+    base = hourly(D2, rows)  # 9:15 ... 15:15
+    four = resample(base, "4h")
+    assert len(four.candles) == 2
+    a, b = four.candles
+    assert (a.open, a.high, a.low, a.close, a.volume) == (100, 103, 97, 98, 4000)
+    assert (b.open, b.high, b.low, b.close) == (98, 105, 96, 103)
+    assert [e.astimezone(IST).strftime("%H:%M") for e in four.ends] == ["13:15", "15:30"]
+    assert [len(x) for x in [resample(base, "4h", 1215).candles]] == [2]
+    early = resample(base, "4h", 1215)
+    assert early.candles[0].close == 99 and early.ends[0].astimezone(IST).strftime("%H:%M") == "12:15"
+    d = resample(base, "1d")
+    assert len(d.candles) == 1 and d.candles[0].high == 105 and d.ends[0].astimezone(IST).strftime("%H:%M") == "15:30"
+
+
+def test_tier_ratio_check_on_nse_hours():
+    base = []
+    day = D1
+    while len(base) < 7 * 15:
+        if day.weekday() < 5:
+            base += hourly(day, [FLAT] * 7)
+        day += timedelta(days=1)
+    p = MtfParams()
+    r = ratio_check(resample(base, "1d"), resample(base, "4h"), p)
+    assert r.ratio == 2 and not r.ok  # NSE Daily = only two 4H blocks
+    assert ratio_check(resample(base, "1w"), resample(base, "1d"), p).ratio == 5
+
+
+def _flat_tier(interval, candles):
+    tc = resample(candles, interval)
+    return build_analysis("T", interval, tc.candles, AnalysisRequest(symbol="T")), tc
+
+
+def _mtf_fixture(trend_h=None, trend_m=None):
+    days = [D1 + timedelta(days=k) for k in range(0, 3)]
+    base = [c for d in days for c in hourly(d, [FLAT] * 7)]
+    # day 4: dips into the zone 97-99, then a rejection candle closing near its high
+    d4 = D1 + timedelta(days=3)
+    base += hourly(d4, [FLAT, (100, 100, 98, 98.5), (98.5, 99, 97.5, 98.2), (98.2, 100.2, 98.1, 100.1), FLAT, FLAT, FLAT])
+    h, hc = _flat_tier("1d", base)
+    m, mc = _flat_tier("4h", base)
+    lo, lc = _flat_tier("1h", base)
+    if trend_h:
+        h.external.trend_by_bar = [trend_h] * len(hc.candles)
+    if trend_m:
+        m.external.trend_by_bar = [trend_m] * len(mc.candles)
+    zone = Zone(id=0, tier="medium", kind="OB", direction="bullish", top=99, bottom=97, ts=base[0].ts, known_ts=mc.ends[0])
+    return lo, lc, h, hc, m, mc, [zone]
+
+
+def test_lower_tier_entry_needs_zone_and_rejection():
+    lo, lc, h, hc, m, mc, zs = _mtf_fixture("bullish", "bullish")
+    s = find_setups(lo, lc, h, hc, m, mc, zs, MtfParams())[0]
+    assert (s.touch_index, s.entry_index, s.confirmation, s.entry) == (22, 24, "rejection candle", 100.1)
+    assert abs(s.stop - 97 * 0.9995) < 0.01  # below the zone, not the 97.5 wick
+    assert (s.score, s.alignment, s.status) == (3, "aligned", "taken")
+
+
+def test_alignment_score_skips_and_warns_against():
+    args = _mtf_fixture("bearish", "bearish")
+    s = find_setups(*args, MtfParams())[0]
+    assert (s.score, s.alignment, s.status) == (1, "against", "skipped") and "Warning" in s.note
+    s2 = find_setups(*_mtf_fixture("bullish", "ranging"), MtfParams())[0]
+    assert (s2.score, s2.alignment, s2.status) == (2, "partial", "skipped")
+    s3 = find_setups(*args, MtfParams(require_alignment=0))[0]
+    assert s3.status == "taken"
+
+
+def test_zone_closed_through_or_not_reached_gives_no_entry():
+    lo, lc, h, hc, m, mc, zs = _mtf_fixture("bullish", "bullish")
+    far = [zs[0].model_copy(update={"top": 90, "bottom": 88})]
+    assert find_setups(lo, lc, h, hc, m, mc, far, MtfParams()) == []
+    tight = [zs[0].model_copy(update={"top": 99, "bottom": 98.95})]  # closes below the zone first
+    assert find_setups(lo, lc, h, hc, m, mc, tight, MtfParams()) == []
+
+
+def test_mtf_api_presets_and_validation():
+    r = client.post("/api/mtf", json={"symbol": "TCS", "preset": "intraday", "lower": "15m", "bars": 200}).json()
+    assert r["tiers"] == ["1d", "4h", "15m"] and "two session blocks" in r["four_hour_note"]
+    assert len(r["lower"]["candles"]) == 200 and len(r["ratios"]) == 2
+    assert all(s["status"] in ("taken", "skipped") and 0 <= s["score"] <= 3 for s in r["setups"])
+    sw = client.post("/api/mtf", json={"symbol": "TCS", "preset": "swing"}).json()
+    assert sw["tiers"] == ["1w", "1d", "4h"] and sw["ratios"][0]["ratio"] == 5
+    assert client.post("/api/mtf", json={"symbol": "TCS", "preset": "scalp", "lower": "1h"}).status_code == 400
+    assert client.post("/api/mtf", json={"symbol": "TCS", "preset": "custom", "tiers": ["1h", "1d", "15m"]}).status_code == 400
+    c = client.post("/api/mtf", json={"symbol": "TCS", "preset": "custom", "tiers": ["1d", "1h", "15m"]}).json()
+    assert c["four_hour_note"] == "" and c["ratios"][1]["ok"]
+    assert {p["name"] for p in client.get("/api/analysis/params").json()["mtf"]} >= {"four_hour_split", "min_rr", "confirm_window"}
+
+
+def test_mtf_defaults_to_swing():
+    r = client.post("/api/mtf", json={"symbol": "INFY"}).json()
+    assert r["preset"] == "swing" and r["tiers"] == ["1w", "1d", "4h"]

@@ -47,7 +47,7 @@ backend/app/
   strategies/          Strategy interface, registry, indicators, sample strategies
   risk/                position sizing rules
   broker/              Broker interface + in-memory PaperBroker
-  analysis/            candle analyzer (candles.py) and market structure engine (structure.py)
+  analysis/            candle analyzer (candles.py), market structure engine (structure.py), liquidity (liquidity.py), order blocks (orderblocks.py), fair value gaps (fvg.py)
   backtest/engine.py   bar-by-bar backtester (long-only, single symbol)
   api/                 FastAPI routes + dependency wiring
 ```
@@ -100,6 +100,143 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | CHoCH | A candle close through the most recent swing against the trend (last higher low in an uptrend, last lower high in a downtrend). |
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
+
+### Multi-timeframe analysis (video 16)
+
+Code: `app/analysis/mtf.py`, the **Multi-timeframe** tab and `POST /api/mtf`. Three tiers with one job each: **Higher** = context only (bias + key levels), **Medium** = structure and zones of interest, **Lower** = entries only. Analysis only, no orders.
+
+| Preset | Higher / Medium / Lower | Note |
+| --- | --- | --- |
+| **Swing (default)** | Weekly / Daily / 4H | Piyush trades swing, not intraday |
+| Intraday (secondary) | Daily / 4H / 1H or 15m | |
+| Scalp (secondary) | 4H / 1H / 15m or 5m | |
+| Custom | any three, higher to lower | e.g. Daily / 1H / 15m fits NSE ratios better |
+
+- **One price series**: all tiers are resampled from the lowest one (1h for swing), so levels line up across charts. Each tier only uses higher-tier candles that had closed by its own candle's close.
+- **NSE 4H** (open question, needs Piyush's confirmation): two session blocks, 9:15–13:15 and 13:15–15:30 IST (`four_hour_split` 1315). So one NSE Daily is only 2 x 4H candles.
+- **Ratio check**: the median count of lower candles per upper candle on NSE hours vs the video's 4x–6x. Weekly/Daily = 5 ✓, but Daily/4H = 2 ✗ with the two-block 4H, which the page flags.
+- **Higher tier**: bias (HH/HL, LH/LL, ranging) and key levels (last 3 swing highs/lows, last BOS levels) drawn on the lower chart.
+- **Zones of interest**: valid order blocks and FVGs on the medium tier (and the higher tier, `use_higher_zones`), live until invalidated.
+- **Lower-tier entry**: price enters a zone, then within `confirm_window` (12) candles a lower-tier CHoCH, BOS in the trade direction, or rejection candle (closes that way, close in the top/bottom third). Entry at that close.
+- **Stop** beyond the zone or the sweep wick, whichever is further, plus `stop_buffer_pct` (0.05%). **Target**: the nearest significant (held 3+ candles) medium or higher swing still ahead of price (not already traded through), plus the next higher-tier swing as a second target. R:R of `min_rr` (1:3) or better is flagged ✓.
+- **Alignment score** (0–3): higher agrees + medium agrees + lower confirmed. With `require_alignment` on, only 3/3 setups are taken; others are listed as skipped, with a warning when both upper tiers point the other way. The page also shows the current alignment and warns when the lower tier opposes the top two.
+
+### NSE trading sessions (video 15)
+
+Optional, intraday only, off by default (Piyush trades swing). Code: `app/analysis/sessions.py`. The video covers forex's Asian, London and New York sessions. Piyush asked for the Indian equity cash market, which has one session (9:15 to 15:30 IST, weekdays), so the ideas are mapped onto parts of that day. Intraday charts only; all times are bar start times in IST and all are editable.
+
+| Video idea | NSE adaptation (default) |
+| --- | --- |
+| Sessions differ in volume, volatility and behaviour | Segments: **opening** 9:15–10:15 (news reaction, whipsaws, wait for it to settle), **morning** 10:15–11:30 (direction forms), **midday lull** 11:30–13:30 (thin, ranging), **afternoon** 13:30–14:30 (Europe opens around 13:30 IST), **closing hour** 14:30–15:30. |
+| Two filter questions: which session, and does it suit my setup? | Each segment says whether it suits breakouts and range sweep entries: breakouts suit morning, afternoon and closing; sweep entries suit opening (once the range has formed) and morning. The lull suits neither. |
+| Asian range whose high/low trap stops | **Opening range** (`opening_range_minutes` 15, can be 30) and the **previous day's high/low** (`use_prev_day` 1). |
+| London-open Asian range sweep | After the range forms and before `setup_until` (11:30), price trades beyond the range high or low, then within `recovery_candles` (3) a candle closes back inside = **entry** at its close. If no candle closes back inside, it is a breakout, not a sweep. |
+| Stop beyond the sweep extreme | Stop `stop_buffer_pct` (0.05%) beyond the most extreme price of the sweep. |
+| Target opposite boundary or next structural level, 1:2 or better | Target = opposite range boundary; also the next confirmed external swing beyond it. R:R for both; `min_rr` (2.0) or better is flagged ✓. |
+
+Each setup also shows the session it fired in, the sweep candle's volume vs average (video 14), and a **hypothetical** outcome from the same day's later candles (target, stopped, or end of day; a candle that touches both counts as stopped). Nothing places an order.
+
+On 1h charts the bars are too coarse for a 15-minute opening range, so only previous-day ranges are used. Sample intraday data now follows NSE hours (weekdays 9:15–15:30 IST, no holiday calendar) with more volume and movement near the open and close.
+
+### Volume (video 14)
+
+Code: `app/analysis/volume.py`. Volume measures participation, not direction or who traded, so it **never creates a signal on its own**. It only confirms or questions what the structure already shows.
+
+| Read | Rule |
+| --- | --- |
+| Per candle | Price up/down = close vs previous close. Volume up = at least `high_ratio` (1.2) x the average of the last `lookback` (20) candles; volume down = at most `low_ratio` (0.8) x; in between = no read. |
+| Four combinations | Uptrend, as in the video's table: up + volume up = continuation, up + volume down = exhaustion warning, down + volume up = counter-trend conviction, down + volume down = healthy pullback. Downtrend: mirrored. Ranging: only the conviction read, no pullback or exhaustion label. Each is marked aligned or diverging with structure. |
+| BOS / CHoCH | Expanding volume on the break candle = confirms (stronger defence on a retest); low volume = questions (thin participation). The BOS/CHoCH strength check keeps its own volume setting under CHoCH. |
+| Sweep | Volume at least `sweep_ratio` (1.5) x average plus a recovery = confirms (liquidity absorbed). Low volume, or price breaking through afterwards = questions. |
+| FVG | High-volume displacement candle = confirms (stronger imbalance); low volume = questions. |
+| Volume profile | Volume per price row for the candles on screen (`profile_bins` 24). Rows at least `hvn_ratio` (1.5) x the average row are high-volume nodes (price tends to slow down); rows at most `lvn_ratio` (0.5) x are low-volume nodes (price tends to move fast). POC = busiest row. **Approximated from candle data:** each candle's volume is spread evenly over its high-low range, because we have no tick or order-book data. |
+| 3-step summary | For the latest key candle (BOS, CHoCH, sweep or FVG): 1) its volume, 2) vs the average (expanding / declining), 3) aligned or diverging with structure, plus the count of recent exhaustion warnings. |
+
+On the chart: brighter volume bars are above average and faint ones below; `vol✓` / `vol?` on BOS, CHoCH, sweep and FVG labels; the profile is drawn as horizontal bars on the right (gold = HVN, faint = LVN) and recomputes as you scroll.
+
+### Fair value gaps (video 13)
+
+Code: `app/analysis/fvg.py`.
+
+- **FVG**: three candles where candle 3 doesn't overlap candle 1. Bullish: candle 3's low is above candle 1's high, and the zone runs from candle 1's high to candle 3's low. Bearish is the mirror. The gap is known once candle 3 closes.
+- **Size filter**: gaps smaller than `min_size_ratio` (0.3) average ranges are dropped, to avoid tiny-gap fog.
+- **Strength, four factors** (strong with `strong_score` 3 of 4):
+
+| Factor | Passes when (default) |
+| --- | --- |
+| Displacement size | Middle candle's body is at least `displacement_ratio` (1.5) average ranges |
+| Timeframe | Chart timeframe is at least `min_timeframe_minutes` (240 = 4H), so 4H, Daily and Weekly pass |
+| Structural context | Gap is in the direction of the higher-timeframe trend (chart trend if HTF is off) **and** there's a BOS in that direction within `bos_window` (3) candles |
+| Freshness | Untouched since it formed |
+
+- **Mitigation**: price enters the zone and rejects it (closes back beyond the near edge, or an engulfing candle). Full penetration isn't needed; the depth of entry is reported.
+- **Partial mitigation**: price entered and left without a clear reaction. The gap stays live but loses the freshness factor, so it is downgraded.
+- **Invalidation**: a close through the far edge.
+- **OB + FVG confluence**: an order block is linked to the gap its displacement left, plus any nearby same-direction gap overlapping its zone. The combined zone gets a gold "OB+FVG" box. The order block's imbalance criterion now uses these gaps (same size filter) instead of the earlier placeholder.
+
+| Setting | Default |
+| --- | --- |
+| `lookback` | 10 candles |
+| `min_size_ratio` | 0.3 average ranges |
+| `displacement_ratio` | 1.5 average ranges (middle candle body) |
+| `min_timeframe_minutes` | 240 |
+| `bos_window` | 3 candles |
+| `strong_score` | 3 of 4 |
+
+### Order blocks (video 12)
+
+Code: `app/analysis/orderblocks.py`.
+
+- **Order block**: the last opposite candle before a sharp displacement (last bearish candle before an up-move = bullish OB, and the mirror). The zone is that candle's full high to low. A candle only counts as an OB if the displacement is large: up to `max_displacement_candles` (3) consecutive candles in the move's direction that carry price at least `displacement_ratio` (1.5) average ranges beyond the OB candle. The OB is known once that leg has closed.
+- **Validity: three criteria**, all three needed by default (`min_criteria` 3). With fewer it is shown as a dimmed "ob?" candidate.
+  1. Displacement with expanding volume: the leg's average volume is at least `volume_ratio` (1.2) times the 10-candle average.
+  2. Imbalance: the move leaves a fair value gap that passes the FVG size filter (see Fair value gaps).
+  3. Structural location: the move caused a BOS within `bos_window` (5) candles, or the OB sits within `location_tolerance` (0.5) average ranges of a prior swing low/high, or it comes within `sweep_window` (3) candles after a liquidity sweep in the same direction.
+- **Mitigation**: the first return into the zone. Reaction on that candle: wick into the zone and close beyond the near edge (**wick in, close away**), or an **engulfing** candle, means held. Closing away only on a later candle is held but **slow** (not a clean rejection).
+- **Invalidation**: a close through the far edge (below a bullish OB's low, above a bearish OB's high). A wick through it is not enough.
+- **Location + Structure + Reaction**, scored at the return: location = criterion 3; structure = the OB's direction matches the higher-timeframe trend (the chart's own trend if HTF is off); reaction = a clean reaction on the touch candle. Shown as "OB held n/3".
+- Each OB also carries the HTF alignment flag (with, against, or HTF ranging) at the touch, or as of now if untouched.
+
+| Setting | Default |
+| --- | --- |
+| `lookback` | 10 candles for average range and volume |
+| `max_displacement_candles` | 3 |
+| `displacement_ratio` | 1.5 average ranges |
+| `volume_ratio` | 1.2x average volume |
+| `bos_window` | 5 candles |
+| `location_tolerance` | 0.5 average ranges |
+| `sweep_window` | 3 candles |
+| `min_criteria` | 3 of 3 |
+
+### Liquidity pools and sweeps (video 11)
+
+Code: `app/analysis/liquidity.py`. Pools come from the external swings (same swing size as the structure).
+
+| Pool | Where | Chart |
+| --- | --- | --- |
+| Buy-side liquidity (BSL) | Above a swing high (buy stops of short sellers) | pink line, "BSL" |
+| Sell-side liquidity (SSL) | Below a swing low (sell stops of long traders) | cyan line, "SSL" |
+| Equal highs / lows | 2+ swing highs (lows) within `equal_tolerance_pct` of each other, merged into one pool at the outermost price | thicker line, "EQH ×n" / "EQL ×n" |
+| Round numbers | Multiples of `round_step` near the last price | dotted grey price lines |
+
+A pool exists from the candle its swing is confirmed until a candle trades beyond it by more than the tolerance. That candle is classified:
+
+- **Sweep**: wick on that side at least `sweep_wick_pct` of the candle's range and a strong opposite close (a sell-side sweep closes in the upper `sweep_close_location` part of its range), closing back inside the pool level. Marked "SSL sweep" / "BSL sweep" / "EQH sweep".
+- **Tapped**: traded beyond and closed back inside, without the long wick or strong close.
+- **Broken**: closed beyond the level (the orders were run, not swept).
+
+After a sweep, the same window as the CHoCH snap-back (`snapback_candles`, 3) decides whether the rejection **held** (✓, no close back beyond the pool) or price **broke through** (✗).
+
+| Setting | Default |
+| --- | --- |
+| `equal_tolerance_pct` | 0.1 (% of price) |
+| `min_touches` | 2 |
+| `sweep_wick_pct` | 0.4 (share of the candle's range) |
+| `sweep_close_location` | 0.5 (closes in the opposite half of its range) |
+| `round_step` | 0 = by price: ₹5 under ₹100, ₹10 under ₹500, ₹50 under ₹1,000, ₹100 under ₹5,000, ₹500 under ₹20,000, ₹1,000 above |
+| `round_count` | 3 levels above and below the last price |
+
+Round numbers are display only: price crosses them all the time, so they aren't used for sweep detection. A CHoCH "sweep" (video 9: a CHoCH that closes back inside within 3 candles) and a liquidity sweep (a single candle that wicks through a pool and closes back) are related but separate labels.
 
 ### BOS quality, retest entry and higher-timeframe alignment (video 10)
 
@@ -160,8 +297,8 @@ TradingView's embeddable widgets are iframes that load TradingView's own data an
 - Multi-symbol portfolio backtests, shorting, intraday square-off
 - Risk limits (max loss per day, exposure caps) and order management
 - Persistence for paper/live orders (currently in memory, lost on restart)
-- Multi-timeframe structure: how to define 4H candles for NSE, and which timeframe feeds the internal layer
+- Multi-timeframe structure: NSE 4H is defined as two session blocks (9:15–13:15, 13:15–15:30) for now; awaiting confirmation. Which timeframe feeds the internal layer
 
 ## Simulated data notes
 
-Prices are a deterministic mean-reverting random walk per symbol and interval, stable within a day. Intraday and daily series are generated independently, so they don't line up with each other.
+Prices are a deterministic mean-reverting random walk per symbol and interval, stable within a day. Intraday bars follow NSE hours (weekdays 9:15 to 15:30 IST; holidays are not modelled) with a U-shaped volume and volatility profile. Intraday and daily series are generated independently, so they don't line up with each other.

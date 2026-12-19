@@ -44,6 +44,7 @@ export interface StructureEvent {
   retest_status: BosRetest | null;
   // higher-timeframe alignment (both kinds)
   htf_trend: Trend | null; htf_alignment: "aligned" | "against" | "htf_ranging" | null;
+  volume: VolumeTag | null; // video 14
 }
 export type BosRetest = "awaiting" | "retest_held" | "failed" | "no_retest";
 export type ChochStrength = "strong" | "weak" | "sweep" | "pending";
@@ -59,6 +60,86 @@ export interface Alignment { index: number; ts: string; direction: Direction; no
 export interface AnalysisResult {
   symbol: string; interval: string; candles: Candle[]; candle_analysis: CandleAnalysis[];
   external: StructureResult; internal: StructureResult; realignments: Alignment[];
-  htf_interval: string | null; htf_trend: Trend | null;
+  htf_interval: string | null; htf_trend: Trend | null; liquidity: LiquidityResult; order_blocks: OrderBlock[]; fvgs: Fvg[];
+  volume: VolumeResult;
+  sessions: SessionResult;
 }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[] }
+export interface Fvg {
+  id: number; direction: Direction; index: number; ts: string; start_ts: string; known_index: number; bottom: number; top: number;
+  size_ratio: number; checks: QualityCheck[]; strength_score: number; strength: "strong" | "weak";
+  status: "fresh" | "entered" | "partial" | "mitigated" | "invalidated"; touch_index: number | null; depth: number | null;
+  reaction: "close_away" | "engulfing" | null; reaction_index: number | null; invalidated_index: number | null;
+  htf_trend: Trend | null; htf_alignment: "aligned" | "against" | "htf_ranging" | null; ob_id: number | null;
+  volume: VolumeTag | null;
+}
+export interface OrderBlock {
+  id: number; direction: Direction; index: number; ts: string; high: number; low: number; displacement_end: number;
+  known_index: number; displacement: number; checks: QualityCheck[]; criteria_met: number; valid: boolean; location: string[];
+  fvg: [number, number] | null; fvg_ids: number[]; status: "untouched" | "mitigating" | "held" | "invalidated"; touch_index: number | null;
+  reaction: "wick_close_away" | "engulfing" | "slow" | null; reaction_index: number | null; invalidated_index: number | null;
+  htf_trend: Trend | null; htf_alignment: "aligned" | "against" | "htf_ranging" | null;
+  interpretation: QualityCheck[]; interpretation_score: number | null;
+}
+export type PoolSide = "buy_side" | "sell_side";
+export interface Pool {
+  id: number; side: PoolSide; kind: "swing" | "equal"; level: number; swing_indexes: number[]; touches: number;
+  significance: SwingLevel; start_index: number; start_ts: string; status: "active" | "swept" | "tapped" | "broken" | "merged";
+  end_index: number | null; end_ts: string | null; merged_into: number | null;
+}
+export interface Sweep {
+  index: number; ts: string; side: PoolSide; direction: Direction; pool_id: number; pool_kind: "swing" | "equal"; level: number;
+  extreme: number; wick_pct: number; close_location: number; touches: number; status: "pending" | "held" | "broke_through";
+  resolved_index: number | null; note: string; volume: VolumeTag | null;
+}
+export interface RoundLevel { price: number; side: "above" | "below" }
+export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[] }
+
+// ---- Volume (video 14): confirms or questions structure, never a standalone signal ----
+export type VolumeLevel = "high" | "average" | "low";
+export interface VolumeTag { index: number; ratio: number; level: VolumeLevel; verdict: "confirms" | "questions" | "neutral"; note: string }
+export interface CandleVolume {
+  index: number; ratio: number; level: VolumeLevel; price: "up" | "down" | "flat";
+  combo: "up_up" | "up_down" | "down_up" | "down_down" | null;
+  signal: "continuation" | "exhaustion_warning" | "healthy_pullback" | "counter_trend_conviction" | null;
+  alignment: "aligned" | "diverging" | null; note: string;
+}
+export interface ProfileRow { low: number; high: number; volume: number; node: "hvn" | "lvn" | "normal" }
+export interface VolumeProfile { start_index: number; end_index: number; rows: ProfileRow[]; poc: number | null }
+export interface KeyCandle { index: number; ts: string; kind: "BOS" | "CHoCH" | "sweep" | "FVG"; direction: Direction; tag: VolumeTag }
+export interface VolumeSummary {
+  trend: Trend; key: KeyCandle | null; steps: string[]; overall: "aligned" | "diverging" | "mixed" | "neutral" | "no_key_candle"; recent_warnings: number;
+}
+export interface VolumeResult { candles: CandleVolume[]; profile: VolumeProfile; key_candles: KeyCandle[]; summary: VolumeSummary }
+
+// ---- NSE sessions (video 15) ----
+export type SegmentKey = "opening" | "morning" | "lull" | "afternoon" | "closing";
+export interface Segment { key: SegmentKey; label: string; start: number; end: number; character: string; breakouts: boolean; range_sweeps: boolean }
+export interface DayRange { kind: "opening_range" | "prev_day"; day: string; high: number; low: number; start_index: number; known_index: number; end_index: number }
+export interface SweepSetup {
+  day: string; range_kind: "opening_range" | "prev_day"; side: "high" | "low"; direction: Direction; range_high: number; range_low: number;
+  sweep_index: number; sweep_ts: string; extreme: number; entry_index: number; entry_ts: string; entry: number; stop: number; target: number;
+  rr: number; next_target: number | null; next_rr: number | null; meets_rr: boolean; segment: SegmentKey; sweep_volume_ratio: number;
+  outcome: "target" | "stopped" | "end_of_day" | "open"; outcome_index: number | null; result_r: number | null; note: string;
+}
+export interface SessionResult {
+  available: boolean; note: string; segments: Segment[]; candle_segments: (SegmentKey | null)[]; ranges: DayRange[];
+  setups: SweepSetup[]; current: Segment | null;
+}
+
+// ---- Multi-timeframe (video 16) ----
+export interface TierRatio { upper: string; lower: string; ratio: number; ok: boolean; note: string }
+export interface KeyLevel { tier: "higher" | "medium"; kind: string; direction: Direction | null; top: number; bottom: number; ts: string; label: string }
+export interface MtfZone { id: number; tier: "medium" | "higher"; kind: "OB" | "FVG"; direction: Direction; top: number; bottom: number; ts: string; known_ts: string; invalidated_ts: string | null }
+export interface MtfSetup {
+  zone_id: number; direction: Direction; touch_index: number; entry_index: number; entry_ts: string;
+  confirmation: string; entry: number; stop: number; target: number | null; target_source: string | null; rr: number | null;
+  higher_target: number | null; higher_rr: number | null; meets_rr: boolean; higher_bias: Trend | null; medium_trend: Trend | null;
+  score: number; alignment: "aligned" | "partial" | "against"; status: "taken" | "skipped";
+  outcome: "target" | "stopped" | "open"; outcome_index: number | null; result_r: number | null; note: string;
+}
+export interface MtfResult {
+  preset: string; tiers: string[]; four_hour_note: string; ratios: TierRatio[];
+  higher: AnalysisResult; medium: AnalysisResult; lower: AnalysisResult; key_levels: KeyLevel[]; zones: MtfZone[]; setups: MtfSetup[];
+  current: { higher_bias: Trend | null; medium_trend: Trend | null; lower_trend: Trend; score: number; warning: string | null; in_zone: number[] };
+}

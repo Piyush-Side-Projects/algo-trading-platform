@@ -1,23 +1,43 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import StructureChart, { CONFIRMATION_TEXT, PATTERN_INFO, RETEST_TEXT, STRENGTH_TEXT, visibleSwings, type Layers } from "../components/StructureChart";
+import StructureChart, { volMark, CONFIRMATION_TEXT, FVG_STATUS_TEXT, OB_STATUS_TEXT, PATTERN_INFO, RETEST_TEXT, STRENGTH_TEXT, poolName, visibleSwings, type Layers } from "../components/StructureChart";
 import { day, money } from "../format";
-import type { AnalysisParamSpecs, AnalysisResult, ParamSpec, Pattern, Quote, StructureEvent, StructureResult, SwingLevel, Trend } from "../types";
+import type { SweepSetup, VolumeTag, AnalysisParamSpecs, AnalysisResult, Fvg, OrderBlock, ParamSpec, Pattern, Quote, StructureEvent, StructureResult, SwingLevel, Trend } from "../types";
 
 const INTERVALS = ["5m", "15m", "1h", "1d"];
 const PATTERNS = Object.keys(PATTERN_INFO) as Pattern[];
 
-const DEFAULT_LAYERS: Layers = {
+export const DEFAULT_LAYERS: Layers = {
   externalSwings: true, externalEvents: true, internalSwings: false, internalEvents: false, realignments: false,
   patterns: Object.fromEntries(PATTERNS.map((p) => [p, p !== "bullish_engulfing" && p !== "bearish_engulfing"])) as Record<Pattern, boolean>,
   volume: true,
   minLevel: "minor",
   pullbacks: false,
   confirmation: true,
+  activePools: true,
+  takenPools: false,
+  sweeps: true,
+  roundNumbers: true,
+  orderBlocks: true,
+  obCandidates: false,
+  usedOrderBlocks: false,
+  fvgs: true,
+  usedFvgs: false,
+  weakFvgs: false,
+  confluence: true,
+  volumeProfile: true,
+  volumeTags: true,
+  // Video 15 session tools are optional (intraday only); Piyush trades swing, so they start off.
+  sessions: false,
+  openingRange: false,
+  prevDay: false,
+  sweepSetups: false,
 };
 const CHECK_NAMES: Record<string, string> = {
   break_candle: "Break candle", volume: "Volume", trend_maturity: "Trend maturity", held_beyond: "Held beyond",
   clean_pullback: "Clean pullback",
+  timeframe: "Timeframe", context: "Structural context", freshness: "Freshness",
+  displacement: "Displacement", imbalance: "Imbalance (FVG)", location: "Location", structure: "Structure", reaction: "Reaction",
 };
 const ALIGN_TEXT = { aligned: "with HTF", against: "against HTF", htf_ranging: "HTF ranging" } as const;
 
@@ -27,7 +47,7 @@ const LEVELS: { v: SwingLevel; label: string }[] = [
   { v: "minor", label: "All" }, { v: "intermediate", label: "Intermediate+" }, { v: "major", label: "Major" },
 ];
 
-const defaults = (specs: ParamSpec[]) => Object.fromEntries(specs.map((s) => [s.name, s.default]));
+export const defaults = (specs: ParamSpec[]) => Object.fromEntries(specs.map((s) => [s.name, s.default]));
 const pretty = (name: string) => name.replace(/_/g, " ").replace(/\bpct\b/, "(share of range)");
 const signed = (x: number) => `${x >= 0 ? "+" : ""}${money(x)}`;
 
@@ -41,6 +61,11 @@ export default function Analysis() {
   const [structP, setStructP] = useState<Record<string, number>>({});
   const [chochP, setChochP] = useState<Record<string, number>>({});
   const [bosP, setBosP] = useState<Record<string, number>>({});
+  const [liqP, setLiqP] = useState<Record<string, number>>({});
+  const [obP, setObP] = useState<Record<string, number>>({});
+  const [fvgP, setFvgP] = useState<Record<string, number>>({});
+  const [volP, setVolP] = useState<Record<string, number>>({});
+  const [sesP, setSesP] = useState<Record<string, number>>({});
   const [htf, setHtf] = useState("auto");
   const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
   const [data, setData] = useState<AnalysisResult | null>(null);
@@ -51,7 +76,7 @@ export default function Analysis() {
 
   useEffect(() => {
     api.watchlist().then((q) => { setQuotes(q); if (q.length) setSymbol(q[0].symbol); }).catch((e) => setError(e.message));
-    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); })
+    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); setFvgP(defaults(s.fvg)); setVolP(defaults(s.volume)); setSesP(defaults(s.sessions)); })
       .catch((e) => setError(e.message));
   }, []);
 
@@ -59,17 +84,18 @@ export default function Analysis() {
   useEffect(() => {
     if (!symbol || !specs) return;
     const t = setTimeout(() => {
-      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, htf })
+      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, fvg: fvgP, volume: volP, sessions: sesP, htf })
         .then((d) => { setData(d); setError(""); setPinned(null); })
         .catch((e) => setError(e.message));
     }, 250);
     return () => clearTimeout(t);
-  }, [symbol, interval, bars, candleP, structP, chochP, bosP, htf, specs]);
+  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, fvgP, volP, sesP, htf, specs]);
 
   const shown = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
   const onScreen = data && range
     ? visibleSwings(data.external, layers.minLevel).filter((w) => w.index >= range[0] && w.index <= range[1]).length : 0;
   const tooMany = data?.interval === "1d" && layers.externalSwings && onScreen > MAX_DAILY_SWINGS_ON_SCREEN;
+  const profileSettings = useMemo(() => ({ bins: volP.profile_bins ?? 24, hvn: volP.hvn_ratio ?? 1.5, lvn: volP.lvn_ratio ?? 0.5 }), [volP]);
   const toggle = (k: keyof Omit<Layers, "patterns">) => setLayers({ ...layers, [k]: !layers[k] });
 
   return (
@@ -103,10 +129,27 @@ export default function Analysis() {
         <Check on={layers.externalEvents} set={() => toggle("externalEvents")} text="BOS and CHoCH" />
         <Check on={layers.confirmation} set={() => toggle("confirmation")} text="Retests and confirmations (BOS and CHoCH)" />
         <Check on={layers.pullbacks} set={() => toggle("pullbacks")} text="Pullbacks that held (no CHoCH)" />
+        <Check on={layers.activePools} set={() => toggle("activePools")} text="Liquidity pools (BSL / SSL / equal highs & lows)" />
+        <Check on={layers.takenPools} set={() => toggle("takenPools")} text="Pools already taken" />
+        <Check on={layers.sweeps} set={() => toggle("sweeps")} text="Liquidity sweeps" />
+        <Check on={layers.roundNumbers} set={() => toggle("roundNumbers")} text="Round numbers" />
+        <Check on={layers.orderBlocks} set={() => toggle("orderBlocks")} text="Order blocks (valid)" />
+        <Check on={layers.obCandidates} set={() => toggle("obCandidates")} text="Order block candidates (fewer criteria)" />
+        <Check on={layers.usedOrderBlocks} set={() => toggle("usedOrderBlocks")} text="Invalidated order blocks" />
+        <Check on={layers.fvgs} set={() => toggle("fvgs")} text="Fair value gaps" />
+        <Check on={layers.weakFvgs} set={() => toggle("weakFvgs")} text="Weak fair value gaps" />
+        <Check on={layers.usedFvgs} set={() => toggle("usedFvgs")} text="Invalidated fair value gaps" />
+        <Check on={layers.confluence} set={() => toggle("confluence")} text="OB + FVG confluence" />
         <Check on={layers.internalSwings} set={() => toggle("internalSwings")} text="Internal swings" />
         <Check on={layers.internalEvents} set={() => toggle("internalEvents")} text="Internal BOS / CHoCH" />
         <Check on={layers.realignments} set={() => toggle("realignments")} text="Internal realigns with external" />
-        <Check on={layers.volume} set={() => toggle("volume")} text="Volume" />
+        <Check on={layers.volume} set={() => toggle("volume")} text="Volume bars (bright = above average)" />
+        <Check on={layers.volumeProfile} set={() => toggle("volumeProfile")} text="Volume profile for the candles on screen" />
+        <Check on={layers.sessions} set={() => toggle("sessions")} text="Optional, intraday: session shading (opening / lull / closing)" />
+        <Check on={layers.openingRange} set={() => toggle("openingRange")} text="Optional, intraday: opening range (ORH / ORL)" />
+        <Check on={layers.prevDay} set={() => toggle("prevDay")} text="Optional, intraday: previous day high / low" />
+        <Check on={layers.sweepSetups} set={() => toggle("sweepSetups")} text="Optional, intraday: range sweep setups" />
+        <Check on={layers.volumeTags} set={() => toggle("volumeTags")} text="Volume tags (vol✓ confirms / vol? questions)" />
         <div className="chips">
           {PATTERNS.map((p) => (
             <button key={p} className={`chip ${layers.patterns[p] ? "on" : ""}`}
@@ -118,10 +161,15 @@ export default function Analysis() {
 
         {specs && <>
           <ParamGroup title="Market structure" specs={specs.structure} values={structP} set={setStructP} />
+          <ParamGroup title="Fair value gaps (video 13)" specs={specs.fvg} values={fvgP} set={setFvgP} />
+          <ParamGroup title="Volume (video 14)" specs={specs.volume} values={volP} set={setVolP} />
+          <ParamGroup title="NSE sessions (video 15, optional, intraday)" specs={specs.sessions} values={sesP} set={setSesP} />
+          <ParamGroup title="Order blocks (video 12)" specs={specs.order_blocks} values={obP} set={setObP} />
+          <ParamGroup title="Liquidity (video 11)" specs={specs.liquidity} values={liqP} set={setLiqP} />
           <ParamGroup title="BOS quality (video 10, plus the shared CHoCH settings below)" specs={specs.bos} values={bosP} set={setBosP} />
           <ParamGroup title="CHoCH quality (video 9; lookback, body, beyond, volume and retest also apply to BOS)" specs={specs.choch} values={chochP} set={setChochP} />
           <ParamGroup title="Candle thresholds" specs={specs.candle} values={candleP} set={setCandleP} />
-          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setHtf("auto"); }}>Reset to defaults</button>
+          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setFvgP(defaults(specs.fvg)); setVolP(defaults(specs.volume)); setSesP(defaults(specs.sessions)); setHtf("auto"); }}>Reset to defaults</button>
         </>}
       </section>
 
@@ -146,6 +194,11 @@ export default function Analysis() {
             </p>
             <LastChoch s={data.external} />
             <LastBos s={data.external} />
+            <NearestLiquidity data={data} />
+            <ActiveOrderBlocks data={data} />
+            <LiveFvgs data={data} />
+            <VolumeRead data={data} />
+            {(layers.sessions || layers.sweepSetups) && <SessionRead data={data} />}
             {tooMany && (
               <p className="hint">
                 {onScreen} swing points on screen. Video 8: more than 5 or 6 on a Daily screen is structural fog. Show
@@ -154,28 +207,35 @@ export default function Analysis() {
               </p>
             )}
             <StructureChart data={data} layers={layers} selected={pinned} onHover={setHover} onSelect={setPinned}
+              profile={profileSettings}
               onVisibleRange={(a, b) => setRange((r) => (r && r[0] === a && r[1] === b ? r : [a, b]))} />
             <p className="muted small legend">
               <b style={{ color: "#3b82f6" }}>BOS</b> close beyond the last swing with the trend ·{" "}
               <b style={{ color: "#f59e0b" }}>CHoCH n</b> close through the last HL/LH against the trend; n = its place in the reversal count once it has held, ✓ = confirmed reversal ·
               {" "}CHoCH quality: strong / weak / sweep (snapped back) / … (waiting) · Retest, Confirmed, Reclaimed = two-step check ·
+              {" "}Liquidity: BSL above swing highs, SSL below swing lows, EQH/EQL ×n equal highs/lows (thicker), sweep ✓ held / ✗ broke through ·
+              {" "}Order blocks: green/red boxes from the OB candle's high to low, OB± n/3 = criteria met (ob? = candidate), OB held n/3 = Location + Structure + Reaction ·
+              {" "}FVG: blue (bullish) / orange (bearish) boxes, n/4 = strength factors, ↓ partially mitigated, ✓ mitigated; gold box = OB + FVG confluence ·
+              {" "}Volume: vol✓ = the key candle's volume confirms it, vol? = low volume questions it (volume never makes a signal on its own); right-hand bars = volume profile of the candles on screen, gold = high-volume node, faint = low-volume node, POC = busiest price ·
+              {" "}Sessions (intraday, IST): amber = opening, grey = midday lull, purple = closing hour; OR box = opening range, ORH/ORL and PDH/PDL lines; range sweep setups show the stop (red) and target (green) boxes with 1:R (✓ = meets the minimum) ·
               {" "}Swings: hh minor · HH intermediate · HH★ major (bigger dot = more candles held) ·
               {" "}M marubozu · D doji · H hammer · IH inverted hammer · E engulfing. Hover a candle for its checklist, click to pin it.
             </p>
           </>}
         </section>
         {data && shown !== null && <CandlePanel data={data} i={shown} pinned={pinned === shown} />}
+        {data && data.sessions.available && layers.sweepSetups && <SetupsTable data={data} onPick={setPinned} />}
         {data && <EventsTable data={data} onPick={setPinned} />}
       </div>
     </div>
   );
 }
 
-function Check({ on, set, text }: { on: boolean; set: () => void; text: string }) {
+export function Check({ on, set, text }: { on: boolean; set: () => void; text: string }) {
   return <label className="check"><input type="checkbox" checked={on} onChange={set} /> {text}</label>;
 }
 
-function ParamGroup({ title, specs, values, set }: {
+export function ParamGroup({ title, specs, values, set }: {
   title: string; specs: ParamSpec[]; values: Record<string, number>; set: (v: Record<string, number>) => void;
 }) {
   return <>
@@ -212,6 +272,9 @@ function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pin
   ], [data, i]);
   const swings = data.external.swings.filter((w) => w.index === i);
   const chochs = data.external.events.filter((e) => e.index === i);
+  const sweeps = data.liquidity.sweeps.filter((s) => s.index === i);
+  const obs = data.order_blocks.filter((o) => o.index === i || o.touch_index === i || o.reaction_index === i);
+  const gaps = data.fvgs.filter((g) => g.index === i || g.touch_index === i || g.reaction_index === i);
   return (
     <section className="card">
       <div className="row spread">
@@ -225,6 +288,8 @@ function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pin
         <Stat k="Lower wick" v={`${money(a.lower_wick)} (${pctOf(a.lower_wick_pct)})`} />
         <Stat k="Range" v={money(a.range)} />
       </div>
+      <CandleVolumeLine data={data} i={i} />
+      <CandleSessionLine data={data} i={i} />
       {a.patterns.length > 0 && <p>{a.patterns.map((p) => <span key={p} className="badge open">{PATTERN_INFO[p].label}</span>)}</p>}
       {swings.map((w) => (
         <p key={w.kind} className="swinginfo">
@@ -234,6 +299,16 @@ function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pin
         </p>
       ))}
       {chochs.map((e) => <ChochDetail key={e.direction} e={e} />)}
+      {obs.map((o) => <ObDetail key={o.id} o={o} />)}
+      {gaps.map((g) => <FvgDetail key={g.id} g={g} />)}
+      {sweeps.map((s) => (
+        <p key={s.pool_id} className="swinginfo">
+          <span className={`badge ${s.direction === "bullish" ? "up" : "down"}`}>Liquidity sweep{s.touches > 1 ? ` (${s.touches} equal touches)` : ""}</span>{" "}
+          {s.note} Pool {money(s.level)}, wick to {money(s.extreme)} ({(s.wick_pct * 100).toFixed(0)}% of range).{" "}
+          {s.status === "held" ? "Rejection held." : s.status === "broke_through" ? "Price broke through anyway." : "Waiting to see if it holds."}
+          <VolumeLine v={s.volume} />
+        </p>
+      ))}
       <h3>Four-question checklist</h3>
       <ol className="checklist">
         {a.checklist.map((q) => <li key={q.question}><span className="muted">{q.question}</span><br />{q.answer}</li>)}
@@ -253,7 +328,7 @@ function EventsTable({ data, onPick }: { data: AnalysisResult; onPick: (i: numbe
       <h2>Structure events <span className="muted small">(external, newest first)</span></h2>
       {rows.length === 0 ? <p className="muted">No BOS or CHoCH yet: structure is still ranging or no swing has been closed through.</p> : (
         <table>
-          <thead><tr><th>Date</th><th>Event</th><th className="num">Level</th><th>Broken swing</th><th>Quality</th><th>Retest / confirmation</th><th>HTF</th><th>Trend after</th></tr></thead>
+          <thead><tr><th>Date</th><th>Event</th><th className="num">Level</th><th>Broken swing</th><th>Quality</th><th>Retest / confirmation</th><th>HTF</th><th>Volume</th><th>Session</th><th>Trend after</th></tr></thead>
           <tbody>
             {rows.map((e) => (
               <tr key={`${e.index}-${e.kind}-${e.direction}`} onClick={() => onPick(e.index)} style={{ cursor: "pointer" }}>
@@ -269,6 +344,10 @@ function EventsTable({ data, onPick }: { data: AnalysisResult; onPick: (i: numbe
                 <td className={`small ${e.htf_alignment === "against" ? "down" : e.htf_alignment === "aligned" ? "up" : ""}`}>
                   {e.htf_alignment ? ALIGN_TEXT[e.htf_alignment] : ""}
                 </td>
+                <td className={`small ${VERDICT_TONE[e.volume?.verdict ?? "neutral"]}`} title={e.volume?.note}>
+                  {e.volume ? `${e.volume.ratio.toFixed(1)}x${volMark(e.volume)}` : ""}
+                </td>
+                <td className="small">{segLabel(data, e.index)}</td>
                 <td className={trendTone(e.trend_after)}>{e.trend_after}</td>
               </tr>
             ))}
@@ -320,6 +399,207 @@ function ChochDetail({ e }: { e: StructureEvent }) {
           <li key={k.name}>{k.passed === null ? "…" : k.passed ? "✓" : "✗"} <b>{CHECK_NAMES[k.name] ?? k.name}</b>: {k.detail}</li>
         ))}
       </ul>
+      <p className="small"><VolumeLine v={e.volume} /></p>
     </div>
+  );
+}
+
+function NearestLiquidity({ data }: { data: AnalysisResult }) {
+  const last = data.candles.at(-1)?.close;
+  if (last === undefined) return null;
+  const act = data.liquidity.pools.filter((p) => p.status === "active");
+  const above = act.filter((p) => p.side === "buy_side" && p.level > last).sort((a, b) => a.level - b.level)[0];
+  const below = act.filter((p) => p.side === "sell_side" && p.level < last).sort((a, b) => b.level - a.level)[0];
+  const sw = data.liquidity.sweeps.at(-1);
+  return (
+    <p className="muted small spacing">
+      Nearest liquidity: {above ? <>above <b>{poolName(above)} {money(above.level)}</b></> : "nothing above"} ·{" "}
+      {below ? <>below <b>{poolName(below)} {money(below.level)}</b></> : "nothing below"}
+      {" "}(round step ₹{data.liquidity.round_step.toLocaleString("en-IN")}).
+      {sw && <> Last sweep {day(sw.ts)}: {sw.side === "buy_side" ? "buy-side" : "sell-side"} at {money(sw.level)}, {sw.status === "held" ? "held" : sw.status === "broke_through" ? "broke through" : "pending"}.</>}
+    </p>
+  );
+}
+
+function ActiveOrderBlocks({ data }: { data: AnalysisResult }) {
+  const live = data.order_blocks.filter((o) => o.valid && o.status !== "invalidated");
+  if (!live.length) return <p className="muted small spacing">No valid order block is live right now.</p>;
+  const last = data.candles.at(-1)!.close;
+  const near = [...live].sort((a, b) => Math.abs((a.high + a.low) / 2 - last) - Math.abs((b.high + b.low) / 2 - last))[0];
+  return (
+    <p className="muted small spacing">
+      {live.length} valid order block{live.length > 1 ? "s" : ""} live. Nearest: <b className={near.direction === "bullish" ? "up" : "down"}>
+        {near.direction} OB {money(near.low)}–{money(near.high)}</b> ({day(near.ts)}), {OB_STATUS_TEXT[near.status]}
+      {near.htf_alignment && near.htf_alignment !== "htf_ranging" && <>, {near.htf_alignment === "aligned" ? "with" : "against"} the higher timeframe</>}.
+    </p>
+  );
+}
+
+function ObDetail({ o }: { o: OrderBlock }) {
+  const reaction = { wick_close_away: "wick in, close away", engulfing: "engulfing", slow: "closed away later" } as const;
+  return (
+    <div className="swinginfo">
+      <p>
+        <span className={`badge ${o.direction === "bullish" ? "up" : "down"}`}>
+          {o.valid ? "" : "Candidate "}{o.direction} order block {money(o.low)}–{money(o.high)} · {o.criteria_met}/3 criteria
+        </span>{" "}
+        {OB_STATUS_TEXT[o.status]}{o.reaction && ` (${reaction[o.reaction]})`}
+        {o.htf_alignment && ` · ${o.htf_alignment === "aligned" ? "with HTF" : o.htf_alignment === "against" ? "against HTF" : "HTF ranging"}`}
+      </p>
+      <ul className="checklist">
+        {o.checks.map((k) => <li key={k.name}>{k.passed ? "✓" : "✗"} <b>{CHECK_NAMES[k.name] ?? k.name}</b>: {k.detail}</li>)}
+      </ul>
+      {o.interpretation.length > 0 && <>
+        <p className="muted small">On the return to the zone (Location + Structure + Reaction = {o.interpretation_score}/3):</p>
+        <ul className="checklist">
+          {o.interpretation.map((k) => (
+            <li key={k.name}>{k.passed === null ? "…" : k.passed ? "✓" : "✗"} <b>{CHECK_NAMES[k.name] ?? k.name}</b>: {k.detail}</li>
+          ))}
+        </ul>
+      </>}
+    </div>
+  );
+}
+
+function LiveFvgs({ data }: { data: AnalysisResult }) {
+  const live = data.fvgs.filter((g) => g.status !== "invalidated" && g.status !== "mitigated");
+  const strong = live.filter((g) => g.strength === "strong");
+  const conf = data.order_blocks.filter((o) => o.fvg_ids.length && o.status !== "invalidated" && o.valid).length;
+  return (
+    <p className="muted small spacing">
+      Fair value gaps: {live.length} open ({strong.length} strong, {live.filter((g) => g.status === "partial").length} partially mitigated)
+      {conf > 0 && <>, {conf} live OB + FVG confluence zone{conf > 1 ? "s" : ""}</>}.
+    </p>
+  );
+}
+
+function FvgDetail({ g }: { g: Fvg }) {
+  return (
+    <div className="swinginfo">
+      <p>
+        <span className={`badge ${g.direction === "bullish" ? "up" : "down"}`}>
+          {g.direction} FVG {money(g.bottom)}–{money(g.top)} · {g.strength} {g.strength_score}/4
+        </span>{" "}
+        {FVG_STATUS_TEXT[g.status]}{g.depth !== null && g.status !== "invalidated" && ` · entered ${(g.depth * 100).toFixed(0)}% deep`}
+        {g.ob_id !== null && " · overlaps an order block"}
+      </p>
+      <ul className="checklist">
+        {g.checks.map((k) => <li key={k.name}>{k.passed ? "✓" : "✗"} <b>{CHECK_NAMES[k.name] ?? k.name}</b>: {k.detail}</li>)}
+      </ul>
+      <p className="small"><VolumeLine v={g.volume} /></p>
+    </div>
+  );
+}
+
+// ---- Volume (video 14) ----
+const VERDICT_TONE = { confirms: "up", questions: "down", neutral: "" } as const;
+const VERDICT_TEXT = { confirms: "Volume confirms", questions: "Volume questions it", neutral: "Volume neutral" } as const;
+const SIGNAL_TEXT = {
+  continuation: "continuation", exhaustion_warning: "exhaustion warning", healthy_pullback: "healthy pullback",
+  counter_trend_conviction: "counter-trend conviction",
+} as const;
+const COMBO_SHORT = { up_up: "Price up + volume up", up_down: "Price up + volume down", down_up: "Price down + volume up", down_down: "Price down + volume down" } as const;
+
+function VolumeLine({ v }: { v: VolumeTag | null }) {
+  if (!v) return null;
+  return <> <b className={VERDICT_TONE[v.verdict]}>{VERDICT_TEXT[v.verdict]}</b> <span className="muted">{v.note}</span></>;
+}
+
+function CandleVolumeLine({ data, i }: { data: AnalysisResult; i: number }) {
+  const v = data.volume.candles[i];
+  if (!v) return null;
+  return (
+    <p className="small">
+      <span className="muted">Volume {data.candles[i].volume.toLocaleString("en-IN")} ({v.ratio.toFixed(1)}x average): </span>
+      {v.combo ? <>
+        <b>{COMBO_SHORT[v.combo]}</b>
+        {v.signal && <> · <b className={v.alignment === "aligned" ? "up" : "down"}>{SIGNAL_TEXT[v.signal]}</b> ({v.alignment} with structure)</>}
+        {!v.signal && <span className="muted"> · structure ranging, conviction only</span>}
+      </> : <span className="muted">{v.note}</span>}
+    </p>
+  );
+}
+
+function VolumeRead({ data }: { data: AnalysisResult }) {
+  const s = data.volume.summary;
+  const tone = s.overall === "aligned" ? "up" : s.overall === "diverging" ? "down" : "";
+  const label = { aligned: "aligned", diverging: "diverging", mixed: "mixed", neutral: "neutral", no_key_candle: "nothing to confirm" }[s.overall];
+  return (
+    <div className="muted small spacing">
+      Volume check (3 steps, {s.key ? `last key candle ${day(s.key.ts)}` : "no key candle"}): <b className={tone}>{label}</b>.{" "}
+      {s.steps.map((t, n) => <span key={n}>{n + 1}. {t} </span>)}
+    </div>
+  );
+}
+
+// ---- NSE sessions (video 15) ----
+const hhmm = (t: number) => `${Math.floor(t / 100)}:${String(t % 100).padStart(2, "0")}`;
+const segLabel = (data: AnalysisResult, i: number) => {
+  const k = data.sessions.candle_segments[i];
+  return k ? data.sessions.segments.find((s) => s.key === k)?.label ?? "" : "";
+};
+const OUTCOME_TEXT = { target: "hit target", stopped: "stopped out", end_of_day: "closed at end of day", open: "still open" } as const;
+
+function SessionRead({ data }: { data: AnalysisResult }) {
+  const s = data.sessions;
+  if (!s.available) return <p className="muted small spacing">Sessions: {s.note}</p>;
+  const c = s.current;
+  const lastDay = data.candles.at(-1)!.ts.slice(0, 10);
+  const today = s.ranges.filter((r) => r.end_index === data.candles.length - 1 || data.candles[r.end_index].ts.slice(0, 10) === lastDay);
+  const or = today.find((r) => r.kind === "opening_range"), pd = today.find((r) => r.kind === "prev_day");
+  const yes = (b: boolean) => <b className={b ? "up" : "down"}>{b ? "suited" : "not suited"}</b>;
+  return (
+    <p className="muted small spacing">
+      {c ? <>Session at the last candle: <b>{c.label}</b> ({hhmm(c.start)}–{hhmm(c.end)} IST). {c.character} Breakouts: {yes(c.breakouts)} · range sweep entries: {yes(c.range_sweeps)}.</>
+        : "Last candle is outside NSE hours."}
+      {or && <> Opening range {money(or.low)}–{money(or.high)}.</>}
+      {pd && <> PDH {money(pd.high)} · PDL {money(pd.low)}.</>}
+      {s.note && <> {s.note}</>}
+    </p>
+  );
+}
+
+function CandleSessionLine({ data, i }: { data: AnalysisResult; i: number }) {
+  const s = data.sessions;
+  if (!s.available) return null;
+  const seg = s.segments.find((x) => x.key === s.candle_segments[i]);
+  const setups = s.setups.filter((x) => x.sweep_index === i || x.entry_index === i);
+  if (!seg && !setups.length) return null;
+  return <>
+    {seg && <p className="small"><span className="muted">Session: </span><b>{seg.label}</b> <span className="muted">· {seg.character}</span></p>}
+    {setups.map((x) => <p key={`${x.range_kind}${x.side}`} className="swinginfo"><span className={`badge ${x.direction === "bullish" ? "up" : "down"}`}>Range sweep setup</span> {x.note} <span className="muted">Hypothetical: {OUTCOME_TEXT[x.outcome]}.</span></p>)}
+  </>;
+}
+
+function SetupsTable({ data, onPick }: { data: AnalysisResult; onPick: (i: number) => void }) {
+  const rows: SweepSetup[] = [...data.sessions.setups].reverse().slice(0, 15);
+  const done = data.sessions.setups.filter((x) => x.result_r !== null);
+  const totalR = done.reduce((a, x) => a + (x.result_r ?? 0), 0);
+  return (
+    <section className="card">
+      <h2>Range sweep setups <span className="muted small">(video 15 adapted to NSE; analysis only, no orders)</span></h2>
+      {rows.length === 0 ? <p className="muted">No opening-range or previous-day sweep closed back inside before the setup cut-off.</p> : <>
+        <p className="muted small">Hypothetical results on this sample data: {done.filter((x) => x.outcome === "target").length} target, {done.filter((x) => x.outcome === "stopped").length} stopped,
+          {" "}{done.filter((x) => x.outcome === "end_of_day").length} end of day · total {totalR >= 0 ? "+" : ""}{totalR.toFixed(1)}R.</p>
+        <table>
+          <thead><tr><th>Entry</th><th>Range</th><th>Setup</th><th className="num">Entry</th><th className="num">Stop</th><th className="num">Target</th><th>R:R</th><th>Session</th><th>Sweep vol</th><th>Outcome</th></tr></thead>
+          <tbody>
+            {rows.map((x) => (
+              <tr key={`${x.entry_index}-${x.range_kind}-${x.side}`} onClick={() => onPick(x.entry_index)} style={{ cursor: "pointer" }}>
+                <td>{day(x.entry_ts)} {new Date(x.entry_ts).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })}</td>
+                <td>{x.range_kind === "opening_range" ? "Opening range" : "Previous day"} {x.side}</td>
+                <td className={x.direction === "bullish" ? "up" : "down"}>{x.direction === "bullish" ? "Long" : "Short"}</td>
+                <td className="num">{money(x.entry)}</td><td className="num">{money(x.stop)}</td>
+                <td className="num" title={x.next_target !== null ? `Next structural level ${money(x.next_target)} (1:${x.next_rr})` : ""}>{money(x.target)}</td>
+                <td className={x.meets_rr ? "up" : ""}>1:{x.rr.toFixed(1)}{x.next_rr !== null && ` (next 1:${x.next_rr.toFixed(1)})`}{x.meets_rr ? " ✓" : ""}</td>
+                <td className={`small ${data.sessions.segments.find((g) => g.key === x.segment)?.range_sweeps ? "" : "down"}`}>{segLabel(data, x.entry_index)}</td>
+                <td className="small">{x.sweep_volume_ratio.toFixed(1)}x</td>
+                <td className={`small ${x.outcome === "target" ? "up" : x.outcome === "stopped" ? "down" : ""}`}>{OUTCOME_TEXT[x.outcome]}{x.result_r !== null && ` (${x.result_r >= 0 ? "+" : ""}${x.result_r.toFixed(1)}R)`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </>}
+    </section>
   );
 }

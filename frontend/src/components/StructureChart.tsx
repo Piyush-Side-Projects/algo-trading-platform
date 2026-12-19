@@ -3,9 +3,12 @@
 import { useEffect, useRef } from "react";
 import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
-  type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
+  type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
-import type { AnalysisResult, BosRetest, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
+import { ZonesPrimitive, type Zone } from "./zones";
+import { BandsPrimitive, type Band } from "./bands";
+import { ProfilePrimitive, type ProfileSettings } from "./profile";
+import type { VolumeTag, AnalysisResult, BosRetest, Fvg, OrderBlock, Pool, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
 
 export interface Layers {
   externalSwings: boolean;
@@ -18,7 +21,38 @@ export interface Layers {
   minLevel: SwingLevel; // hide swings below this significance
   pullbacks: boolean;
   confirmation: boolean; // retest / confirmed / failed markers after each CHoCH
+  activePools: boolean; // liquidity pools not yet taken
+  takenPools: boolean; // pools already swept, tapped or broken
+  sweeps: boolean;
+  roundNumbers: boolean;
+  orderBlocks: boolean; // valid OBs
+  obCandidates: boolean; // OBs meeting fewer criteria than required
+  usedOrderBlocks: boolean; // OBs already invalidated
+  fvgs: boolean; // live fair value gaps (fresh, entered, partial, mitigated)
+  usedFvgs: boolean; // invalidated gaps
+  weakFvgs: boolean; // gaps below the strong score
+  confluence: boolean; // highlight OB + FVG overlap
+  volumeProfile: boolean; // video 14: horizontal volume-at-price for the candles on screen
+  volumeTags: boolean; // vol✓ / vol? on BOS, CHoCH, sweep and FVG labels
+  sessions: boolean; // video 15: opening / lull / closing shading (intraday)
+  openingRange: boolean;
+  prevDay: boolean; // previous day high / low
+  sweepSetups: boolean; // range sweep setups with entry, stop and target
 }
+
+export const FVG_STATUS_TEXT: Record<Fvg["status"], string> = {
+  fresh: "fresh", entered: "price inside", partial: "partially mitigated (downgraded)", mitigated: "mitigated (rejected)",
+  invalidated: "invalidated",
+};
+
+export const OB_STATUS_TEXT: Record<OrderBlock["status"], string> = {
+  untouched: "untouched", mitigating: "price in the zone", held: "mitigated and held", invalidated: "invalidated",
+};
+const obLabel = (o: OrderBlock) => `${o.valid ? "OB" : "ob?"}${o.direction === "bullish" ? "+" : "−"} ${o.criteria_met}/3`;
+
+const BSL = "#f472b6", SSL = "#22d3ee";
+export const poolName = (p: Pool) =>
+  p.kind === "equal" ? `${p.side === "buy_side" ? "EQH" : "EQL"} ×${p.touches}` : p.side === "buy_side" ? "BSL" : "SSL";
 
 export const STRENGTH_TEXT: Record<ChochStrength, string> = { strong: "strong", weak: "weak", sweep: "sweep", pending: "…" };
 export const CONFIRMATION_TEXT: Record<ChochConfirmation, string> = {
@@ -29,6 +63,9 @@ export const CONFIRMATION_TEXT: Record<ChochConfirmation, string> = {
 export const RETEST_TEXT: Record<BosRetest, string> = {
   awaiting: "awaiting retest", retest_held: "retest held", failed: "failed (closed back through)", no_retest: "ran without a retest",
 };
+
+// Video 14: volume only confirms (vol✓) or questions (vol?) a structural candle; average volume adds nothing.
+export const volMark = (v: VolumeTag | null | undefined) => (!v ? "" : v.verdict === "confirms" ? " vol✓" : v.verdict === "questions" ? " vol?" : "");
 
 function eventTag(e: StructureEvent, internal: boolean) {
   const base = `${internal ? "i" : ""}${e.kind}`;
@@ -65,7 +102,7 @@ export const toTime = (ts: string) => (Math.floor(Date.parse(ts) / 1000) + IST_O
 const bullishPattern = (p: Pattern) => p.startsWith("bullish") || p === "hammer";
 const bearishPattern = (p: Pattern) => p.startsWith("bearish") || p === "inverted_hammer";
 
-function structureMarkers(s: StructureResult, swings: boolean, events: boolean, internal: boolean, minLevel: SwingLevel): SeriesMarker<Time>[] {
+function structureMarkers(s: StructureResult, swings: boolean, events: boolean, internal: boolean, minLevel: SwingLevel, vol = false): SeriesMarker<Time>[] {
   const out: SeriesMarker<Time>[] = [];
   if (swings) {
     for (const sw of visibleSwings(s, minLevel)) {
@@ -80,7 +117,7 @@ function structureMarkers(s: StructureResult, swings: boolean, events: boolean, 
   }
   if (events) {
     for (const e of s.events) {
-      const tag = eventTag(e, internal);
+      const tag = eventTag(e, internal) + (vol && !internal ? volMark(e.volume) : "");
       out.push({
         time: toTime(e.ts), position: e.direction === "bullish" ? "aboveBar" : "belowBar",
         shape: e.direction === "bullish" ? "arrowUp" : "arrowDown",
@@ -99,15 +136,23 @@ interface Props {
   onSelect: (index: number) => void;
   onVisibleRange?: (from: number, to: number) => void; // candle indexes on screen
   height?: number;
+  profile?: ProfileSettings;
+  extraZones?: Zone[]; // drawn on top of the analysis markings (e.g. multi-timeframe zones)
+  extraMarkers?: SeriesMarker<Time>[];
+  initialBars?: number; // show only the last N candles at first (the rest stays scrollable)
 }
 
-export default function StructureChart({ data, layers, selected, onHover, onSelect, onVisibleRange, height = 520 }: Props) {
+export default function StructureChart({ data, layers, selected, onHover, onSelect, onVisibleRange, height = 520, profile, extraZones, extraMarkers, initialBars }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volume = useRef<ISeriesApi<"Histogram"> | null>(null);
   const markers = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const lines = useRef<ISeriesApi<"Line">[]>([]);
+  const priceLines = useRef<IPriceLine[]>([]);
+  const zones = useRef<ZonesPrimitive | null>(null);
+  const prof = useRef<ProfilePrimitive | null>(null);
+  const bands = useRef<BandsPrimitive | null>(null);
   const indexByTime = useRef(new Map<number, number>());
   const handlers = useRef({ onHover, onSelect, onVisibleRange });
   handlers.current = { onHover, onSelect, onVisibleRange };
@@ -128,6 +173,12 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     volume.current = c.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
     c.priceScale("vol").applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
     markers.current = createSeriesMarkers(candles.current, []);
+    zones.current = new ZonesPrimitive();
+    candles.current.attachPrimitive(zones.current);
+    bands.current = new BandsPrimitive();
+    candles.current.attachPrimitive(bands.current);
+    prof.current = new ProfilePrimitive();
+    candles.current.attachPrimitive(prof.current);
     const idx = (t: Time | undefined) => (t === undefined ? null : indexByTime.current.get(t as number) ?? null);
     c.subscribeCrosshairMove((p) => handlers.current.onHover(idx(p.time)));
     c.subscribeClick((p) => { const i = idx(p.time); if (i !== null) handlers.current.onSelect(i); });
@@ -135,20 +186,27 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
       if (r) handlers.current.onVisibleRange?.(Math.max(0, Math.ceil(r.from)), Math.floor(r.to));
     });
     chart.current = c;
-    return () => { c.remove(); chart.current = null; lines.current = []; };
+    return () => { c.remove(); chart.current = null; lines.current = []; priceLines.current = []; };
   }, [height]);
 
   // Price + volume data.
   useEffect(() => {
     indexByTime.current = new Map(data.candles.map((k, i) => [toTime(k.ts) as number, i]));
     candles.current!.setData(data.candles.map((k) => ({ time: toTime(k.ts), open: k.open, high: k.high, low: k.low, close: k.close })));
-    volume.current!.setData(data.candles.map((k) => ({
-      time: toTime(k.ts), value: k.volume, color: k.close >= k.open ? "rgba(34,197,94,.35)" : "rgba(239,68,68,.35)",
+    volume.current!.setData(data.candles.map((k, i) => ({
+      // Video 14: brighter bars = volume above the recent average, faint = below it.
+      time: toTime(k.ts), value: k.volume,
+      color: `rgba(${k.close >= k.open ? "34,197,94" : "239,68,68"},${({ high: 0.75, average: 0.35, low: 0.15 })[data.volume.candles[i]?.level ?? "average"]})`,
     })));
-    chart.current!.timeScale().fitContent();
-  }, [data]);
+    const n = data.candles.length;
+    if (initialBars && n > initialBars) chart.current!.timeScale().setVisibleLogicalRange({ from: n - initialBars, to: n + 2 });
+    else chart.current!.timeScale().fitContent();
+  }, [data, initialBars]);
 
   useEffect(() => { volume.current!.applyOptions({ visible: layers.volume }); }, [layers.volume]);
+  useEffect(() => {
+    prof.current!.set(data.candles, profile ?? { bins: 24, hvn: 1.5, lvn: 0.5 }, layers.volumeProfile);
+  }, [data, profile, layers.volumeProfile]);
   useEffect(() => { chart.current!.applyOptions({ timeScale: { timeVisible: data.interval !== "1d" } }); }, [data.interval]);
 
   // Markings: markers + one short line per BOS/CHoCH from the broken swing to the breaking candle.
@@ -156,9 +214,11 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     const c = chart.current!;
     lines.current.forEach((l) => c.removeSeries(l));
     lines.current = [];
+    priceLines.current.forEach((l) => candles.current!.removePriceLine(l));
+    priceLines.current = [];
 
     const m: SeriesMarker<Time>[] = [
-      ...structureMarkers(data.external, layers.externalSwings, layers.externalEvents, false, layers.minLevel),
+      ...structureMarkers(data.external, layers.externalSwings, layers.externalEvents, false, layers.minLevel, layers.volumeTags),
       ...structureMarkers(data.internal, layers.internalSwings, layers.internalEvents, true, "minor"),
     ];
     for (const a of data.candle_analysis) {
@@ -193,6 +253,17 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         at(e.failed_index, "Reclaimed", MUTED);
       }
     }
+    if (layers.sweeps) {
+      for (const sw of data.liquidity.sweeps) {
+        const bull = sw.direction === "bullish";
+        const tag = `${sw.side === "buy_side" ? (sw.pool_kind === "equal" ? "EQH" : "BSL") : (sw.pool_kind === "equal" ? "EQL" : "SSL")} sweep`;
+        m.push({
+          time: toTime(sw.ts), position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown",
+          color: sw.side === "buy_side" ? BSL : SSL, size: 1,
+          text: `${tag}${sw.status === "held" ? " ✓" : sw.status === "broke_through" ? " ✗" : " …"}${layers.volumeTags ? volMark(sw.volume) : ""}`,
+        });
+      }
+    }
     if (layers.realignments) {
       for (const r of data.realignments) {
         m.push({ time: toTime(r.ts), position: r.direction === "bullish" ? "belowBar" : "aboveBar", shape: "circle", color: AMBER, text: "Realign", size: 0.8 });
@@ -201,8 +272,6 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     if (selected !== null && data.candles[selected]) {
       m.push({ time: toTime(data.candles[selected].ts), position: "aboveBar", shape: "arrowDown", color: "#ffffff", size: 0.8 });
     }
-    m.sort((a, b) => (a.time as number) - (b.time as number));
-    markers.current!.setMarkers(m);
 
     const addLines = (s: StructureResult, internal: boolean) => {
       for (const e of s.events) {
@@ -215,9 +284,124 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         lines.current.push(l);
       }
     };
+    const last = data.candles.at(-1);
+    for (const p of data.liquidity.pools) {
+      const active = p.status === "active";
+      if (p.status === "merged" || (active ? !layers.activePools : !layers.takenPools) || !last) continue;
+      const end = active ? last.ts : p.end_ts!;
+      if (toTime(end) <= toTime(p.start_ts)) continue;
+      const l = c.addSeries(LineSeries, {
+        color: p.side === "buy_side" ? BSL : SSL, lineWidth: p.kind === "equal" ? 2 : 1,
+        lineStyle: active ? LineStyle.Solid : LineStyle.SparseDotted,
+        lastValueVisible: active, priceLineVisible: false, crosshairMarkerVisible: false, title: active ? poolName(p) : "",
+      });
+      l.setData([{ time: toTime(data.candles[p.swing_indexes[0]].ts), value: p.level }, { time: toTime(end), value: p.level }]);
+      lines.current.push(l);
+    }
+    const z: Zone[] = [];
+    for (const o of data.order_blocks) {
+      if (o.valid ? !layers.orderBlocks : !layers.obCandidates) continue;
+      if (o.status === "invalidated" && !layers.usedOrderBlocks) continue;
+      const endIdx = o.status === "invalidated" ? o.invalidated_index! : data.candles.length - 1;
+      const bull = o.direction === "bullish";
+      const alpha = o.valid ? 0.18 : 0.07;
+      z.push({
+        from: toTime(o.ts), to: toTime(data.candles[endIdx].ts), top: o.high, bottom: o.low,
+        fill: bull ? `rgba(34,197,94,${alpha})` : `rgba(239,68,68,${alpha})`,
+        border: o.status === "invalidated" ? "rgba(139,149,167,.6)" : bull ? "rgba(34,197,94,.7)" : "rgba(239,68,68,.7)",
+        label: obLabel(o),
+      });
+      if (o.touch_index !== null && data.candles[o.touch_index]) {
+        const held = o.status === "held", dead = o.status === "invalidated";
+        const at = dead ? o.invalidated_index! : held ? o.reaction_index! : o.touch_index;
+        m.push({
+          time: toTime(data.candles[at].ts), position: bull ? "belowBar" : "aboveBar", shape: "circle",
+          color: dead ? MUTED : held ? (bull ? UP : DOWN) : AMBER, size: 0.6,
+          text: dead ? "OB broken" : held ? `OB held ${o.interpretation_score ?? ""}/3` : "In OB",
+        });
+      }
+    }
+    const lastIdx = data.candles.length - 1;
+    for (const g of data.fvgs) {
+      if (g.status === "invalidated" ? !layers.usedFvgs : !layers.fvgs) continue;
+      if (g.strength === "weak" && !layers.weakFvgs) continue;
+      const bull = g.direction === "bullish";
+      const end = g.status === "invalidated" ? g.invalidated_index! : lastIdx;
+      const a = g.strength === "strong" ? 0.16 : 0.07;
+      const color = bull ? `rgba(56,189,248,${a})` : `rgba(251,146,60,${a})`;
+      z.push({
+        from: toTime(g.start_ts), to: toTime(data.candles[end].ts), top: g.top, bottom: g.bottom, fill: color,
+        border: g.status === "invalidated" ? "rgba(139,149,167,.5)" : bull ? "rgba(56,189,248,.7)" : "rgba(251,146,60,.7)",
+        label: `FVG${bull ? "+" : "−"} ${g.strength_score}/4${g.status === "partial" ? " ↓" : g.status === "mitigated" ? " ✓" : ""}${layers.volumeTags ? volMark(g.volume) : ""}`,
+      });
+    }
+    if (layers.confluence) {
+      for (const o of data.order_blocks) {
+        if (!o.fvg_ids.length || o.status === "invalidated" || (o.valid ? !layers.orderBlocks : !layers.obCandidates)) continue;
+        const gs = o.fvg_ids.map((id) => data.fvgs[id]).filter(Boolean);
+        const top = Math.max(o.high, ...gs.map((g) => g.top)), bottom = Math.min(o.low, ...gs.map((g) => g.bottom));
+        z.push({ from: toTime(o.ts), to: toTime(data.candles[lastIdx].ts), top, bottom, fill: "rgba(250,204,21,0.06)",
+          border: "rgba(250,204,21,.9)", label: "OB+FVG" });
+      }
+    }
+    // Video 15: NSE session ranges and range sweep setups (intraday only).
+    const ss = data.sessions;
+    const b: Band[] = [];
+    if (ss.available && layers.sessions) {
+      const segFill: Partial<Record<string, string>> = { opening: "rgba(245,158,11,.07)", lull: "rgba(148,163,184,.07)", closing: "rgba(167,139,250,.07)" };
+      const segLabel: Record<string, string> = { opening: "Open", lull: "Lull", closing: "Close", morning: "", afternoon: "" };
+      let run = 0;
+      for (let k = 1; k <= data.candles.length; k++) {
+        const key = ss.candle_segments[run];
+        const sameDay = k < data.candles.length && data.candles[k].ts.slice(0, 10) === data.candles[run].ts.slice(0, 10);
+        if (k < data.candles.length && ss.candle_segments[k] === key && sameDay) continue;
+        if (key && segFill[key]) b.push({ from: toTime(data.candles[run].ts), to: toTime(data.candles[k - 1].ts), fill: segFill[key]!, label: segLabel[key] });
+        run = k;
+      }
+    }
+    bands.current!.setBands(b);
+    if (ss.available) {
+      for (const r of ss.ranges) {
+        const from = toTime(data.candles[r.kind === "opening_range" ? r.start_index : r.start_index].ts), to = toTime(data.candles[r.end_index].ts);
+        if (r.kind === "opening_range" && layers.openingRange) {
+          z.push({ from, to: toTime(data.candles[r.known_index - 1].ts), top: r.high, bottom: r.low, fill: "rgba(245,158,11,.14)", border: "rgba(245,158,11,.8)", label: "OR" });
+          for (const [lvl, lab] of [[r.high, "ORH"], [r.low, "ORL"]] as const)
+            z.push({ from: toTime(data.candles[r.known_index].ts), to, top: lvl, bottom: lvl, fill: "transparent", border: "rgba(245,158,11,.6)", label: lab });
+        }
+        if (r.kind === "prev_day" && layers.prevDay) {
+          for (const [lvl, lab] of [[r.high, "PDH"], [r.low, "PDL"]] as const)
+            z.push({ from, to, top: lvl, bottom: lvl, fill: "transparent", border: "rgba(226,232,240,.55)", label: lab });
+        }
+      }
+      if (layers.sweepSetups) {
+        for (const st of ss.setups) {
+          const bull = st.direction === "bullish";
+          const end = toTime(data.candles[st.outcome_index ?? Math.min(st.entry_index + 12, lastIdx)].ts), start = toTime(st.entry_ts);
+          z.push({ from: start, to: end, top: Math.max(st.entry, st.stop), bottom: Math.min(st.entry, st.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
+          z.push({ from: start, to: end, top: Math.max(st.entry, st.target), bottom: Math.min(st.entry, st.target), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)",
+            label: `1:${st.rr.toFixed(1)}${st.meets_rr ? " ✓" : ""}` });
+          m.push({ time: toTime(st.sweep_ts), position: bull ? "belowBar" : "aboveBar", shape: "circle", color: "#f59e0b", size: 0.6,
+            text: `${st.range_kind === "opening_range" ? "OR" : "PD"}${st.side === "high" ? "H" : "L"} sweep` });
+          m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: bull ? UP : DOWN, size: 1,
+            text: `${bull ? "Long" : "Short"} ${({ target: "→ target", stopped: "→ stop", end_of_day: "→ EOD", open: "" })[st.outcome]}` });
+        }
+      }
+    }
+    m.sort((a, b) => (a.time as number) - (b.time as number));
+    if (extraMarkers) { m.push(...extraMarkers); m.sort((a, b) => (a.time as number) - (b.time as number)); }
+    markers.current!.setMarkers(m);
+    zones.current!.setZones(extraZones ? [...z, ...extraZones] : z);
+    if (layers.roundNumbers) {
+      for (const r of data.liquidity.round_levels) {
+        priceLines.current.push(candles.current!.createPriceLine({
+          price: r.price, color: "#94a3b8", lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true,
+          title: `₹${r.price.toLocaleString("en-IN")}`,
+        }));
+      }
+    }
     if (layers.externalEvents) addLines(data.external, false);
     if (layers.internalEvents) addLines(data.internal, true);
-  }, [data, layers, selected]);
+  }, [data, layers, selected, extraZones, extraMarkers]);
 
   return <div ref={box} style={{ height }} />;
 }
