@@ -7,7 +7,7 @@ import type { SweepSetup, VolumeTag, AnalysisParamSpecs, AnalysisResult, Fvg, Or
 const INTERVALS = ["5m", "15m", "1h", "1d"];
 const PATTERNS = Object.keys(PATTERN_INFO) as Pattern[];
 
-const DEFAULT_LAYERS: Layers = {
+export const DEFAULT_LAYERS: Layers = {
   externalSwings: true, externalEvents: true, internalSwings: false, internalEvents: false, realignments: false,
   patterns: Object.fromEntries(PATTERNS.map((p) => [p, p !== "bullish_engulfing" && p !== "bearish_engulfing"])) as Record<Pattern, boolean>,
   volume: true,
@@ -27,10 +27,11 @@ const DEFAULT_LAYERS: Layers = {
   confluence: true,
   volumeProfile: true,
   volumeTags: true,
-  sessions: true,
-  openingRange: true,
-  prevDay: true,
-  sweepSetups: true,
+  // Video 15 session tools are optional (intraday only); Piyush trades swing, so they start off.
+  sessions: false,
+  openingRange: false,
+  prevDay: false,
+  sweepSetups: false,
 };
 const CHECK_NAMES: Record<string, string> = {
   break_candle: "Break candle", volume: "Volume", trend_maturity: "Trend maturity", held_beyond: "Held beyond",
@@ -46,7 +47,7 @@ const LEVELS: { v: SwingLevel; label: string }[] = [
   { v: "minor", label: "All" }, { v: "intermediate", label: "Intermediate+" }, { v: "major", label: "Major" },
 ];
 
-const defaults = (specs: ParamSpec[]) => Object.fromEntries(specs.map((s) => [s.name, s.default]));
+export const defaults = (specs: ParamSpec[]) => Object.fromEntries(specs.map((s) => [s.name, s.default]));
 const pretty = (name: string) => name.replace(/_/g, " ").replace(/\bpct\b/, "(share of range)");
 const signed = (x: number) => `${x >= 0 ? "+" : ""}${money(x)}`;
 
@@ -144,10 +145,10 @@ export default function Analysis() {
         <Check on={layers.realignments} set={() => toggle("realignments")} text="Internal realigns with external" />
         <Check on={layers.volume} set={() => toggle("volume")} text="Volume bars (bright = above average)" />
         <Check on={layers.volumeProfile} set={() => toggle("volumeProfile")} text="Volume profile for the candles on screen" />
-        <Check on={layers.sessions} set={() => toggle("sessions")} text="Session shading: opening / lull / closing (intraday)" />
-        <Check on={layers.openingRange} set={() => toggle("openingRange")} text="Opening range (ORH / ORL)" />
-        <Check on={layers.prevDay} set={() => toggle("prevDay")} text="Previous day high / low (PDH / PDL)" />
-        <Check on={layers.sweepSetups} set={() => toggle("sweepSetups")} text="Range sweep setups (entry, stop, target)" />
+        <Check on={layers.sessions} set={() => toggle("sessions")} text="Optional, intraday: session shading (opening / lull / closing)" />
+        <Check on={layers.openingRange} set={() => toggle("openingRange")} text="Optional, intraday: opening range (ORH / ORL)" />
+        <Check on={layers.prevDay} set={() => toggle("prevDay")} text="Optional, intraday: previous day high / low" />
+        <Check on={layers.sweepSetups} set={() => toggle("sweepSetups")} text="Optional, intraday: range sweep setups" />
         <Check on={layers.volumeTags} set={() => toggle("volumeTags")} text="Volume tags (vol✓ confirms / vol? questions)" />
         <div className="chips">
           {PATTERNS.map((p) => (
@@ -162,7 +163,7 @@ export default function Analysis() {
           <ParamGroup title="Market structure" specs={specs.structure} values={structP} set={setStructP} />
           <ParamGroup title="Fair value gaps (video 13)" specs={specs.fvg} values={fvgP} set={setFvgP} />
           <ParamGroup title="Volume (video 14)" specs={specs.volume} values={volP} set={setVolP} />
-          <ParamGroup title="NSE sessions (video 15)" specs={specs.sessions} values={sesP} set={setSesP} />
+          <ParamGroup title="NSE sessions (video 15, optional, intraday)" specs={specs.sessions} values={sesP} set={setSesP} />
           <ParamGroup title="Order blocks (video 12)" specs={specs.order_blocks} values={obP} set={setObP} />
           <ParamGroup title="Liquidity (video 11)" specs={specs.liquidity} values={liqP} set={setLiqP} />
           <ParamGroup title="BOS quality (video 10, plus the shared CHoCH settings below)" specs={specs.bos} values={bosP} set={setBosP} />
@@ -197,7 +198,7 @@ export default function Analysis() {
             <ActiveOrderBlocks data={data} />
             <LiveFvgs data={data} />
             <VolumeRead data={data} />
-            <SessionRead data={data} />
+            {(layers.sessions || layers.sweepSetups) && <SessionRead data={data} />}
             {tooMany && (
               <p className="hint">
                 {onScreen} swing points on screen. Video 8: more than 5 or 6 on a Daily screen is structural fog. Show
@@ -223,18 +224,18 @@ export default function Analysis() {
           </>}
         </section>
         {data && shown !== null && <CandlePanel data={data} i={shown} pinned={pinned === shown} />}
-        {data && data.sessions.available && <SetupsTable data={data} onPick={setPinned} />}
+        {data && data.sessions.available && layers.sweepSetups && <SetupsTable data={data} onPick={setPinned} />}
         {data && <EventsTable data={data} onPick={setPinned} />}
       </div>
     </div>
   );
 }
 
-function Check({ on, set, text }: { on: boolean; set: () => void; text: string }) {
+export function Check({ on, set, text }: { on: boolean; set: () => void; text: string }) {
   return <label className="check"><input type="checkbox" checked={on} onChange={set} /> {text}</label>;
 }
 
-function ParamGroup({ title, specs, values, set }: {
+export function ParamGroup({ title, specs, values, set }: {
   title: string; specs: ParamSpec[]; values: Record<string, number>; set: (v: Record<string, number>) => void;
 }) {
   return <>

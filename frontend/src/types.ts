@@ -93,7 +93,7 @@ export interface Sweep {
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[] }
 
 // ---- Volume (video 14): confirms or questions structure, never a standalone signal ----
 export type VolumeLevel = "high" | "average" | "low";
@@ -125,4 +125,21 @@ export interface SweepSetup {
 export interface SessionResult {
   available: boolean; note: string; segments: Segment[]; candle_segments: (SegmentKey | null)[]; ranges: DayRange[];
   setups: SweepSetup[]; current: Segment | null;
+}
+
+// ---- Multi-timeframe (video 16) ----
+export interface TierRatio { upper: string; lower: string; ratio: number; ok: boolean; note: string }
+export interface KeyLevel { tier: "higher" | "medium"; kind: string; direction: Direction | null; top: number; bottom: number; ts: string; label: string }
+export interface MtfZone { id: number; tier: "medium" | "higher"; kind: "OB" | "FVG"; direction: Direction; top: number; bottom: number; ts: string; known_ts: string; invalidated_ts: string | null }
+export interface MtfSetup {
+  zone_id: number; direction: Direction; touch_index: number; entry_index: number; entry_ts: string;
+  confirmation: string; entry: number; stop: number; target: number | null; target_source: string | null; rr: number | null;
+  higher_target: number | null; higher_rr: number | null; meets_rr: boolean; higher_bias: Trend | null; medium_trend: Trend | null;
+  score: number; alignment: "aligned" | "partial" | "against"; status: "taken" | "skipped";
+  outcome: "target" | "stopped" | "open"; outcome_index: number | null; result_r: number | null; note: string;
+}
+export interface MtfResult {
+  preset: string; tiers: string[]; four_hour_note: string; ratios: TierRatio[];
+  higher: AnalysisResult; medium: AnalysisResult; lower: AnalysisResult; key_levels: KeyLevel[]; zones: MtfZone[]; setups: MtfSetup[];
+  current: { higher_bias: Trend | null; medium_trend: Trend | null; lower_trend: Trend; score: number; warning: string | null; in_zone: number[] };
 }

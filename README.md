@@ -101,9 +101,29 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
 
+### Multi-timeframe analysis (video 16)
+
+Code: `app/analysis/mtf.py`, the **Multi-timeframe** tab and `POST /api/mtf`. Three tiers with one job each: **Higher** = context only (bias + key levels), **Medium** = structure and zones of interest, **Lower** = entries only. Analysis only, no orders.
+
+| Preset | Higher / Medium / Lower | Note |
+| --- | --- | --- |
+| **Swing (default)** | Weekly / Daily / 4H | Piyush trades swing, not intraday |
+| Intraday (secondary) | Daily / 4H / 1H or 15m | |
+| Scalp (secondary) | 4H / 1H / 15m or 5m | |
+| Custom | any three, higher to lower | e.g. Daily / 1H / 15m fits NSE ratios better |
+
+- **One price series**: all tiers are resampled from the lowest one (1h for swing), so levels line up across charts. Each tier only uses higher-tier candles that had closed by its own candle's close.
+- **NSE 4H** (open question, needs Piyush's confirmation): two session blocks, 9:15–13:15 and 13:15–15:30 IST (`four_hour_split` 1315). So one NSE Daily is only 2 x 4H candles.
+- **Ratio check**: the median count of lower candles per upper candle on NSE hours vs the video's 4x–6x. Weekly/Daily = 5 ✓, but Daily/4H = 2 ✗ with the two-block 4H, which the page flags.
+- **Higher tier**: bias (HH/HL, LH/LL, ranging) and key levels (last 3 swing highs/lows, last BOS levels) drawn on the lower chart.
+- **Zones of interest**: valid order blocks and FVGs on the medium tier (and the higher tier, `use_higher_zones`), live until invalidated.
+- **Lower-tier entry**: price enters a zone, then within `confirm_window` (12) candles a lower-tier CHoCH, BOS in the trade direction, or rejection candle (closes that way, close in the top/bottom third). Entry at that close.
+- **Stop** beyond the zone or the sweep wick, whichever is further, plus `stop_buffer_pct` (0.05%). **Target**: the nearest significant (held 3+ candles) medium or higher swing still ahead of price (not already traded through), plus the next higher-tier swing as a second target. R:R of `min_rr` (1:3) or better is flagged ✓.
+- **Alignment score** (0–3): higher agrees + medium agrees + lower confirmed. With `require_alignment` on, only 3/3 setups are taken; others are listed as skipped, with a warning when both upper tiers point the other way. The page also shows the current alignment and warns when the lower tier opposes the top two.
+
 ### NSE trading sessions (video 15)
 
-Code: `app/analysis/sessions.py`. The video covers forex's Asian, London and New York sessions. Piyush asked for the Indian equity cash market, which has one session (9:15 to 15:30 IST, weekdays), so the ideas are mapped onto parts of that day. Intraday charts only; all times are bar start times in IST and all are editable.
+Optional, intraday only, off by default (Piyush trades swing). Code: `app/analysis/sessions.py`. The video covers forex's Asian, London and New York sessions. Piyush asked for the Indian equity cash market, which has one session (9:15 to 15:30 IST, weekdays), so the ideas are mapped onto parts of that day. Intraday charts only; all times are bar start times in IST and all are editable.
 
 | Video idea | NSE adaptation (default) |
 | --- | --- |
@@ -277,7 +297,7 @@ TradingView's embeddable widgets are iframes that load TradingView's own data an
 - Multi-symbol portfolio backtests, shorting, intraday square-off
 - Risk limits (max loss per day, exposure caps) and order management
 - Persistence for paper/live orders (currently in memory, lost on restart)
-- Multi-timeframe structure: how to define 4H candles for NSE, and which timeframe feeds the internal layer
+- Multi-timeframe structure: NSE 4H is defined as two session blocks (9:15–13:15, 13:15–15:30) for now; awaiting confirmation. Which timeframe feeds the internal layer
 
 ## Simulated data notes
 

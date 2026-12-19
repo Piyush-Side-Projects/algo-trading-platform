@@ -137,9 +137,12 @@ interface Props {
   onVisibleRange?: (from: number, to: number) => void; // candle indexes on screen
   height?: number;
   profile?: ProfileSettings;
+  extraZones?: Zone[]; // drawn on top of the analysis markings (e.g. multi-timeframe zones)
+  extraMarkers?: SeriesMarker<Time>[];
+  initialBars?: number; // show only the last N candles at first (the rest stays scrollable)
 }
 
-export default function StructureChart({ data, layers, selected, onHover, onSelect, onVisibleRange, height = 520, profile }: Props) {
+export default function StructureChart({ data, layers, selected, onHover, onSelect, onVisibleRange, height = 520, profile, extraZones, extraMarkers, initialBars }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -195,8 +198,10 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
       time: toTime(k.ts), value: k.volume,
       color: `rgba(${k.close >= k.open ? "34,197,94" : "239,68,68"},${({ high: 0.75, average: 0.35, low: 0.15 })[data.volume.candles[i]?.level ?? "average"]})`,
     })));
-    chart.current!.timeScale().fitContent();
-  }, [data]);
+    const n = data.candles.length;
+    if (initialBars && n > initialBars) chart.current!.timeScale().setVisibleLogicalRange({ from: n - initialBars, to: n + 2 });
+    else chart.current!.timeScale().fitContent();
+  }, [data, initialBars]);
 
   useEffect(() => { volume.current!.applyOptions({ visible: layers.volume }); }, [layers.volume]);
   useEffect(() => {
@@ -383,8 +388,9 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
       }
     }
     m.sort((a, b) => (a.time as number) - (b.time as number));
+    if (extraMarkers) { m.push(...extraMarkers); m.sort((a, b) => (a.time as number) - (b.time as number)); }
     markers.current!.setMarkers(m);
-    zones.current!.setZones(z);
+    zones.current!.setZones(extraZones ? [...z, ...extraZones] : z);
     if (layers.roundNumbers) {
       for (const r of data.liquidity.round_levels) {
         priceLines.current.push(candles.current!.createPriceLine({
@@ -395,7 +401,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     }
     if (layers.externalEvents) addLines(data.external, false);
     if (layers.internalEvents) addLines(data.internal, true);
-  }, [data, layers, selected]);
+  }, [data, layers, selected, extraZones, extraMarkers]);
 
   return <div ref={box} style={{ height }} />;
 }

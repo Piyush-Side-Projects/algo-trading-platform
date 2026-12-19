@@ -772,3 +772,112 @@ def test_sessions_only_intraday_and_api():
     assert client.post("/api/analysis", json={"symbol": "TCS", "interval": "1d"}).json()["sessions"]["available"] is False
     specs = client.get("/api/analysis/params").json()
     assert {p["name"] for p in specs["sessions"]} >= {"opening_range_minutes", "setup_until", "min_rr", "lull_start"}
+
+
+# ---------- multi-timeframe (video 16) ----------
+
+from app.analysis.mtf import MtfParams, Zone, find_setups, ratio_check, resample
+from app.analysis.pipeline import AnalysisRequest, build_analysis
+
+
+def hourly(day, rows):
+    start = datetime(day.year, day.month, day.day, 9, 15, tzinfo=IST)
+    return [Candle(ts=start + timedelta(hours=k), open=o, high=h, low=l, close=c, volume=1000)
+            for k, (o, h, l, c) in enumerate(rows)]
+
+
+def test_nse_four_hour_blocks_and_daily():
+    rows = [(100, 101, 99, 100), (100, 103, 99, 102), (102, 102, 98, 99), (99, 100, 97, 98),
+            (98, 99, 96, 97), (97, 105, 97, 104), (104, 104, 101, 103)]
+    base = hourly(D2, rows)  # 9:15 ... 15:15
+    four = resample(base, "4h")
+    assert len(four.candles) == 2
+    a, b = four.candles
+    assert (a.open, a.high, a.low, a.close, a.volume) == (100, 103, 97, 98, 4000)
+    assert (b.open, b.high, b.low, b.close) == (98, 105, 96, 103)
+    assert [e.astimezone(IST).strftime("%H:%M") for e in four.ends] == ["13:15", "15:30"]
+    assert [len(x) for x in [resample(base, "4h", 1215).candles]] == [2]
+    early = resample(base, "4h", 1215)
+    assert early.candles[0].close == 99 and early.ends[0].astimezone(IST).strftime("%H:%M") == "12:15"
+    d = resample(base, "1d")
+    assert len(d.candles) == 1 and d.candles[0].high == 105 and d.ends[0].astimezone(IST).strftime("%H:%M") == "15:30"
+
+
+def test_tier_ratio_check_on_nse_hours():
+    base = []
+    day = D1
+    while len(base) < 7 * 15:
+        if day.weekday() < 5:
+            base += hourly(day, [FLAT] * 7)
+        day += timedelta(days=1)
+    p = MtfParams()
+    r = ratio_check(resample(base, "1d"), resample(base, "4h"), p)
+    assert r.ratio == 2 and not r.ok  # NSE Daily = only two 4H blocks
+    assert ratio_check(resample(base, "1w"), resample(base, "1d"), p).ratio == 5
+
+
+def _flat_tier(interval, candles):
+    tc = resample(candles, interval)
+    return build_analysis("T", interval, tc.candles, AnalysisRequest(symbol="T")), tc
+
+
+def _mtf_fixture(trend_h=None, trend_m=None):
+    days = [D1 + timedelta(days=k) for k in range(0, 3)]
+    base = [c for d in days for c in hourly(d, [FLAT] * 7)]
+    # day 4: dips into the zone 97-99, then a rejection candle closing near its high
+    d4 = D1 + timedelta(days=3)
+    base += hourly(d4, [FLAT, (100, 100, 98, 98.5), (98.5, 99, 97.5, 98.2), (98.2, 100.2, 98.1, 100.1), FLAT, FLAT, FLAT])
+    h, hc = _flat_tier("1d", base)
+    m, mc = _flat_tier("4h", base)
+    lo, lc = _flat_tier("1h", base)
+    if trend_h:
+        h.external.trend_by_bar = [trend_h] * len(hc.candles)
+    if trend_m:
+        m.external.trend_by_bar = [trend_m] * len(mc.candles)
+    zone = Zone(id=0, tier="medium", kind="OB", direction="bullish", top=99, bottom=97, ts=base[0].ts, known_ts=mc.ends[0])
+    return lo, lc, h, hc, m, mc, [zone]
+
+
+def test_lower_tier_entry_needs_zone_and_rejection():
+    lo, lc, h, hc, m, mc, zs = _mtf_fixture("bullish", "bullish")
+    s = find_setups(lo, lc, h, hc, m, mc, zs, MtfParams())[0]
+    assert (s.touch_index, s.entry_index, s.confirmation, s.entry) == (22, 24, "rejection candle", 100.1)
+    assert abs(s.stop - 97 * 0.9995) < 0.01  # below the zone, not the 97.5 wick
+    assert (s.score, s.alignment, s.status) == (3, "aligned", "taken")
+
+
+def test_alignment_score_skips_and_warns_against():
+    args = _mtf_fixture("bearish", "bearish")
+    s = find_setups(*args, MtfParams())[0]
+    assert (s.score, s.alignment, s.status) == (1, "against", "skipped") and "Warning" in s.note
+    s2 = find_setups(*_mtf_fixture("bullish", "ranging"), MtfParams())[0]
+    assert (s2.score, s2.alignment, s2.status) == (2, "partial", "skipped")
+    s3 = find_setups(*args, MtfParams(require_alignment=0))[0]
+    assert s3.status == "taken"
+
+
+def test_zone_closed_through_or_not_reached_gives_no_entry():
+    lo, lc, h, hc, m, mc, zs = _mtf_fixture("bullish", "bullish")
+    far = [zs[0].model_copy(update={"top": 90, "bottom": 88})]
+    assert find_setups(lo, lc, h, hc, m, mc, far, MtfParams()) == []
+    tight = [zs[0].model_copy(update={"top": 99, "bottom": 98.95})]  # closes below the zone first
+    assert find_setups(lo, lc, h, hc, m, mc, tight, MtfParams()) == []
+
+
+def test_mtf_api_presets_and_validation():
+    r = client.post("/api/mtf", json={"symbol": "TCS", "preset": "intraday", "lower": "15m", "bars": 200}).json()
+    assert r["tiers"] == ["1d", "4h", "15m"] and "two session blocks" in r["four_hour_note"]
+    assert len(r["lower"]["candles"]) == 200 and len(r["ratios"]) == 2
+    assert all(s["status"] in ("taken", "skipped") and 0 <= s["score"] <= 3 for s in r["setups"])
+    sw = client.post("/api/mtf", json={"symbol": "TCS", "preset": "swing"}).json()
+    assert sw["tiers"] == ["1w", "1d", "4h"] and sw["ratios"][0]["ratio"] == 5
+    assert client.post("/api/mtf", json={"symbol": "TCS", "preset": "scalp", "lower": "1h"}).status_code == 400
+    assert client.post("/api/mtf", json={"symbol": "TCS", "preset": "custom", "tiers": ["1h", "1d", "15m"]}).status_code == 400
+    c = client.post("/api/mtf", json={"symbol": "TCS", "preset": "custom", "tiers": ["1d", "1h", "15m"]}).json()
+    assert c["four_hour_note"] == "" and c["ratios"][1]["ok"]
+    assert {p["name"] for p in client.get("/api/analysis/params").json()["mtf"]} >= {"four_hour_split", "min_rr", "confirm_window"}
+
+
+def test_mtf_defaults_to_swing():
+    r = client.post("/api/mtf", json={"symbol": "INFY"}).json()
+    assert r["preset"] == "swing" and r["tiers"] == ["1w", "1d", "4h"]

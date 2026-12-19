@@ -1,0 +1,86 @@
+"""One full chart analysis (videos 4 and 7-15) for a list of candles.
+
+Shared by the single-chart endpoint and the multi-timeframe view (video 16), which runs it once per tier.
+"""
+from __future__ import annotations
+
+from datetime import timedelta
+
+from pydantic import BaseModel, Field
+
+from app.analysis.candles import CandleAnalysis, CandleParams, analyze_candles
+from app.analysis.fvg import INTERVAL_MINUTES, Fvg, FvgParams, analyze_fvgs
+from app.analysis.liquidity import LiquidityParams, LiquidityResult, analyze_liquidity
+from app.analysis.orderblocks import OrderBlock, OrderBlockParams, analyze_order_blocks
+from app.analysis.sessions import SessionParams, SessionResult, analyze_sessions
+from app.analysis.structure import (Alignment, BosParams, ChochParams, StructureParams, StructureResult,
+                                    analyze_structure, annotate_htf, htf_lookup, internal_realignments)
+from app.analysis.volume import VolumeParams, VolumeResult, analyze_volume
+from app.core.models import Candle
+
+
+class AnalysisRequest(BaseModel):
+    symbol: str
+    interval: str = "1d"
+    bars: int = Field(default=250, ge=20, le=2000)
+    candle: CandleParams = CandleParams()
+    structure: StructureParams = StructureParams()
+    choch: ChochParams = ChochParams()
+    bos: BosParams = BosParams()
+    liquidity: LiquidityParams = LiquidityParams()
+    order_blocks: OrderBlockParams = OrderBlockParams()
+    fvg: FvgParams = FvgParams()
+    volume: VolumeParams = VolumeParams()
+    sessions: SessionParams = SessionParams()
+    htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
+
+
+class AnalysisResult(BaseModel):
+    symbol: str
+    interval: str
+    candles: list[Candle]
+    candle_analysis: list[CandleAnalysis]
+    external: StructureResult
+    internal: StructureResult
+    realignments: list[Alignment]
+    htf_interval: str | None = None
+    htf_trend: str | None = None
+    liquidity: LiquidityResult
+    order_blocks: list[OrderBlock]
+    fvgs: list[Fvg]
+    volume: VolumeResult
+    sessions: SessionResult
+
+
+
+def build_analysis(symbol: str, interval: str, candles: list[Candle], req: AnalysisRequest,
+                   htf: tuple[str, list[Candle], timedelta] | None = None) -> AnalysisResult:
+    """`htf` = (interval, candles, step) of the timeframe used for the alignment flag, or None."""
+    s = req.structure
+    levels = (s.intermediate_min_candles, s.major_min_candles)
+    external = analyze_structure(candles, s.resolved_swing_length(interval), s.choch_to_reverse, *levels,
+                                 req.choch, req.bos)
+    internal = analyze_structure(candles, s.internal_swing_length, s.choch_to_reverse, *levels, req.choch, req.bos)
+
+    # Higher-timeframe alignment (video 10): structure on the next timeframe up, as of each event.
+    htf_name = htf_trend = trend_at = None
+    if htf:
+        htf_name, hc, step = htf
+        h = analyze_structure(hc, s.resolved_swing_length(htf_name), s.choch_to_reverse, *levels, req.choch, req.bos)
+        annotate_htf(external, h, hc, step)
+        annotate_htf(internal, h, hc, step)
+        htf_trend = h.trend
+        trend_at = htf_lookup(h, hc, step)
+    liquidity = analyze_liquidity(candles, external.swings, req.liquidity, req.choch.snapback_candles)
+    fvgs = analyze_fvgs(candles, interval, external.events, external.trend_by_bar, req.fvg, trend_at)
+    order_blocks = analyze_order_blocks(candles, external.swings, external.events, liquidity.sweeps,
+                                        external.trend_by_bar, req.order_blocks, trend_at, fvgs)
+    volume = analyze_volume(candles, external.events, liquidity.sweeps, fvgs, external.trend_by_bar,
+                            external.trend, req.volume)
+    sessions = analyze_sessions(candles, INTERVAL_MINUTES.get(interval, 24 * 60), external.swings, req.sessions,
+                                req.volume.lookback)
+    return AnalysisResult(symbol=symbol, interval=interval, candles=candles,
+                          candle_analysis=analyze_candles(candles, req.candle), external=external,
+                          internal=internal, realignments=internal_realignments(external, internal),
+                          htf_interval=htf_name, htf_trend=htf_trend,
+                          liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs, volume=volume, sessions=sessions)
