@@ -1,4 +1,4 @@
-import type { MtfResult, AnalysisParamSpecs, AnalysisResult, BacktestResult, Candle, Funds, Health, Order, Position, Quote, Side, StrategyInfo } from "./types";
+import type { AmendResult, ExampleResult, Journal, PartialCase, StylesResult, TradePlan, AccountResult, GateRisk, ParamSpec, PlanResult, ToolsResult, MtfResult, AnalysisParamSpecs, AnalysisResult, BacktestResult, Candle, Funds, Health, Order, Position, Quote, Side, StrategyInfo } from "./types";
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, { headers: { "Content-Type": "application/json" }, ...init });
@@ -19,15 +19,29 @@ export const api = {
     symbol: string; strategy: string; params: Record<string, number>; interval: string; bars: number;
     starting_cash: number; position_fraction: number; cost_bps: number;
   }) => req<BacktestResult>("/backtest", { method: "POST", body: JSON.stringify(body) }),
-  orders: () => req<Order[]>("/paper/orders"),
-  placeOrder: (o: { symbol: string; side: Side; quantity: number; order_type: "MARKET" | "LIMIT"; limit_price?: number }) =>
-    req<Order>("/paper/orders", { method: "POST", body: JSON.stringify(o) }),
-  cancelOrder: (id: string) => req<Order>(`/paper/orders/${id}`, { method: "DELETE" }),
-  positions: () => req<Position[]>("/paper/positions"),
-  funds: () => req<Funds>("/paper/funds"),
+  orders: () => req<Order[]>("/broker/orders"),
+  placeOrder: (o: { symbol: string; side: Side; quantity: number; order_type: "MARKET" | "LIMIT"; limit_price?: number; plan_id?: string; exit_reason?: string }) =>
+    req<Order>("/broker/orders", { method: "POST", body: JSON.stringify(o) }),
+  cancelOrder: (id: string) => req<Order>(`/broker/orders/${id}`, { method: "DELETE" }),
+  positions: () => req<Position[]>("/broker/positions"),
+  funds: () => req<Funds>("/broker/funds"),
   analysisParams: () => req<AnalysisParamSpecs>("/analysis/params"),
-  analysis: (body: { symbol: string; interval: string; bars: number; candle: Record<string, number>; structure: Record<string, number>; choch: Record<string, number>; bos: Record<string, number>; liquidity: Record<string, number>; order_blocks: Record<string, number>; fvg: Record<string, number>; volume: Record<string, number>; sessions: Record<string, number>; htf: string }) =>
+  analysis: (body: { symbol: string; interval: string; bars: number; candle: Record<string, number>; structure: Record<string, number>; choch: Record<string, number>; bos: Record<string, number>; liquidity: Record<string, number>; order_blocks: Record<string, number>; fvg: Record<string, number>; volume: Record<string, number>; sessions: Record<string, number>; order_flow: Record<string, number>; supply_demand: Record<string, number>; confluence: Record<string, number>; htf: string }) =>
     req<AnalysisResult>("/analysis", { method: "POST", body: JSON.stringify(body) }),
   mtf: (body: Record<string, unknown>) => req<MtfResult>("/mtf", { method: "POST", body: JSON.stringify(body) }),
-  reset: () => req<{ status: string }>("/paper/reset", { method: "POST" }),
+  riskParams: () => req<ParamSpec[]>("/risk/params"),
+  riskPlan: (body: Record<string, unknown>) => req<PlanResult>("/risk/plan", { method: "POST", body: JSON.stringify(body) }),
+  riskTools: (body: Record<string, number>) => req<ToolsResult>("/risk/tools", { method: "POST", body: JSON.stringify(body) }),
+  riskAccount: (body: Record<string, unknown>) => req<AccountResult>("/risk/account", { method: "POST", body: JSON.stringify(body) }),
+  gateRisk: () => req<GateRisk>("/broker/risk"),
+  setGateRisk: (p: Record<string, number>) => req<GateRisk>("/broker/risk", { method: "PUT", body: JSON.stringify(p) }),
+  moveStop: (symbol: string, stop: number) => req<Position>(`/broker/positions/${symbol}/stop`, { method: "PUT", body: JSON.stringify({ stop }) }),
+  plans: () => req<TradePlan[]>("/broker/plans"),
+  createPlan: (p: Record<string, unknown>) => req<TradePlan>("/broker/plans", { method: "POST", body: JSON.stringify(p) }),
+  amendPlan: (id: string, a: Record<string, unknown>) => req<AmendResult>(`/broker/plans/${id}`, { method: "PUT", body: JSON.stringify(a) }),
+  journal: () => req<Journal>("/broker/journal"),
+  partials: (b: Record<string, number>) => req<PartialCase[]>("/risk/partials", { method: "POST", body: JSON.stringify(b) }),
+  example: (c: "A" | "B") => req<ExampleResult>(`/risk/example/${c}`),
+  styles: (b: Record<string, unknown>) => req<StylesResult>("/risk/styles", { method: "POST", body: JSON.stringify(b) }),
+  reset: () => req<{ status: string }>("/broker/reset", { method: "POST" }),
 };

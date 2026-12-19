@@ -13,7 +13,7 @@ export interface Order {
   id: string; symbol: string; side: Side; quantity: number; order_type: "MARKET" | "LIMIT"; limit_price?: number;
   status: "OPEN" | "FILLED" | "CANCELLED" | "REJECTED"; created_at: string; filled_price?: number; message: string;
 }
-export interface Position { symbol: string; quantity: number; avg_price: number; ltp: number; pnl: number }
+export interface Position { symbol: string; quantity: number; avg_price: number; ltp: number; pnl: number; stop: number | null; risk_amount: number | null; open_r: number | null }
 export interface Funds { cash: number; positions_value: number; equity: number; realised_pnl: number }
 export interface Health { status: string; data_provider: string; broker: string; live_trading: boolean; currency: string }
 
@@ -63,6 +63,9 @@ export interface AnalysisResult {
   htf_interval: string | null; htf_trend: Trend | null; liquidity: LiquidityResult; order_blocks: OrderBlock[]; fvgs: Fvg[];
   volume: VolumeResult;
   sessions: SessionResult;
+  order_flow: OrderFlowResult;
+  zones: SdZone[];
+  confluence: ConfluenceResult;
 }
 export interface Fvg {
   id: number; direction: Direction; index: number; ts: string; start_ts: string; known_index: number; bottom: number; top: number;
@@ -93,7 +96,7 @@ export interface Sweep {
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[] }
 
 // ---- Volume (video 14): confirms or questions structure, never a standalone signal ----
 export type VolumeLevel = "high" | "average" | "low";
@@ -143,3 +146,83 @@ export interface MtfResult {
   higher: AnalysisResult; medium: AnalysisResult; lower: AnalysisResult; key_levels: KeyLevel[]; zones: MtfZone[]; setups: MtfSetup[];
   current: { higher_bias: Trend | null; medium_trend: Trend | null; lower_trend: Trend; score: number; warning: string | null; in_zone: number[] };
 }
+
+// ---- Order flow (video 17) ----
+export interface CandleFlow {
+  index: number; elements: string[]; read: string; defense: "buyers" | "sellers" | null; commitment: "genuine" | "thin" | null;
+  aggressive: Direction | null; volume_ratio: number; levels: string[]; checklist: string[];
+}
+export interface Absorption {
+  start_index: number; end_index: number; high: number; low: number; level: string;
+  status: "forming" | "broke_up" | "broke_down" | "expired"; breakout_index: number | null; aggressive_breakout: boolean; note: string;
+}
+export interface Reaction {
+  level: string; level_kind: string; side: "support" | "resistance"; touch_index: number; approach: "defense" | "unchallenged" | "mixed";
+  outcome: "held" | "broke" | "pending"; outcome_index: number | null; defender_exited: boolean; expected_hold: boolean; conflict: boolean; note: string;
+}
+export interface OrderFlowResult { candles: CandleFlow[]; absorptions: Absorption[]; reactions: Reaction[] }
+
+// ---- Supply and demand zones (video 18) ----
+export interface ZoneSetup {
+  visit: number; touch_index: number; entry_index: number; entry_ts: string; confirmation: string; entry: number; stop: number;
+  target: number | null; target_source: string | null; rr: number | null; meets_rr: boolean;
+  outcome: "target" | "stopped" | "open"; outcome_index: number | null; result_r: number | null;
+}
+export interface SdZone {
+  id: number; kind: "supply" | "demand"; direction: Direction; top: number; bottom: number; base_start: number; base_end: number;
+  departure_end: number; known_index: number; ts: string; base_candles: number; move_ratio: number; checks: QualityCheck[];
+  score: number; quality: "high" | "medium" | "low"; visits: number[]; strong_reactions: number;
+  status: "fresh" | "tested" | "weakened" | "invalidated"; invalidated_index: number | null;
+  ob_id: number | null; ob_top: number | null; ob_bottom: number | null; setups: ZoneSetup[]; note: string;
+}
+
+// ---- Confluence (video 19) ----
+export interface ConfluenceFactor { key: "structure" | "level" | "liquidity" | "time" | "reaction"; status: "met" | "not_met" | "n/a"; detail: string }
+export interface ConfluenceSetup {
+  zone_kind: "supply" | "demand" | "OB" | "FVG"; zone_id: number; direction: Direction; top: number; bottom: number;
+  touch_index: number; entry_index: number; entry_ts: string; confirmation: string; factors: ConfluenceFactor[];
+  met: number; applicable: number; checklist: QualityCheck[]; reducers: string[]; grade: "A" | "B" | "C" | "D";
+  verdict: "meaningful confluence" | "cut size or pass"; entry: number; stop: number; target: number | null;
+  target_source: string | null; rr: number | null; meets_rr: boolean; outcome: "target" | "stopped" | "open";
+  outcome_index: number | null; result_r: number | null; note: string;
+}
+export interface WorkflowStep { step: number; title: string; status: "ok" | "wait" | "warn" | "n/a"; detail: string }
+export interface ConfluenceResult { setups: ConfluenceSetup[]; workflow: WorkflowStep[] }
+
+// ---- Risk management (video 20) ----
+export interface SizeResult {
+  equity: number; risk_pct: number; risk_amount: number; stop_distance: number; exact_size: number; shares: number; shares_by_risk: number;
+  capital_required: number; position_pct: number; actual_risk: number; actual_risk_r: number; capped_by: string | null; warnings: string[];
+}
+export interface StopCheck { name: string; passed: boolean; detail: string }
+export interface StopResult { verdict: "ok" | "flag" | "reject"; structural_stop: number; checks: StopCheck[] }
+export interface LossStatus { day_r: number; week_r: number; daily_limit_r: number; weekly_limit_r: number; blocked: boolean; reason: string; trades_today: number; trades_this_week: number }
+export interface ChecklistItem { name: string; passed: boolean; detail: string }
+export interface PlanResult { size: SizeResult; stop: StopResult; loss: LossStatus; checklist: ChecklistItem[]; ready: boolean; target_r: number | null; target_pnl: number | null }
+export interface StreakRow { loss: number; equity: number; drawdown_pct: number; recovery_needed_pct: number }
+export interface Expectancy { per_trade_r: number; trades: number; wins: number; losses: number; win_r_total: number; loss_r_total: number; net_r: number; approx_return_pct: number; compounded_return_pct: number; breakeven_win_rate: number }
+export interface ToolsResult { streak: StreakRow[]; streak_compare: StreakRow[]; recovery: { drawdown_pct: number; recovery_needed_pct: number }[]; expectancy: Expectancy }
+export interface GateRisk { params: Record<string, number>; status: LossStatus }
+export interface AccountTrade {
+  entry_index: number; entry_ts: string; direction: string; zone: string; grade: string; entry: number; stop: number; target: number | null;
+  shares: number; capital: number; capped_by: string | null; one_r: number; outcome: string; result_r: number; pnl: number; equity_after: number; stop_moves: number;
+}
+export interface RStep { n: number; result_r: number; one_r: number; pnl: number; equity: number }
+export interface AccountResult { management: string; trades: AccountTrade[]; curve: RStep[]; net_r: number; win_rate: number | null; max_drawdown_pct: number; longest_losing_streak: number; open_trades: number }
+
+// ---- Trade management (video 21) ----
+export interface TargetLeg { price: number; close_pct: number; label?: string }
+export interface ManagementRules {
+  timeframe: string; stop_mode: "leave" | "breakeven_after_bos" | "trail_structure"; breakeven_level: number | null; trail_buffer_pct: number;
+  exit_zone_close: number | null; exit_on_opposing_choch: boolean; news_dates: string[]; time_stop_candles: number; time_stop_progress_r: number;
+}
+export interface TradePlan { id: string; symbol: string; direction: string; entry: number; stop: number; targets: TargetLeg[]; rules: ManagementRules; note: string; status: string; locked: boolean; created_at: string | null }
+export interface AmendResult { accepted: boolean; errors: string[]; warnings: string[]; plan: TradePlan }
+export interface PartialCase { case: string; full_r: number; partial_r: number }
+export interface LifeEvent { index: number; ts: string; kind: string; price: number; shares: number; r: number; detail: string }
+export interface Lifecycle { shares: number; events: LifeEvent[]; result_r: number; pnl: number; exit_reason: string; stop_moves: number }
+export interface ExampleResult { plan: TradePlan; candles: Candle[]; lifecycle: Lifecycle }
+export interface StyleStats { style: string; trades: number; win_rate: number | null; total_r: number; avg_r: number | null; max_drawdown_r: number; best_r: number | null; worst_r: number | null }
+export interface StylesResult { stats: StyleStats[]; trades: { entry_ts: string; zone: string; direction: string; results: Record<string, number>; exits: Record<string, string> }[]; timeframe: string; note: string }
+export interface JournalEntry { plan_id: string; symbol: string; style: string; opened_at: string; closed_at: string; result_r: number; exit_reason: string; warnings: string[] }
+export interface Journal { entries: JournalEntry[]; by_style: StyleStats[]; note: string }

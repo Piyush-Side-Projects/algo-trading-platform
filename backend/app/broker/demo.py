@@ -1,5 +1,6 @@
-"""In-memory paper broker. Fills MARKET orders at the data provider's last price.
-LIMIT orders fill immediately if marketable, otherwise stay OPEN. Nothing leaves this process."""
+"""In-memory demo broker: the test and demo implementation of the Broker interface until the Kite adapter
+is wired. Fills MARKET orders at the data provider's last price; LIMIT orders fill immediately if marketable,
+otherwise stay OPEN. Nothing leaves this process. Risk rules live in app/risk/gate.py, not here."""
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -9,7 +10,7 @@ from app.core.models import (Funds, Order, OrderRequest, OrderStatus, OrderType,
 from app.data.base import MarketDataProvider
 
 
-class PaperBroker(Broker):
+class DemoBroker(Broker):
     is_live = False
 
     def __init__(self, data: MarketDataProvider, starting_cash: float) -> None:
@@ -47,7 +48,7 @@ class PaperBroker(Broker):
         if order.side == Side.BUY:
             cost = price * order.quantity
             if cost > self._cash:
-                return self._store(order, OrderStatus.REJECTED, "insufficient funds")
+                return self._store(order, OrderStatus.REJECTED, "insufficient funds (delivery: full amount, no leverage)")
             self._cash -= cost
             new_qty = qty + order.quantity
             self._pos[order.symbol] = (new_qty, (avg * qty + cost) / new_qty)
@@ -62,7 +63,7 @@ class PaperBroker(Broker):
             else:
                 self._pos.pop(order.symbol, None)
         order.filled_price, order.filled_at = round(price, 2), now
-        return self._store(order, OrderStatus.FILLED, "paper fill")
+        return self._store(order, OrderStatus.FILLED, "demo fill")
 
     def cancel_order(self, order_id: str) -> Order:
         with self._lock:
@@ -80,8 +81,7 @@ class PaperBroker(Broker):
         out = []
         for sym, (qty, avg) in self._pos.items():
             ltp = self._data.quote(sym).ltp
-            out.append(Position(symbol=sym, quantity=qty, avg_price=round(avg, 2), ltp=ltp,
-                                pnl=round((ltp - avg) * qty, 2)))
+            out.append(Position(symbol=sym, quantity=qty, avg_price=round(avg, 2), ltp=ltp, pnl=round((ltp - avg) * qty, 2)))
         return out
 
     def funds(self) -> Funds:

@@ -22,7 +22,8 @@ const BASE: Layers = {
   ...DEFAULT_LAYERS, patterns: OFF, internalSwings: false, internalEvents: false, realignments: false, confirmation: false,
   activePools: false, takenPools: false, sweeps: false, roundNumbers: false, obCandidates: false, usedOrderBlocks: false,
   usedFvgs: false, weakFvgs: true, confluence: false, volumeProfile: false, volumeTags: false, sessions: false, openingRange: false,
-  prevDay: false, sweepSetups: false, pullbacks: false,
+  prevDay: false, sweepSetups: false, pullbacks: false, absorption: false, flowReactions: false, commitment: false,
+  sdZones: false, usedSdZones: false, sdSetups: false, cfGrades: false, cfAll: false,
 };
 // One job per chart: the higher chart shows context, the medium chart zones, the lower chart entries.
 const LAYERS: Record<"higher" | "medium" | "lower", Layers> = {

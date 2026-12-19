@@ -2,7 +2,7 @@
 
 A starting point for a new stock market strategy and setup: a web UI plus a modular Python backend.
 
-**Paper trading only.** Market data is simulated and orders are filled in memory. Nothing in this repo talks to a real broker.
+**No live orders yet.** Market data is simulated and orders fill in an in-memory demo broker. Real trades will go through Kite; that adapter is added later behind the same broker interface and risk gate.
 
 ## Stack
 
@@ -33,7 +33,8 @@ Tests: `cd backend && pytest`
 - **Market**: watchlist with prices and a price chart per symbol (5m / 15m / 1h / 1d).
 - **Chart analysis**: TradingView-style candlestick chart with our own markings drawn on top: swing points (HH / HL / LH / LL), BOS and CHoCH with the broken level, candle types, and internal-structure layers. Hover a candle to see its measurements and the four-question checklist; click to pin it. Every threshold is editable in the left panel. See [Chart analysis rules](#chart-analysis-rules).
 - **Backtest**: pick a strategy, tune its parameters, run it on a symbol, and see return, drawdown, win rate, the equity curve and every trade.
-- **Paper trading**: place market/limit paper orders, see positions, funds and the order book, cancel open orders, reset the account.
+- **Risk** and **Trade management**: position sizing, stop checks, loss limits, written trade plans, management styles and the journal (videos 20-21).
+- **Orders**: market/limit orders through the risk gate (a written plan is required for a buy) on the demo broker; positions, funds, order book, cancel, reset.
 
 ## Backend layout
 
@@ -46,7 +47,7 @@ backend/app/
   data/                MarketDataProvider interface + SimulatedDataProvider
   strategies/          Strategy interface, registry, indicators, sample strategies
   risk/                position sizing rules
-  broker/              Broker interface + in-memory PaperBroker
+  broker/              Broker interface + in-memory DemoBroker (Kite adapter later)
   analysis/            candle analyzer (candles.py), market structure engine (structure.py), liquidity (liquidity.py), order blocks (orderblocks.py), fair value gaps (fvg.py)
   backtest/engine.py   bar-by-bar backtester (long-only, single symbol)
   api/                 FastAPI routes + dependency wiring
@@ -100,6 +101,92 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | CHoCH | A candle close through the most recent swing against the trend (last higher low in an uptrend, last lower high in a downtrend). |
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
+
+### Broker-agnostic risk gate (videos 20-21)
+
+Real trades will go through Kite; that connection is added later. Every broker is wrapped in `RiskGate` (`app/risk/gate.py`) behind the same `Broker` interface, so the risk rules stay the same when a Kite adapter (`app/broker/kite.py`, `ALGO_BROKER=kite`) is plugged in. Today the gate wraps the in-memory `DemoBroker`, which is only the test and demo implementation. No live orders are wired.
+
+A BUY must execute a written trade plan (`plan_id`) that is still "planned", risk at most 1R, need no more than the max position size, and come before any loss limit is hit. Sells always pass; an exit that is not a pre-written reason is flagged. Endpoints live under `/api/broker/...`.
+
+### Risk management (video 20)
+
+Code: `app/risk/rules.py`, endpoints in `app/api/risk_routes.py`, **Risk** tab. NSE delivery pays the full amount, so no leverage is assumed.
+
+| Rule | Default |
+| --- | --- |
+| Risk per trade (1R) | `risk_pct` 1% of current equity (allowed 0.5 to 2%), recomputed after every result |
+| Position size | risk amount ÷ stop distance, whole shares rounded down; cut by available cash and `max_position_pct` 50% of equity (the cut is shown and can only lower the risk). Set `ALGO_MAX_POSITION_PCT=25` for live NSE delivery, or change it at runtime on the Risk tab: less than 1R on a very tight stop beats concentrated overnight gap risk |
+| Stop | from structure: beyond the invalidation level and sweep wick + `stop_buffer_pct` 0.05%. Rejected if on the wrong side, inside structure, or widened; flagged if more than `far_beyond_ranges` 1 average range past structure (looks like a fixed distance) or closer than `min_stop_ranges` 0.5 average ranges to entry (noise) |
+| Loss limits | `daily_limit_r` 3R and `weekly_limit_r` 6R of realised losses (IST day, ISO week); the risk gate refuses new buys once hit |
+
+Calculators: losing streak (10 losses at 1% = -9.6%, at 10% = -65.1%), gain needed to recover (50% → 100%, 65% → 186%), expectancy (40% wins at 2R = +20R per 100 trades). The video's BTC example is a test, in dollars (0.125 / 0.25 BTC) and in INR whole shares (₹10 lakh, entry ₹6,400, stop ₹6,320 → 125 shares, ₹10,000 risk, target ₹6,640 = +3R). "Chart setups in R" replays the meaningful confluence setups one at a time, each sized from equity at its entry.
+
+### Trade management (video 21)
+
+Code: `app/risk/management.py`, **Trade management** tab.
+
+| Rule | Default |
+| --- | --- |
+| Trade plan | entry, structural stop, targets (each with the % it closes), management rules, written before the order; locked when the order fills |
+| Stop mode | `breakeven_after_bos`: breakeven only after a close beyond `breakeven_level` (or, if blank, the first BOS in favour on the entry timeframe). Also `leave` and `trail_structure` (below each newly confirmed higher low + `trail_buffer_pct` 0.05% after each BOS in favour). Stops only move toward profit |
+| Partials | e.g. 50% at +1R; the maths card shows full hold vs partial for "target hit" (3R vs 2R) and "1R then back to breakeven" (0R vs 0.5R) |
+| Early exits | close back through the zone (`exit_zone_close`), opposing CHoCH on the entry timeframe (`exit_on_opposing_choch` on), a scheduled event the next session (`news_dates`, empty by default: add RBI policy, Budget, results dates), time stop `time_stop_candles` 12 unless +`time_stop_progress_r` 1R was reached |
+| Mistakes | widened stop and moved target are refused once open; breakeven before a BOS and managing on another timeframe are warnings; an exit for no pre-written reason is flagged (and "cutting a winner short" if it was in profit) |
+
+The lifecycle simulator replays a plan candle by candle (stop before target if one candle touches both; close-based rules act at the close). The video's example in INR is a test: A ends at +2.01R (62 + 63 whole shares), B at +0.50R. The styles table replays the chart's setups under four styles; the journal groups closed trades by style. The video says to run one style for 30 to 50 trades before judging it.
+
+### Confluence scoring (video 19)
+
+Code: `app/analysis/confluence.py`. Every confirmed test of a zone (supply/demand zone, valid order block, fair value gap) is scored on the video's five core factors. Each factor is one independent framework and counts at most once.
+
+| Factor | Met when |
+| --- | --- |
+| Structure | higher-timeframe trend at the entry agrees with the trade (closed HTF candles only) |
+| Level | the zone itself is significant: S/D quality high or medium, a valid OB, or a strong / volume-confirmed FVG |
+| Liquidity | a sweep in the trade direction within `sweep_lookback` 10 candles before the entry that did not break through |
+| Time | entry in the NSE opening or closing hour. Only on 1H and below; n/a on 4H and Daily (swing default) |
+| Reaction | the confirming candle closes in the trade direction with body ≥ `weak_body_pct` 40% of its range, or an internal CHoCH |
+
+**Avoiding double counting.** The video's 8-factor bullish example is shown as a checklist (mirrored for bearish setups), but its items are grouped into the five frameworks above and only the frameworks are counted. Nested OB and discount/premium pricing belong to Level (same zone and swing data). LTF CHoCH/BOS and the rejection close both belong to Reaction (same candles). A zone born from a BOS is structure on the same chart, so it is not counted again on top of the HTF trend. Volume never adds a factor; it only appears as a reducer, because it already feeds the FVG level test.
+
+| Setting | Default |
+| --- | --- |
+| Meaningful confluence | `min_factors` 3 independent factors met, at most 1 reducer, not against HTF; otherwise "cut size or pass" |
+| Grade | A = 4+ met, no reducers; B = 3+ met, ≤ 1 reducer; C = 2+ met, ≤ 1 reducer; else D |
+| Reducers | against HTF structure; stale zone (visit ≥ `stale_visit` 2, or weakened); low volume (lull segment intraday, or confirming candle volume ≤ 0.8x average on swing); weak reaction |
+| 8-factor item 2 | BOS within `bos_window` 5 candles of the zone's departure |
+| Stop | beyond the whole zone, the visit's wicks and the sweep wick, plus `stop_buffer_pct` 0.05% |
+| Target | nearest of: opposing S/D zone, untaken chart swing, untaken HTF swing; R:R ≥ `min_rr` 3.0 flagged |
+| Candidates | `include_obs` 1, `include_fvgs` 1 (set 0 to score S/D zones only) |
+
+The Analysis page shows the 6-step workflow (HTF bias, zone, liquidity, time, LTF reaction, execution) and a setups table, with A/B/C/D grade circles on the chart. Analysis only, no orders.
+
+### Supply and demand zones (video 18)
+
+Code: `app/analysis/supplydemand.py`. Zones are price ranges, not lines; any part can react.
+
+| Rule | Default |
+| --- | --- |
+| Significant move (departure) | ≥ `displacement_ratio` 2.0 average ranges within `max_departure_candles` 3 same-direction candles; following same-direction large candles extend it |
+| Origin | the last candle before the move plus earlier basing candles (body ≤ `base_body_ratio` 0.6 average ranges), up to `max_base_candles` 6 |
+| Boundaries | Supply: top = highest high of the origin, bottom = lowest close. Demand: bottom = lowest low, top = highest close |
+| Quality (n/3) | aggressive departure (avg body ≥ `aggressive_body_pct` 60%), strong move (≥ `strong_move_ratio` 3 avg ranges), short time at origin (≤ `short_base` 2 candles). 3 = high, 2 = medium, else low |
+| Freshness | each return into the zone is a visit; fresh → visited n× → weakened when visit `weakened_visits` (3)+ has no strong reaction (≥ `reaction_ratio` 1 avg range away within `react_window` 5); a close through invalidates |
+| Nested order block | a valid OB of the same direction inside the origin gives the sharper "OB entry" box |
+| Execution | within `confirm_window` 5 candles of a visit: rejection candle (close ≥ `rejection_close` 0.67 toward the trade), close back out of the zone, or internal CHoCH (lower-timeframe proxy). Entry on that close, stop beyond the whole zone incl. wicks (+`stop_buffer_pct` 0.05%), target the next opposing zone or untaken swing, `min_rr` 2.0 flagged. Hypothetical outcome only |
+
+### Order flow through candles (video 17)
+
+Code: `app/analysis/orderflow.py`. Confirmation only, never a signal. Body size reuses the candle settings (large ≥ 1.5x / small ≤ 0.5x the recent average body, wick ≥ 30% of range) and volume reuses the volume settings (high ≥ 1.2x / low ≤ 0.8x average).
+
+- **Per candle** (the video's table): large bullish / bearish body, small body, long upper / lower wick. A long wick on a live key level (untaken swing, valid OB, live FVG within `level_tolerance` 0.25 avg ranges) = active defense. Large candle + high volume = genuine commitment; + low volume = thin, reversal-prone. Aggressive = large body with a leading wick ≤ `tiny_wick_pct` 15%.
+- **Absorption**: ≥ `absorption_min_candles` 4 candles within `absorption_max_range` 1.5 avg ranges at a key level; the first close outside within `breakout_window` 10 gives the direction (the absorbing side).
+- **Reaction at key levels** (`approach_candles` 3, `resolve_candles` 5): shrinking bodies then a wick ≥ `defense_wick_pct` 40% = defense; aggressive candles toward the level on high volume with no rejection = unchallenged (likely to break); an OB closed straight through with no reaction = defender exited; **conflict warning** when structure expects the level to hold (OB/FVG in its direction, or a swing on the trend side) but flow is unchallenged.
+- **Five-question checklist** for every candle in the candle panel.
+
+### 4H on the single chart
+
+The Chart analysis page now has 4H (swing view: Daily / 4H). NSE 4H = two session blocks built from 1H bars (9:15–13:15, 13:15–15:30), with the higher timeframe (Daily) resampled from the same bars.
 
 ### Multi-timeframe analysis (video 16)
 
@@ -296,7 +383,8 @@ TradingView's embeddable widgets are iframes that load TradingView's own data an
 - Event-driven live engine vs. scheduled runs
 - Multi-symbol portfolio backtests, shorting, intraday square-off
 - Risk limits (max loss per day, exposure caps) and order management
-- Persistence for paper/live orders (currently in memory, lost on restart)
+- Persistence for orders, plans and the journal (currently in memory, lost on restart)
+- Kite adapter behind the Broker interface (the risk gate wraps it unchanged)
 - Multi-timeframe structure: NSE 4H is defined as two session blocks (9:15–13:15, 13:15–15:30) for now; awaiting confirmation. Which timeframe feeds the internal layer
 
 ## Simulated data notes

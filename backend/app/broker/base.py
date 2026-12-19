@@ -1,6 +1,8 @@
 """Broker interface. A live broker adapter would implement this same contract.
 
-There is deliberately NO live implementation in this repo yet.
+There is deliberately NO live implementation in this repo yet. A Kite adapter goes in app/broker/kite.py,
+implementing this contract; get_broker() wraps every broker in the RiskGate (app/risk/gate.py), so the
+video 20 checks apply to it unchanged.
 """
 from abc import ABC, abstractmethod
 

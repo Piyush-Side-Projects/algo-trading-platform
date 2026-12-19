@@ -56,6 +56,10 @@ class OrderRequest(BaseModel):
     quantity: int = Field(gt=0)
     order_type: OrderType = OrderType.MARKET
     limit_price: float | None = None
+    stop_price: float | None = None  # structural stop for a BUY: sets the trade's 1R and the R of its result
+    target_price: float | None = None
+    plan_id: str | None = None  # BUY: the written trade plan (video 21) this order executes
+    exit_reason: str | None = None  # SELL: stop | target | zone_close | opposing_choch | news | time_stop
 
 
 class Order(OrderRequest):
@@ -73,6 +77,9 @@ class Position(BaseModel):
     avg_price: float
     ltp: float
     pnl: float
+    stop: float | None = None
+    risk_amount: float | None = None  # money at risk at entry (1R for this trade)
+    open_r: float | None = None  # unrealised result in R
 
 
 class Funds(BaseModel):

@@ -11,7 +11,10 @@ from app.analysis.resample import HTF_FOR, htf_candles
 from app.analysis.sessions import SessionParams
 from app.analysis.structure import BosParams, ChochParams
 from app.analysis.volume import VolumeParams
-from app.analysis.mtf import PRESETS, ORDER, MtfParams, MtfResult, analyze_mtf, base_interval
+from app.analysis.mtf import ALIGN_STEP, PRESETS, ORDER, resample, MtfParams, MtfResult, analyze_mtf, base_interval
+from app.analysis.orderflow import OrderFlowParams
+from app.analysis.supplydemand import SupplyDemandParams
+from app.analysis.confluence import ConfluenceParams
 from app.analysis.pipeline import AnalysisRequest, AnalysisResult, build_analysis
 from app.api import deps
 from app.backtest.engine import BacktestResult, run_backtest
@@ -77,18 +80,18 @@ def backtest(req: BacktestRequest, d: MarketDataProvider = Depends(deps.data_pro
                         req.position_fraction, req.cost_bps)
 
 
-@router.get("/paper/orders", response_model=list[Order])
+@router.get("/broker/orders", response_model=list[Order])
 def orders(b: Broker = Depends(deps.broker)):
     return b.orders()
 
 
-@router.post("/paper/orders", response_model=Order)
+@router.post("/broker/orders", response_model=Order)
 def place_order(req: OrderRequest, b: Broker = Depends(deps.broker)):
     req.symbol = req.symbol.upper()
     return b.place_order(req)
 
 
-@router.delete("/paper/orders/{order_id}", response_model=Order)
+@router.delete("/broker/orders/{order_id}", response_model=Order)
 def cancel_order(order_id: str, b: Broker = Depends(deps.broker)):
     try:
         return b.cancel_order(order_id)
@@ -96,17 +99,17 @@ def cancel_order(order_id: str, b: Broker = Depends(deps.broker)):
         raise HTTPException(404, "order not found")
 
 
-@router.get("/paper/positions", response_model=list[Position])
+@router.get("/broker/positions", response_model=list[Position])
 def positions(b: Broker = Depends(deps.broker)):
     return b.positions()
 
 
-@router.get("/paper/funds", response_model=Funds)
+@router.get("/broker/funds", response_model=Funds)
 def funds(b: Broker = Depends(deps.broker)):
     return b.funds()
 
 
-@router.post("/paper/reset")
+@router.post("/broker/reset")
 def reset(b: Broker = Depends(deps.broker)):
     b.reset()
     return {"status": "reset"}
@@ -133,19 +136,32 @@ class AnalysisParams(BaseModel):
     volume: list[ParamSpec]
     sessions: list[ParamSpec]
     mtf: list[ParamSpec]
+    order_flow: list[ParamSpec]
+    supply_demand: list[ParamSpec]
+    confluence: list[ParamSpec]
 
 
 @router.get("/analysis/params", response_model=AnalysisParams)
 def analysis_params():
     """Every tunable threshold with its default, so the UI can build the settings form."""
     return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams), liquidity=_specs(LiquidityParams),
-                          order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams), volume=_specs(VolumeParams), sessions=_specs(SessionParams), mtf=_specs(MtfParams))
+                          order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams), volume=_specs(VolumeParams), sessions=_specs(SessionParams), mtf=_specs(MtfParams), order_flow=_specs(OrderFlowParams), supply_demand=_specs(SupplyDemandParams), confluence=_specs(ConfluenceParams))
 
 
 @router.post("/analysis", response_model=AnalysisResult)
 def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_provider)):
+    sym = req.symbol.upper()
+    if req.interval == "4h":
+        # NSE has no native 4H: build it (and its higher timeframe) from 1H bars, two session blocks a day.
+        base = d.history(sym, "1h", 5000)
+        candles = resample(base, "4h").candles[-req.bars:]
+        htf = "1d" if req.htf == "auto" else None if req.htf == "off" else req.htf
+        if htf not in (None, "1d", "1w"):
+            raise HTTPException(400, "On 4H the higher timeframe must be 1d, 1w or off")
+        hdata = (htf, resample(base, htf).candles, ALIGN_STEP[htf]) if htf else None
+        return build_analysis(sym, "4h", candles, req, hdata)
     try:
-        candles = d.history(req.symbol.upper(), req.interval, req.bars)
+        candles = d.history(sym, req.interval, req.bars)
     except ValueError as e:
         raise HTTPException(400, str(e))
     # Higher-timeframe alignment (video 10) uses the next timeframe up from the data provider.
@@ -153,11 +169,11 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
     hdata = None
     if htf:
         try:
-            hc, step = htf_candles(d, req.symbol.upper(), htf, candles[0].ts)
+            hc, step = htf_candles(d, sym, htf, candles[0].ts)
         except ValueError as e:
             raise HTTPException(400, str(e))
         hdata = (htf, hc, step)
-    return build_analysis(req.symbol.upper(), req.interval, candles, req, hdata)
+    return build_analysis(sym, req.interval, candles, req, hdata)
 
 
 class MtfRequest(AnalysisRequest):
