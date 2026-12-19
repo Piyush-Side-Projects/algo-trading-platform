@@ -26,7 +26,7 @@ export const api = {
   positions: () => req<Position[]>("/broker/positions"),
   funds: () => req<Funds>("/broker/funds"),
   analysisParams: () => req<AnalysisParamSpecs>("/analysis/params"),
-  analysis: (body: { symbol: string; interval: string; bars: number; candle: Record<string, number>; structure: Record<string, number>; choch: Record<string, number>; bos: Record<string, number>; liquidity: Record<string, number>; order_blocks: Record<string, number>; fvg: Record<string, number>; volume: Record<string, number>; sessions: Record<string, number>; order_flow: Record<string, number>; supply_demand: Record<string, number>; confluence: Record<string, number>; premium_discount: Record<string, number>; inducement: Record<string, number>; breakers: Record<string, number>; htf: string }) =>
+  analysis: (body: { symbol: string; interval: string; bars: number; candle: Record<string, number>; structure: Record<string, number>; choch: Record<string, number>; bos: Record<string, number>; liquidity: Record<string, number>; order_blocks: Record<string, number>; fvg: Record<string, number>; volume: Record<string, number>; sessions: Record<string, number>; order_flow: Record<string, number>; supply_demand: Record<string, number>; confluence: Record<string, number>; premium_discount: Record<string, number>; inducement: Record<string, number>; breakers: Record<string, number>; breaks: Record<string, number>; htf: string }) =>
     req<AnalysisResult>("/analysis", { method: "POST", body: JSON.stringify(body) }),
   mtf: (body: Record<string, unknown>) => req<MtfResult>("/mtf", { method: "POST", body: JSON.stringify(body) }),
   riskParams: () => req<ParamSpec[]>("/risk/params"),

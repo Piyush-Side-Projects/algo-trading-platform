@@ -68,6 +68,7 @@ export interface AnalysisResult {
   confluence: ConfluenceResult;
   premium_discount: PdResult;
   inducement: InducementResult;
+  breaks: BreakResult;
   breakers: BreakerResult;
 }
 // Video 26: breaker and mitigation blocks
@@ -109,12 +110,13 @@ export interface PdState {
 export interface PdResult { ranges: PdRange[]; current: PdRange | null; state: PdState; by_bar: (PdHalf | null)[] }
 export interface LocationRow { trader: string; half: PdHalf; entry: number; stop: number; target: number; risk: number; reward: number; r_multiple: number; position_pct: number; shares: number }
 export interface LocationExamples {
-  comparison: { low: number; high: number; equilibrium: number; rows: LocationRow[]; note: string };
+  comparison: { low: number; high: number; equilibrium: number; rows: LocationRow[]; note: string; market: string; original: VideoOriginal; steps: string[] };
   example: { low: number; high: number; equilibrium: number; order_block: [number, number]; entry: number; stop: number; target: number;
-    r_multiple: number; shares: number; capped_shares: number; risk: number; reward: number; position_pct: number; steps: { step: string; detail: string }[]; bearish: string };
+    r_multiple: number; shares: number; capped_shares: number; risk: number; reward: number; position_pct: number; steps: { step: string; detail: string }[]; bearish: string; market: string; original: VideoOriginal };
+  inducement: { inducement: number; rows: { trader: string; zone: string; entry: number; stop: number; target: number; shares: number; result_r: number; result_rupees: number; position: number }[]; note: string; market: string; original: VideoOriginal; steps: string[] };
   breaker: { market: string; original: { market: string; summary: string[] }; steps: string[]; sequence: { step: string; price: number }[]; range: [number, number]; equilibrium: number; zone: [number, number];
     rows: { case: string; entry: number; stop: number; target: number; r_multiple: number; risk_pct: number; shares: number; capped_shares: number; result_r: number }[]; note: string };
-  inducement: { inducement: number; rows: { trader: string; zone: string; entry: number; stop: number; target: number; shares: number; result_r: number; result_rupees: number; position: number }[]; note: string };
+  breaks: BreakExamples;
 }
 export interface Fvg {
   id: number; direction: Direction; index: number; ts: string; start_ts: string; known_index: number; bottom: number; top: number;
@@ -147,7 +149,7 @@ export interface Sweep {
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[]; inducement: ParamSpec[]; breakers: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[]; inducement: ParamSpec[]; breakers: ParamSpec[]; breaks: ParamSpec[] }
 
 // ---- Volume (video 14): confirms or questions structure, never a standalone signal ----
 export type VolumeLevel = "high" | "average" | "low";
@@ -240,6 +242,7 @@ export interface ConfluenceSetup {
   location: PdLocation | null; range_low: number | null; range_high: number | null; equilibrium: number | null;
   position_pct: number | null; pd_checklist: QualityCheck[];
   inducement_level: number | null; inducement_swept: boolean | null;
+  break_verdict: string | null; break_level: number | null;
 }
 export interface WorkflowStep { step: number; title: string; status: "ok" | "wait" | "warn" | "n/a"; detail: string }
 export interface ConfluenceResult { setups: ConfluenceSetup[]; workflow: WorkflowStep[] }
@@ -271,7 +274,7 @@ export interface ManagementRules {
   timeframe: string; stop_mode: "leave" | "breakeven_after_bos" | "trail_structure"; breakeven_level: number | null; trail_buffer_pct: number;
   exit_zone_close: number | null; exit_on_opposing_choch: boolean; news_dates: string[]; time_stop_candles: number; time_stop_progress_r: number;
 }
-export interface TradePlan { id: string; symbol: string; direction: string; entry: number; stop: number; targets: TargetLeg[]; rules: ManagementRules; note: string; status: string; locked: boolean; created_at: string | null; range_low?: number | null; range_high?: number | null; inducement_level?: number | null; zone_kind?: string | null }
+export interface TradePlan { id: string; symbol: string; direction: string; entry: number; stop: number; targets: TargetLeg[]; rules: ManagementRules; note: string; status: string; locked: boolean; created_at: string | null; range_low?: number | null; range_high?: number | null; inducement_level?: number | null; zone_kind?: string | null; break_side?: "up" | "down" | null; break_verdict?: string | null }
 export interface AmendResult { accepted: boolean; errors: string[]; warnings: string[]; plan: TradePlan }
 export interface PartialCase { case: string; full_r: number; partial_r: number }
 export interface LifeEvent { index: number; ts: string; kind: string; price: number; shares: number; r: number; detail: string }
@@ -302,6 +305,28 @@ export interface TiltInfo { status: TiltStatus; signs: Record<string, string>; m
 export interface DoublingResult { rows: { loss: number; risk_pct: number; loss_amount: number; total_loss: number; drawdown_pct: number; normal_total_loss: number }[]; total_loss: number; drawdown_pct: number; recovery_needed_pct: number; normal_drawdown_pct: number }
 export interface ComparisonRow { approach: string; action: string; entry: number; stop: number; target: number | null; risk_pct: number; shares: number; capital: number; trade_r: number; day_r: number; day_rupees: number; note: string }
 
+// Video 28: liquidity sweep vs real breakout
+export interface BreakSign { key: "close" | "follow_through" | "displacement" | "context" | "timing"; lean: "rejection" | "acceptance" | "neutral" | "pending"; detail: string }
+export interface BreakSetup {
+  kind: "sweep_reversal" | "retest"; direction: Direction; state: "waiting_choch" | "waiting_fvg" | "waiting_retest" | "entry" | "missed";
+  entry_index: number | null; entry: number | null; stop: number | null; target: number | null; target_source: string | null;
+  rr: number | null; meets_rr: boolean; outcome: "open" | "target" | "stopped"; outcome_index: number | null; result_r: number | null;
+  cash_note: string | null; note: string;
+}
+export interface Break {
+  id: number; pool_id: number; pool_kind: string; side: "up" | "down"; level: number; index: number; ts: string; extreme: number;
+  signs: BreakSign[]; rejection: number; acceptance: number; verdict: "sweep" | "breakout" | "mixed" | "developing"; plan: string;
+  known_index: number; setup: BreakSetup | null; mistakes: string[];
+}
+export interface BreakResult { breaks: Break[]; checklist: string[]; mistakes: string[] }
+export interface BreakTrade { entry: number; stop: number; target: number; risk_per_share: number; rr: number; shares: number; position: number; risk_rupees: number; win_rupees: number }
+export interface BreakExample {
+  title: string;
+  original: { market: string; direction: string; story: string[]; entry: number; stop: number; target: number; rr: number };
+  nse: BreakTrade & { market: string; direction: string; why_changed: string; steps: string[] };
+}
+export interface BreakExamples { examples: BreakExample[]; one_r: number; takeaway: string; breakout_candle_entry: BreakTrade & { note: string } }
+export interface VideoOriginal { market: string; summary: string[] }
 // Video 27: execution (order book, slippage, order type, stop realism, stop clusters)
 export interface BookLevel { price: number; qty: number }
 export interface OrderBook { symbol: string; ts: string; last: number; bids: BookLevel[]; asks: BookLevel[]; source: string }

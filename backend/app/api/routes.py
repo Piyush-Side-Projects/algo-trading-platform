@@ -17,6 +17,7 @@ from app.analysis.supplydemand import SupplyDemandParams
 from app.analysis.confluence import ConfluenceParams
 from app.analysis.premium_discount import PdParams
 from app.analysis.inducement import InducementParams
+from app.analysis.breaks import BreakParams
 from app.analysis.breakers import BreakerParams
 from app.analysis.pipeline import AnalysisRequest, AnalysisResult, build_analysis
 from app.api import deps
@@ -144,6 +145,7 @@ class AnalysisParams(BaseModel):
     confluence: list[ParamSpec]
     premium_discount: list[ParamSpec]
     inducement: list[ParamSpec]
+    breaks: list[ParamSpec]
     breakers: list[ParamSpec]
 
 
@@ -153,7 +155,7 @@ def analysis_params():
     return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams), liquidity=_specs(LiquidityParams),
                           order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams), volume=_specs(VolumeParams), sessions=_specs(SessionParams), mtf=_specs(MtfParams), order_flow=_specs(OrderFlowParams), supply_demand=_specs(SupplyDemandParams), confluence=_specs(ConfluenceParams),
                           premium_discount=_specs(PdParams), inducement=_specs(InducementParams),
-                          breakers=_specs(BreakerParams))
+                          breakers=_specs(BreakerParams), breaks=_specs(BreakParams))
 
 
 @router.post("/analysis", response_model=AnalysisResult)

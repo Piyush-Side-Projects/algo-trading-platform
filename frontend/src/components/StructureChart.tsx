@@ -49,6 +49,7 @@ export interface Layers {
   premiumDiscount: boolean; // video 24: premium / discount shading of the latest impulse range
   pastRanges: boolean; // earlier ranges (replaced or broken)
   inducement: boolean; // video 25: inducement levels (IDM), their sweep and the golden-rule entry
+  breaks: boolean; // video 28: key-level breaks labelled sweep / breakout / mixed, with retest and reversal entries
   breakers: boolean; // video 26: breaker / mitigation blocks (flipped order blocks)
 }
 
@@ -502,6 +503,25 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         z.push({ from: start, to: end, top: Math.max(s.entry, s.stop), bottom: Math.min(s.entry, s.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
         if (s.target !== null) z.push({ from: start, to: end, top: Math.max(s.entry, s.target), bottom: Math.min(s.entry, s.target), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)", label: `1:${s.rr?.toFixed(1)}${s.meets_rr ? " ✓" : ""}` });
         m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: "#f472b6", size: 1, text: "IDM entry" });
+      }
+    }
+    // Video 28: each taken key level, its verdict, and the retest / reversal entry (never on the break candle).
+    if (layers.breaks) {
+      const tag = { sweep: "Sweep", breakout: "Breakout", mixed: "Mixed: pass", developing: "Break?" } as const;
+      for (const b of data.breaks.breaks) {
+        const up = b.side === "up";
+        const col = b.verdict === "breakout" ? UP : b.verdict === "sweep" ? DOWN : "#94a3b8";
+        // Mixed breaks get a plain grey dot (pass); verdicts show how many of the 5 signs agree.
+        const score = b.verdict === "breakout" ? ` ${b.acceptance}/5` : b.verdict === "sweep" ? ` ${b.rejection}/5` : "";
+        m.push({ time: toTime(b.ts), position: up ? "aboveBar" : "belowBar", shape: b.verdict === "mixed" ? "circle" : "square", color: col,
+          size: b.verdict === "mixed" ? 0.4 : 0.7, text: b.verdict === "mixed" ? "" : `${tag[b.verdict]}${score}` });
+        const s = b.setup;
+        if (!s || s.state !== "entry" || s.entry_index === null || s.entry === null || s.stop === null) continue;
+        const bull = s.direction === "bullish";
+        const start = toTime(data.candles[s.entry_index].ts), end = toTime(data.candles[s.outcome_index ?? Math.min(s.entry_index + 15, lastIdx)].ts);
+        z.push({ from: start, to: end, top: Math.max(s.entry, s.stop), bottom: Math.min(s.entry, s.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
+        if (s.target !== null) z.push({ from: start, to: end, top: Math.max(s.entry, s.target), bottom: Math.min(s.entry, s.target), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)", label: `1:${s.rr?.toFixed(1)}${s.meets_rr ? " ✓" : ""}` });
+        m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: col, size: 1, text: s.kind === "retest" ? "Retest entry" : "Reversal entry" });
       }
     }
     // Video 24: premium (upper half) / discount (lower half) of the impulse leg that broke structure; only 0 / 50 / 100.

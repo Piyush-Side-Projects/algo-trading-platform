@@ -84,7 +84,8 @@ def test_video_examples_in_inr():
     assert b.half == "discount" and b.r_multiple == 4.33  # video ~4.3R
     e = location_example()
     assert e["r_multiple"] == 4.0 and e["shares"] == 166 and e["position_pct"] == 35.0
-    assert e["capped_shares"] == 78  # 50% of ₹10 lakh / ₹6,340
+    assert e["capped_shares"] == 166  # ₹2.2 lakh position: fits the 50% cap, no shrinking
+    assert c["original"]["market"].startswith("Bitcoin") and len(c["steps"]) == 4
 
 
 def _gate():
