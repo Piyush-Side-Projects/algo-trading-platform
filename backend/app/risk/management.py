@@ -89,6 +89,12 @@ class TradePlan(BaseModel):
     ote_origin: float | None = Field(None, gt=0)
     ote_extreme: float | None = Field(None, gt=0)
     entry_method: Literal["limit", "confirm"] | None = None
+    # Video 31 (7-stage entry model): a plan labelled "seven_stage" must carry its stage record (all 7 passed) and the
+    # rules version it was checked under (frozen-rules guard and live-risk rollout in the gate).
+    entry_model: str | None = Field(None, pattern="^(seven_stage|)$")
+    stages_passed: int | None = Field(None, ge=0, le=7)
+    first_failed_stage: str | None = None
+    rules_version: str | None = Field(None, max_length=40)
     # Video 28: the key-level break this trade is built on and its five-sign verdict (from the chart). A buy needs
     # a breakout of a high (on the retest) or a sweep of a low (after the CHoCH); mixed / developing = pass.
     break_side: Literal["up", "down"] | None = None
