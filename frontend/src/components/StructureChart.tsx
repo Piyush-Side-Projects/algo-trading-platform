@@ -29,7 +29,7 @@ export const CONFIRMATION_TEXT: Record<ChochConfirmation, string> = {
 function eventTag(e: StructureEvent, internal: boolean) {
   const base = `${internal ? "i" : ""}${e.kind}`;
   if (e.kind !== "CHoCH") return base;
-  const n = e.confirmed_reversal ? " ✓" : ` ${e.choch_count}`;
+  const n = e.confirmed_reversal ? " ✓" : e.choch_count ? ` ${e.choch_count}` : "";
   return internal ? base + n : `${base}${n} · ${STRENGTH_TEXT[e.strength ?? "pending"]}`;
 }
 

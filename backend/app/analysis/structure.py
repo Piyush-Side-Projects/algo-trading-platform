@@ -15,7 +15,9 @@ Rules implemented, all on candle data only:
 * CHoCH (warning): a candle close beyond the most recent swing against the trend
   (the last higher low in an uptrend, the last lower high in a downtrend).
   One CHoCH is a warning; `choch_to_reverse` of them in sequence (no BOS in
-  between) is a confirmed reversal and flips the trend.
+  between) is a confirmed reversal and flips the trend. A CHoCH only counts once it
+  has held beyond its level for `snapback_candles` closes; one that closes back
+  inside first is a liquidity sweep and is not counted (Piyush's call, 2026-12-19).
 * While ranging, closes beyond swings are not labelled.
 
 Swing significance (video 8): `strength` is how many candles a swing holds on each
@@ -119,8 +121,9 @@ class StructureEvent(BaseModel):
     level: float
     swing_index: int
     swing_ts: datetime
-    choch_count: int = 0  # for CHoCH: position in the current sequence (1 = first warning)
-    confirmed_reversal: bool = False
+    choch_count: int = 0  # for CHoCH: position in the reversal count once it has held (0 = not counted)
+    counted_index: int | None = None  # candle at which the CHoCH had held long enough to count
+    confirmed_reversal: bool = False  # this CHoCH completed the count and flipped the trend (at counted_index)
     trend_after: str
     trend_bos_count: int = 0  # BOS in the current trend before this event (trend maturity)
     # ---- CHoCH only (video 9). These look at candles after the break, so they update as candles close.
@@ -272,7 +275,27 @@ def analyze_structure(candles: list[Candle], swing_length: int = 2, choch_to_rev
     tested: set[int] = set()  # swings already reported as a held pullback
     bos_in_trend = 0
 
+    pending: list[StructureEvent] = []  # CHoCHs still inside their snap-back window
+    window = cp.snapback_candles
+
     for t, c in enumerate(candles):
+        # 0. A CHoCH counts toward the reversal only once it has held beyond its level for
+        #    `snapback_candles` closes; a close back inside first makes it a sweep (not counted).
+        for ev in list(pending):
+            back = c.close >= ev.level if ev.direction == "bearish" else c.close <= ev.level
+            if back:
+                pending.remove(ev)
+            elif t == ev.index + window:
+                pending.remove(ev)
+                if trend == "ranging" or ev.direction == trend:
+                    continue  # the trend already turned this way
+                choch_count += 1
+                ev.choch_count, ev.counted_index = choch_count, t
+                if choch_count >= choch_to_reverse:
+                    trend, choch_count, bos_in_trend = ev.direction, 0, 0
+                    ev.confirmed_reversal = True
+                ev.trend_after = trend
+
         # 1. Breaks by this candle's close, against swings known before this candle.
         for direction, swing in (("bullish", last_high), ("bearish", last_low)):
             if swing is None:
@@ -286,21 +309,15 @@ def analyze_structure(candles: list[Candle], swing_length: int = 2, choch_to_rev
                 last_low = None
             if trend == "ranging":
                 continue
-            if direction == trend:
-                kind, choch_count, confirmed = "BOS", 0, False
+            kind = "BOS" if direction == trend else "CHoCH"
+            if kind == "BOS":
+                choch_count = 0
                 bos_in_trend += 1
-            else:
-                kind = "CHoCH"
-                choch_count += 1
-                confirmed = choch_count >= choch_to_reverse
             ev = StructureEvent(kind=kind, direction=direction, index=t, ts=c.ts, level=swing.price,
-                                swing_index=swing.index, swing_ts=swing.ts,
-                                choch_count=choch_count if kind == "CHoCH" else 0,
-                                confirmed_reversal=confirmed, trend_after=trend,
+                                swing_index=swing.index, swing_ts=swing.ts, trend_after=trend,
                                 trend_bos_count=bos_in_trend - (1 if kind == "BOS" else 0))
-            if confirmed:
-                trend, choch_count, bos_in_trend = direction, 0, 0
-                ev.trend_after = trend
+            if kind == "CHoCH":
+                pending.append(ev)
             events.append(ev)
 
         # Normal pullback: tests the swing that a CHoCH would break, but the close holds.
@@ -423,10 +440,13 @@ def internal_realignments(external: StructureResult, internal: StructureResult) 
     """Video 7, step 4: during a pullback the internal layer runs against the external
     trend; the first internal CHoCH back in the external direction marks the realignment."""
     out = []
+    prev: StructureEvent | None = None
     for e in internal.events:
         ext = external.trend_by_bar[e.index]
-        if e.kind == "CHoCH" and e.choch_count == 1 and e.direction == ext:
+        first = not (prev and prev.kind == "CHoCH" and prev.direction == e.direction)
+        if e.kind == "CHoCH" and first and e.direction == ext:
             word = "above its lower high" if ext == "bullish" else "below its higher low"
             out.append(Alignment(index=e.index, ts=e.ts, direction=ext,
                                  note=f"Internal structure closed {word}: realigned with the {ext} external trend."))
+        prev = e
     return out

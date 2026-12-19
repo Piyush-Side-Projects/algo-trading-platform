@@ -139,7 +139,7 @@ export default function Analysis() {
               onVisibleRange={(a, b) => setRange((r) => (r && r[0] === a && r[1] === b ? r : [a, b]))} />
             <p className="muted small legend">
               <b style={{ color: "#3b82f6" }}>BOS</b> close beyond the last swing with the trend ·{" "}
-              <b style={{ color: "#f59e0b" }}>CHoCH n</b> close through the last HL/LH against the trend (✓ = confirmed reversal) ·
+              <b style={{ color: "#f59e0b" }}>CHoCH n</b> close through the last HL/LH against the trend; n = its place in the reversal count once it has held, ✓ = confirmed reversal ·
               {" "}CHoCH quality: strong / weak / sweep (snapped back) / … (waiting) · Retest, Confirmed, Reclaimed = two-step check ·
               {" "}Swings: hh minor · HH intermediate · HH★ major (bigger dot = more candles held) ·
               {" "}M marubozu · D doji · H hammer · IH inverted hammer · E engulfing. Hover a candle for its checklist, click to pin it.
@@ -241,7 +241,8 @@ function EventsTable({ data, onPick }: { data: AnalysisResult; onPick: (i: numbe
               <tr key={`${e.index}-${e.kind}-${e.direction}`} onClick={() => onPick(e.index)} style={{ cursor: "pointer" }}>
                 <td>{day(e.ts)}</td>
                 <td className={e.direction === "bullish" ? "up" : "down"}>
-                  {e.kind} {e.direction}{e.kind === "CHoCH" && (e.confirmed_reversal ? " (confirmed reversal)" : ` (warning ${e.choch_count})`)}
+                  {e.kind} {e.direction}{e.kind === "CHoCH" && (e.confirmed_reversal ? " (confirmed reversal)" : e.choch_count ? ` (warning ${e.choch_count})`
+                    : e.strength === "sweep" ? " (sweep, not counted)" : " (holding…)")}
                 </td>
                 <td className="num">{money(e.level)}</td>
                 <td>{day(e.swing_ts)}</td>

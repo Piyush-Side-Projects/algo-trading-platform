@@ -101,9 +101,8 @@ def test_swings_need_n_candles_each_side():
     assert [s.index for s in find_swings(cs, 3) if s.kind == "high"] == [6]
 
 
-# Up leg, pullback, higher high, higher low, then a break of the last high (BOS),
-# then a drop through the last higher low (CHoCH #1), a lower high, and a drop
-# through the next low (CHoCH #2 = confirmed reversal).
+# Up leg, pullback, higher high, higher low, BOS, then a CHoCH that snaps back (a sweep)
+# and a second CHoCH.
 UPTREND_THEN_REVERSAL = [
     100, 102, 104, 106, 104, 102, 101, 103, 105, 108, 110, 107, 105, 104, 106, 108, 112, 114,
     111, 109, 108, 110, 112, 116, 118, 115, 112, 110, 108, 105, 103, 106, 108, 107, 104, 101, 98, 96,
@@ -111,22 +110,32 @@ UPTREND_THEN_REVERSAL = [
 
 
 def test_bos_choch_and_confirmed_reversal():
-    r = analyze_structure(from_closes(UPTREND_THEN_REVERSAL, wick=0.3), swing_length=2, choch_to_reverse=2)
-    kinds = [(e.kind, e.direction, e.choch_count, e.confirmed_reversal) for e in r.events]
-    assert ("BOS", "bullish", 0, False) in kinds
-    chochs = [k for k in kinds if k[0] == "CHoCH"]
-    assert chochs[0] == ("CHoCH", "bearish", 1, False)
-    assert chochs[1] == ("CHoCH", "bearish", 2, True)
-    assert r.trend == "bearish"
-    # one CHoCH is only a warning when two are required
-    first = next(e for e in r.events if e.kind == "CHoCH")
-    assert r.trend_by_bar[first.index] == "bullish"
+    # Strong CHoCH (held 3 candles -> counts as 1), then a second CHoCH that holds -> confirmed reversal.
+    cs = from_closes(STRONG_CHOCH + [94, 92, 90, 93, 95, 92, 88, 86, 85], wick=0.3)
+    r = analyze_structure(cs, swing_length=2, choch_to_reverse=2)
+    assert ("BOS", "bullish") in [(e.kind, e.direction) for e in r.events]
+    c1, c2 = [e for e in r.events if e.kind == "CHoCH"]
+    assert (c1.index, c1.choch_count, c1.counted_index, c1.confirmed_reversal) == (29, 1, 32, False)
+    assert (c2.index, c2.choch_count, c2.counted_index, c2.confirmed_reversal) == (37, 2, 40, True)
+    # one CHoCH is only a warning; the flip happens when the second one has held its 3 candles
+    assert r.trend_by_bar[39] == "bullish" and r.trend_by_bar[40] == "bearish"
+    assert r.trend == "bearish" and c2.trend_after == "bearish"
+
+
+def test_sweep_does_not_count_toward_reversal():
+    cs = from_closes(UPTREND_THEN_REVERSAL + [95, 93, 91], wick=0.3)
+    r = analyze_structure(cs, swing_length=2, choch_to_reverse=2)
+    sweep, held = [e for e in r.events if e.kind == "CHoCH"]
+    assert sweep.strength == "sweep" and sweep.choch_count == 0 and sweep.counted_index is None
+    assert held.choch_count == 1 and not held.confirmed_reversal
+    assert r.trend == "bullish" and r.choch_warnings == 1
 
 
 def test_single_choch_flips_when_configured():
-    r = analyze_structure(from_closes(UPTREND_THEN_REVERSAL, wick=0.3), swing_length=2, choch_to_reverse=1)
+    cs = from_closes(STRONG_CHOCH + [94, 92, 90], wick=0.3)
+    r = analyze_structure(cs, swing_length=2, choch_to_reverse=1)
     first = next(e for e in r.events if e.kind == "CHoCH")
-    assert first.confirmed_reversal and r.trend_by_bar[first.index] == "bearish"
+    assert first.confirmed_reversal and r.trend_by_bar[31] == "bullish" and r.trend_by_bar[32] == "bearish"
 
 
 def test_wick_alone_is_not_a_break():
@@ -160,14 +169,17 @@ def test_ranging_when_swings_overlap():
 
 
 def test_internal_realignment():
-    # External uptrend; the pullback prints internal lower highs/lows (internal turns bearish),
-    # then the internal layer closes back above its lower high while the external trend is still up.
-    cs = from_closes(UPTREND_THEN_REVERSAL[:25] + [115, 116, 113, 114, 111, 112, 110, 113, 116, 119, 121], wick=0.3)
+    # External uptrend; the pullback prints internal lower highs/lows (internal turns bearish once
+    # two internal CHoCHs have held), then the internal layer closes back above its lower high
+    # while the external trend is still up. Tight candles so the internal swings follow the closes.
+    base = from_closes(UPTREND_THEN_REVERSAL[:25], wick=0.3)
+    tail = [115.5, 116.8, 114.5, 115.2, 113.5, 114.2, 112.8, 113.6, 115, 116, 118, 120]
+    cs = base + [C(25 + k, p, p + 0.2, p - 0.2, p) for k, p in enumerate(tail)]
     ext, inner = analyze_structure(cs, 2), analyze_structure(cs, 1)
     assert set(ext.trend_by_bar[24:]) == {"bullish"}
-    assert inner.trend_by_bar[30] == "bearish"
+    assert inner.trend_by_bar[32] == "bearish"
     al = internal_realignments(ext, inner)
-    assert len(al) == 1 and al[0].direction == "bullish" and al[0].index == 34
+    assert len(al) == 1 and al[0].direction == "bullish" and al[0].index == 33
 
 
 # ---------- API ----------
