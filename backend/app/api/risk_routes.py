@@ -534,9 +534,10 @@ def revenge():
 @router.get("/risk/location")
 def location_examples(equity: float = 1_000_000, risk_pct: float = 1.0, max_position_pct: float = 50):
     """The video's two traders (same range, same risk, premium vs discount) and its full 4H example, in INR and R."""
+    from app.analysis.breaks import break_examples
     from app.analysis.inducement import inducement_example
     from app.analysis.premium_discount import location_comparison, location_example
     if equity <= 0 or not 0.1 <= risk_pct <= 5:
         raise HTTPException(400, "equity must be positive and risk_pct 0.1 to 5")
     return {"comparison": location_comparison(equity, risk_pct), "example": location_example(equity, risk_pct, max_position_pct),
-            "inducement": inducement_example(equity, risk_pct)}
+            "inducement": inducement_example(equity, risk_pct), "breaks": break_examples(equity, risk_pct, max_position_pct)}

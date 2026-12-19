@@ -184,6 +184,16 @@ class RiskGate(Broker):
         if self.params.inducement_rule and plan.inducement_level and ref >= plan.inducement_level:
             return (f"price {ref:,.2f} is at or above the inducement ({plan.inducement_level:,.2f}): that is the bait. "
                     "No inducement sweep, no entry: wait for the sweep into your real zone and a reaction there")
+        if self.params.break_rule and plan.break_verdict:
+            v, side = plan.break_verdict, plan.break_side
+            if v == "mixed":
+                return "the break is mixed (signs split between sweep and breakout): pass, it is a coin flip with a spread"
+            if v == "developing":
+                return "the break's follow-through is not complete yet: wait for the 1-3 candles after it, never buy the breakout candle"
+            if side == "up" and v == "sweep":
+                return "the high was swept (rejection): that is a reason not to buy, price is likely to fall back into the range"
+            if side == "down" and v == "breakout":
+                return "price was accepted below the low (a real breakdown): don't fade it by buying"
         equity = self.inner.funds().equity
         one_r = equity * self.params.risk_pct / 100
         risk = (ref - req.stop_price) * req.quantity

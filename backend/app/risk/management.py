@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 from datetime import date, datetime
-from typing import Sequence
+from typing import Literal, Sequence
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -80,6 +80,10 @@ class TradePlan(BaseModel):
     range_high: float | None = Field(None, gt=0)
     # Video 25: the inducement low (high) in front of the real zone. When given, a buy at or above it is buying the bait.
     inducement_level: float | None = Field(None, gt=0)
+    # Video 28: the key-level break this trade is built on and its five-sign verdict (from the chart). A buy needs
+    # a breakout of a high (on the retest) or a sweep of a low (after the CHoCH); mixed / developing = pass.
+    break_side: Literal["up", "down"] | None = None
+    break_verdict: Literal["sweep", "breakout", "mixed", "developing"] | None = None
 
     @model_validator(mode="after")
     def _shape(self):

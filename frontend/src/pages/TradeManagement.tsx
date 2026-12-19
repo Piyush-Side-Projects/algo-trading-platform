@@ -16,6 +16,7 @@ export default function TradeManagement() {
     symbol: "INFY", entry: 6400, stop: 6320, t1: 6480, t1pct: 50, t2: 6640, timeframe: "1d", mode: "breakeven_after_bos" as Mode,
     beLevel: 6520 as number | "", zone: 6330 as number | "", choch: true, news: "", timeStop: 12, progress: 1, note: "", grade: "B", invalidation: 6330 as number | "", checklist: false,
     rangeLow: "" as number | "", rangeHigh: "" as number | "", inducement: "" as number | "",
+    breakSide: "" as "" | "up" | "down", breakVerdict: "" as "" | "sweep" | "breakout" | "mixed" | "developing",
   });
   const [plans, setPlans] = useState<TradePlan[]>([]);
   const [amendFor, setAmendFor] = useState<Record<string, { stop: string; tf: string; bos: boolean }>>({});
@@ -42,6 +43,7 @@ export default function TradeManagement() {
         symbol: f.symbol, direction: "bullish", entry: f.entry, stop: f.stop, note: f.note, setup_grade: f.grade || null, checklist_done: f.checklist, invalidation: f.invalidation === "" ? null : f.invalidation,
         range_low: f.rangeLow === "" ? null : f.rangeLow, range_high: f.rangeHigh === "" ? null : f.rangeHigh,
         inducement_level: f.inducement === "" ? null : f.inducement,
+        break_side: f.breakSide || null, break_verdict: f.breakVerdict || null,
         targets: [{ price: f.t1, close_pct: f.t1pct, label: "T1" }, { price: f.t2, close_pct: 100, label: "T2" }],
         rules: { timeframe: f.timeframe, stop_mode: f.mode, breakeven_level: f.beLevel === "" ? null : f.beLevel, exit_zone_close: f.zone === "" ? null : f.zone,
           exit_on_opposing_choch: f.choch, news_dates: news, time_stop_candles: f.timeStop, time_stop_progress_r: f.progress },
@@ -84,6 +86,22 @@ export default function TradeManagement() {
           <label>Impulse range low{n("rangeLow", 0.05, true)}</label><label>Impulse range high{n("rangeHigh", 0.05, true)}</label>
           <label title="Video 25: the obvious low in front of your zone. The gate refuses a buy at or above it (not swept yet).">Inducement level{n("inducement", 0.05, true)}</label>
         </div>
+        <div className="row wrap" title="Video 28: the key level this trade is built on and its verdict from the chart (Chart analysis → Sweep or real breakout?).">
+          <label>Key-level break
+            <select value={f.breakSide} onChange={(e) => setF({ ...f, breakSide: e.target.value as typeof f.breakSide })}>
+              <option value="">(none)</option><option value="up">Above a high (resistance)</option><option value="down">Below a low (support)</option>
+            </select></label>
+          <label>Verdict
+            <select value={f.breakVerdict} onChange={(e) => setF({ ...f, breakVerdict: e.target.value as typeof f.breakVerdict })}>
+              <option value="">(none)</option><option value="breakout">Real breakout (acceptance)</option><option value="sweep">Sweep (rejection)</option>
+              <option value="mixed">Mixed</option><option value="developing">Still developing</option>
+            </select></label>
+        </div>
+        {f.breakVerdict && (() => {
+          const bad = f.breakVerdict === "mixed" || f.breakVerdict === "developing" || (f.breakSide === "up" && f.breakVerdict === "sweep") || (f.breakSide === "down" && f.breakVerdict === "breakout");
+          return <p className={`small ${bad ? "down" : "up"}`}>{bad ? "The risk gate will refuse this buy: " + (f.breakVerdict === "mixed" ? "mixed break, pass." : f.breakVerdict === "developing" ? "wait for the follow-through candles." : f.breakSide === "up" ? "a swept high is a reason not to buy." : "don't fade a real breakdown.")
+            : f.breakVerdict === "breakout" ? "Buy the retest that holds, not the breakout candle." : "Buy after the CHoCH, on the pullback into the FVG."}</p>;
+        })()}
         {f.rangeLow !== "" && f.rangeHigh !== "" && f.rangeHigh > f.rangeLow && (() => {
           const pos = ((f.entry - f.rangeLow) / (f.rangeHigh - f.rangeLow)) * 100;
           return <p className={`small ${pos < 50 ? "up" : "down"}`}>Entry at {pos.toFixed(0)}% of the range: {pos < 50 ? "discount" : pos > 50 ? "premium (the gate will refuse the buy)" : "equilibrium"}. 50% = {money((f.rangeLow + f.rangeHigh) / 2)}.</p>;

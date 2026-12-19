@@ -318,20 +318,27 @@ def analyze_inducement(candles: list[Candle], interval_minutes: int, internal: S
 
 
 def inducement_example(equity: float = 1_000_000, risk_pct: float = 1.0) -> dict:
-    """Video 25's 4H example as rupees ÷ 10: range ₹6,200 → ₹6,600, OB ₹6,300–6,350 in discount. Early buyer at
-    ₹6,480 (premium inducement), stop ₹6,460 → swept → -1R. Patient: waits for the sweep, the OB and a close back
-    above: ₹6,340, stop ₹6,280, target ₹6,580 below buy-side liquidity at ₹6,600 → 4R."""
+    """Video 25's example on an NSE stock (Daily, range ₹1,200 → ₹1,600, order block ₹1,300–1,350 in discount).
+    Early buyer at ₹1,480 on the neat higher low (the inducement, ₹1,460), stop ₹1,450 → swept → -1R. Patient
+    trader waits for the sweep, the order block and a close back above: ₹1,340, stop ₹1,280, target ₹1,580 → +4R.
+    Video: Bitcoin 4H, early 64,800 / stop 64,600, patient 63,400 / 62,800 / 65,800."""
     one_r = equity * risk_pct / 100
     rows = []
     for name, zone, entry, stop, target, res in (
-            ("Early buyer (took the bait)", "premium inducement", 6480.0, 6460.0, 6580.0, -1.0),
-            ("Patient trader (waited for the sweep)", "discount OB after sweep + reaction", 6340.0, 6280.0, 6580.0, 4.0)):
+            ("Early buyer (took the bait)", "neat higher low in premium (the inducement)", 1480.0, 1450.0, 1580.0, -1.0),
+            ("Patient trader (waited for the sweep)", "discount order block after the sweep + reaction", 1340.0, 1280.0, 1580.0, 4.0)):
         shares = int(one_r // (entry - stop))
         rows.append({"trader": name, "zone": zone, "entry": entry, "stop": stop, "target": target, "shares": shares,
                      "result_r": res, "result_rupees": round(res * shares * (entry - stop), 0),
                      "position": shares * entry})
-    return {"low": 6200.0, "high": 6600.0, "equilibrium": 6400.0, "order_block": [6300.0, 6350.0], "inducement": 6460.0,
-            "rows": rows,
-            "note": "Price pulls back to ₹6,480 (still premium), forms a neat higher low, early buyers stop at ₹6,460. Price rolls over, "
-                    "sweeps ₹6,460 and drops into the discount OB, reacts, and rallies to ₹6,580. The early buyer's ₹20 stop needs "
-                    "500 shares (₹32.4 lakh): delivery can't fund that, the 50% cap would allow 77 shares (0.15R)."}
+    return {"low": 1200.0, "high": 1600.0, "equilibrium": 1400.0, "order_block": [1300.0, 1350.0], "inducement": 1460.0,
+            "rows": rows, "market": "NSE stock, Daily candles, cash delivery (long only)",
+            "original": {"market": "Bitcoin, 4H, points",
+                         "summary": ["Early buyer 64,800 on the neat higher low, stop 64,600: swept, -1R.",
+                                     "Patient trader 63,400 at the discount order block, stop 62,800, target 65,800: +4R."]},
+            "steps": ["After the rally to ₹1,600 the stock pulls back to ₹1,480 and forms a neat higher low at ₹1,460. It looks like a buy, but it is still in premium (above ₹1,400).",
+                      "The early buyer buys ₹1,480 with a stop at ₹1,450, just under that low, like everyone else.",
+                      "Price rolls over, takes out ₹1,460 and the stops under it (the inducement sweep): the early buyer is out, -1R.",
+                      "Price drops into the real zone, the order block at ₹1,300–1,350 in discount, and closes back above it.",
+                      "The patient trader buys there: ₹1,340, stop ₹1,280, target ₹1,580. Price rallies: +4R."],
+            "note": "Both risk the same 1R (₹10,000). The only difference is waiting for the obvious low to be swept and buying the real zone behind it."}
