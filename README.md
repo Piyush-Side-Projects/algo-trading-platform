@@ -101,6 +101,22 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
 
+### Risk management (video 20)
+
+Code: `app/risk/rules.py`, endpoints in `app/api/risk_routes.py`, **Risk** tab. Paper only. NSE delivery pays the full amount, so no leverage is assumed.
+
+| Rule | Default |
+| --- | --- |
+| Risk per trade (1R) | `risk_pct` 1% of current equity (allowed 0.5 to 2%), recomputed after every result |
+| Position size | risk amount ÷ stop distance, whole shares rounded down; cut by available cash and `max_position_pct` 50% of equity (the cut is shown and can only lower the risk) |
+| Stop | from structure: beyond the invalidation level and sweep wick + `stop_buffer_pct` 0.05%. Rejected if on the wrong side, inside structure, or widened; flagged if more than `far_beyond_ranges` 1 average range past structure (looks like a fixed distance) or closer than `min_stop_ranges` 0.5 average ranges to entry (noise) |
+| Trade management | `management` 1 = breakeven at `breakeven_at_r` +1R; 0 = fixed stop; 2 = trail below new confirmed swing lows (higher lows). Stops only move toward profit |
+| Loss limits | `daily_limit_r` 3R and `weekly_limit_r` 6R of realised losses (IST day, ISO week). The paper broker rejects new BUY orders once hit; sells that close positions still go through |
+
+Paper broker: a BUY can carry `stop_price` (and `target_price`); it sets the trade's 1R (no stop: 1R = risk % of equity). Each sell records its result in R. `PUT /api/paper/positions/{symbol}/stop` raises a stop and refuses to lower it.
+
+Calculators: losing streak (10 losses at 1% = -9.6%, at 10% = -65.1%), gain needed to recover (50% → 100%, 65% → 186%), expectancy (40% wins at 2R = +20R per 100 trades). The video's BTC example is a test, in dollars (0.125 / 0.25 BTC) and in INR whole shares (₹10 lakh, entry ₹6,400, stop ₹6,320 → 125 shares, ₹10,000 risk, target ₹6,640 = +3R). "Chart setups in R" replays the meaningful confluence setups one at a time, each sized from equity at its entry.
+
 ### Confluence scoring (video 19)
 
 Code: `app/analysis/confluence.py`. Every confirmed test of a zone (supply/demand zone, valid order block, fair value gap) is scored on the video's five core factors. Each factor is one independent framework and counts at most once.

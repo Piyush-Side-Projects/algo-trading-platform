@@ -27,3 +27,10 @@ class Broker(ABC):
 
     @abstractmethod
     def reset(self) -> None: ...
+
+    # Risk (video 20): loss limits in R and stop moves. A live adapter must enforce the same rules.
+    @abstractmethod
+    def risk_status(self): ...
+
+    @abstractmethod
+    def set_stop(self, symbol: str, stop: float) -> Position: ...

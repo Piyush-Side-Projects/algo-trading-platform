@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { money, tone } from "../format";
-import type { Funds, Order, Position, Side } from "../types";
+import type { Funds, LossStatus, Order, Position, Side } from "../types";
 import { Stat } from "./Dashboard";
 
 export default function PaperTrading() {
@@ -14,17 +14,22 @@ export default function PaperTrading() {
   const [type, setType] = useState<"MARKET" | "LIMIT">("MARKET");
   const [limit, setLimit] = useState(0);
   const [msg, setMsg] = useState("");
+  const [stop, setStop] = useState<number | "">("");
+  const [target, setTarget] = useState<number | "">("");
+  const [loss, setLoss] = useState<LossStatus | null>(null);
+  const [raise, setRaise] = useState<Record<string, string>>({});
 
   const refresh = useCallback(async () => {
-    const [f, p, o] = await Promise.all([api.funds(), api.positions(), api.orders()]);
-    setFunds(f); setPositions(p); setOrders(o);
+    const [f, p, o, r] = await Promise.all([api.funds(), api.positions(), api.orders(), api.paperRisk()]);
+    setFunds(f); setPositions(p); setOrders(o); setLoss(r.status);
   }, []);
 
   useEffect(() => { refresh().catch((e) => setMsg(e.message)); }, [refresh]);
 
   async function submit() {
     try {
-      const o = await api.placeOrder({ symbol, side, quantity: qty, order_type: type, limit_price: type === "LIMIT" ? limit : undefined });
+      const o = await api.placeOrder({ symbol, side, quantity: qty, order_type: type, limit_price: type === "LIMIT" ? limit : undefined,
+        stop_price: side === "BUY" && stop !== "" ? stop : undefined, target_price: side === "BUY" && target !== "" ? target : undefined });
       setMsg(`${o.side} ${o.quantity} ${o.symbol}: ${o.status}${o.message ? ` (${o.message})` : ""}`);
       await refresh();
     } catch (e) { setMsg((e as Error).message); }
@@ -44,6 +49,11 @@ export default function PaperTrading() {
           <select value={type} onChange={(e) => setType(e.target.value as "MARKET" | "LIMIT")}><option>MARKET</option><option>LIMIT</option></select>
         </label>
         {type === "LIMIT" && <label>Limit price<input type="number" step={0.05} value={limit} onChange={(e) => setLimit(Number(e.target.value))} /></label>}
+        {side === "BUY" && <>
+          <label title="Structural stop: sets this trade's 1R. Size it on the Risk tab.">Stop (structural)<input type="number" step={0.05} value={stop} onChange={(e) => setStop(e.target.value === "" ? "" : Number(e.target.value))} /></label>
+          <label>Target<input type="number" step={0.05} value={target} onChange={(e) => setTarget(e.target.value === "" ? "" : Number(e.target.value))} /></label>
+        </>}
+        {loss && <p className={`small ${loss.blocked ? "down" : "muted"}`}>{loss.blocked ? loss.reason : `Loss limits: today ${loss.day_r.toFixed(2)}R of -${loss.daily_limit_r}R, week ${loss.week_r.toFixed(2)}R of -${loss.weekly_limit_r}R.`}</p>}
         <button className={`primary ${side.toLowerCase()}`} onClick={submit}>{side} {symbol}</button>
         {msg && <p className="small">{msg}</p>}
         <hr />
@@ -60,10 +70,19 @@ export default function PaperTrading() {
         <h3>Positions</h3>
         {positions.length === 0 ? <p className="muted">No open positions.</p> : (
           <table>
-            <thead><tr><th>Symbol</th><th className="num">Qty</th><th className="num">Avg</th><th className="num">LTP</th><th className="num">P&amp;L</th></tr></thead>
+            <thead><tr><th>Symbol</th><th className="num">Qty</th><th className="num">Avg</th><th className="num">LTP</th><th className="num">P&amp;L</th><th className="num">Stop</th><th className="num">Open R</th><th /></tr></thead>
             <tbody>{positions.map((p) => (
               <tr key={p.symbol}><td>{p.symbol}</td><td className="num">{p.quantity}</td><td className="num">{money(p.avg_price)}</td>
-                <td className="num">{money(p.ltp)}</td><td className={`num ${tone(p.pnl)}`}>{money(p.pnl)}</td></tr>
+                <td className="num">{money(p.ltp)}</td><td className={`num ${tone(p.pnl)}`}>{money(p.pnl)}</td>
+                <td className="num">{p.stop !== null ? money(p.stop) : "–"}</td>
+                <td className={`num ${tone(p.open_r ?? 0)}`}>{p.open_r !== null ? `${p.open_r.toFixed(2)}R` : "–"}</td>
+                <td className="row">
+                  <input type="number" step={0.05} style={{ width: 90 }} placeholder="new stop" value={raise[p.symbol] ?? ""} onChange={(e) => setRaise({ ...raise, [p.symbol]: e.target.value })} />
+                  <button className="link" title="Raise the stop (toward profit). It can never be lowered." onClick={async () => {
+                    const v = Number(raise[p.symbol]);
+                    if (!v) return;
+                    try { await api.moveStop(p.symbol, v); setRaise({ ...raise, [p.symbol]: "" }); await refresh(); } catch (e) { setMsg((e as Error).message); }
+                  }}>Raise stop</button></td></tr>
             ))}</tbody>
           </table>
         )}

@@ -13,7 +13,7 @@ export interface Order {
   id: string; symbol: string; side: Side; quantity: number; order_type: "MARKET" | "LIMIT"; limit_price?: number;
   status: "OPEN" | "FILLED" | "CANCELLED" | "REJECTED"; created_at: string; filled_price?: number; message: string;
 }
-export interface Position { symbol: string; quantity: number; avg_price: number; ltp: number; pnl: number }
+export interface Position { symbol: string; quantity: number; avg_price: number; ltp: number; pnl: number; stop: number | null; risk_amount: number | null; open_r: number | null }
 export interface Funds { cash: number; positions_value: number; equity: number; realised_pnl: number }
 export interface Health { status: string; data_provider: string; broker: string; live_trading: boolean; currency: string }
 
@@ -188,3 +188,24 @@ export interface ConfluenceSetup {
 }
 export interface WorkflowStep { step: number; title: string; status: "ok" | "wait" | "warn" | "n/a"; detail: string }
 export interface ConfluenceResult { setups: ConfluenceSetup[]; workflow: WorkflowStep[] }
+
+// ---- Risk management (video 20) ----
+export interface SizeResult {
+  equity: number; risk_pct: number; risk_amount: number; stop_distance: number; exact_size: number; shares: number; shares_by_risk: number;
+  capital_required: number; position_pct: number; actual_risk: number; actual_risk_r: number; capped_by: string | null; warnings: string[];
+}
+export interface StopCheck { name: string; passed: boolean; detail: string }
+export interface StopResult { verdict: "ok" | "flag" | "reject"; structural_stop: number; checks: StopCheck[] }
+export interface LossStatus { day_r: number; week_r: number; daily_limit_r: number; weekly_limit_r: number; blocked: boolean; reason: string; trades_today: number; trades_this_week: number }
+export interface ChecklistItem { name: string; passed: boolean; detail: string }
+export interface PlanResult { size: SizeResult; stop: StopResult; loss: LossStatus; checklist: ChecklistItem[]; ready: boolean; target_r: number | null; target_pnl: number | null }
+export interface StreakRow { loss: number; equity: number; drawdown_pct: number; recovery_needed_pct: number }
+export interface Expectancy { per_trade_r: number; trades: number; wins: number; losses: number; win_r_total: number; loss_r_total: number; net_r: number; approx_return_pct: number; compounded_return_pct: number; breakeven_win_rate: number }
+export interface ToolsResult { streak: StreakRow[]; streak_compare: StreakRow[]; recovery: { drawdown_pct: number; recovery_needed_pct: number }[]; expectancy: Expectancy }
+export interface PaperRisk { params: Record<string, number>; status: LossStatus }
+export interface AccountTrade {
+  entry_index: number; entry_ts: string; direction: string; zone: string; grade: string; entry: number; stop: number; target: number | null;
+  shares: number; capital: number; capped_by: string | null; one_r: number; outcome: string; result_r: number; pnl: number; equity_after: number; stop_moves: number;
+}
+export interface RStep { n: number; result_r: number; one_r: number; pnl: number; equity: number }
+export interface AccountResult { management: string; trades: AccountTrade[]; curve: RStep[]; net_r: number; win_rate: number | null; max_drawdown_pct: number; longest_losing_streak: number; open_trades: number }

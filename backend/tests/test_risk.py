@@ -1,0 +1,175 @@
+"""Risk management (video 20)."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.broker.paper import PaperBroker
+from app.core.models import Candle, OrderRequest, Quote, Side
+from app.data.base import MarketDataProvider
+from app.main import app
+from app.risk.rules import (RiskParams, check_stop, equity_in_r, expectancy, losing_streak, manage_trade, recovery_needed,
+                            size_position)
+
+client = TestClient(app)
+NOCAP = RiskParams(max_position_pct=100)
+
+
+# ---------- position size: the video's BTC example ----------
+
+def test_video_btc_example_formula():
+    # $10,000 account, 1% = $100. Entry 64,000, stop 63,200 → 0.125 BTC; tighter stop 63,600 → 0.25 BTC.
+    assert size_position(10_000, 64_000, 63_200, NOCAP).exact_size == 0.125
+    assert size_position(10_000, 64_000, 63_600, NOCAP).exact_size == 0.25
+
+
+def test_video_example_in_inr_whole_shares():
+    # Same numbers as an NSE stock: ₹10,00,000 account, 1% = ₹10,000 (1R), entry ₹6,400.
+    std = size_position(1_000_000, 6_400, 6_320, NOCAP)  # stop below sweep + buffer: ₹80 a share
+    assert (std.risk_amount, std.stop_distance, std.shares, std.actual_risk) == (10_000, 80, 125, 10_000)
+    assert std.capital_required == 800_000 and std.warnings == []
+    assert std.shares * (6_640 - 6_400) == 30_000  # target ₹6,640 = +3R
+    tight = size_position(1_000_000, 6_400, 6_360, NOCAP)  # tighter stop: ₹40 → double the shares, same ₹ risk
+    assert tight.shares_by_risk == 250
+    # 250 × ₹6,400 = ₹16 lakh: more than the account. Delivery has no leverage, so it is cut and risks less, never more.
+    assert tight.shares == 156 and tight.capped_by == "available cash" and tight.actual_risk <= 10_000
+    assert tight.warnings
+
+
+def test_size_rounds_down_and_respects_position_cap():
+    s = size_position(100_000, 101, 98, RiskParams(risk_pct=1, max_position_pct=100))  # 1000 / 3 = 333.3
+    assert s.shares == 333 and s.actual_risk <= s.risk_amount
+    capped = size_position(100_000, 101, 98, RiskParams(max_position_pct=25))  # 25% cap = ₹25,000 → 247 shares
+    assert capped.shares == 247 and capped.capped_by == "max position size" and capped.actual_risk_r < 1
+    assert size_position(100_000, 101, 98, NOCAP, available_cash=10_000).shares == 99
+
+
+def test_risk_pct_bounds():
+    with pytest.raises(ValueError):
+        RiskParams(risk_pct=5)
+
+
+# ---------- stop rules ----------
+
+def test_stop_from_structure_not_money():
+    ok = check_stop("bullish", 6_400, 6_320, invalidation=6_340, sweep_extreme=6_330)
+    assert ok.verdict == "ok" and ok.structural_stop == round(6_330 * 0.9995, 2)
+    inside = check_stop("bullish", 6_400, 6_335, invalidation=6_340, sweep_extreme=6_330)  # above the sweep wick
+    assert inside.verdict == "reject" and not next(c for c in inside.checks if c.name == "at_invalidation").passed
+    far = check_stop("bullish", 6_400, 6_100, invalidation=6_340, avg_range=60)  # a fixed ₹300 stop, 4 ranges past
+    assert far.verdict == "flag" and not next(c for c in far.checks if c.name == "not_fixed_distance").passed
+    tight = check_stop("bullish", 100, 99.9, invalidation=99.95, avg_range=2)
+    assert not next(c for c in tight.checks if c.name == "not_too_tight").passed
+    widened = check_stop("bullish", 6_400, 6_300, invalidation=6_340, previous_stop=6_320)
+    assert widened.verdict == "reject"
+    short = check_stop("bearish", 100, 103, invalidation=102.5)
+    assert short.verdict == "ok"
+
+
+# ---------- drawdown, recovery, expectancy, R ----------
+
+def test_losing_streak_and_recovery_match_the_video():
+    assert losing_streak(10, 1)[-1].drawdown_pct == pytest.approx(9.56, abs=0.01)  # "~9.5%"
+    assert losing_streak(10, 10)[-1].drawdown_pct == pytest.approx(65.13, abs=0.01)  # "~65%"
+    assert recovery_needed(50) == pytest.approx(100)
+    assert recovery_needed(65) == pytest.approx(185.7, abs=0.1)  # "nearly 186%"
+
+
+def test_expectancy_40pct_at_2r():
+    e = expectancy(40, 2, 1, 100, 1)
+    assert (e.win_r_total, e.loss_r_total, e.net_r, e.approx_return_pct) == (80, -60, 20, 20)
+    assert e.breakeven_win_rate == pytest.approx(33.33, abs=0.01)
+
+
+def test_one_r_recomputed_after_each_result():
+    steps = equity_in_r([-1, 2], 10_000, 1)
+    assert steps[0].one_r == 100 and steps[0].equity == 9_900
+    assert steps[1].one_r == 99 and steps[1].equity == 10_098  # "next 1% risk is $99"
+
+
+# ---------- trade management ----------
+
+T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
+def _bars(rows):
+    return [Candle(ts=T0 + timedelta(days=k), open=o, high=h, low=lo, close=c, volume=1000) for k, (o, h, lo, c) in enumerate(rows)]
+
+
+class _Sw:
+    def __init__(self, index, price, confirmed_index, kind="low"):
+        self.index, self.price, self.confirmed_index, self.kind = index, price, confirmed_index, kind
+
+
+def test_breakeven_and_trail_only_move_toward_profit():
+    # Entry 100, stop 98 (2 = 1R), target 106. Price reaches 102.5 (+1.25R), dips to 99.5, then falls to 97.
+    rows = [(100, 100, 100, 100), (100, 102.5, 99.8, 102), (102, 102.2, 100.6, 101), (101, 101.5, 99.5, 100), (100, 100, 97, 97)]
+    cs = _bars(rows)
+    fixed = manage_trade(cs, "bullish", 0, 100, 98, 106, p=RiskParams(management=0))
+    assert (fixed.outcome, fixed.result_r) == ("stopped", -1.0)
+    be = manage_trade(cs, "bullish", 0, 100, 98, 106, p=RiskParams(management=1))
+    assert (be.outcome, be.result_r) == ("breakeven", 0.0) and be.stop_path[-1][1] == 100
+    trail = manage_trade(cs, "bullish", 0, 100, 98, 106, [_Sw(2, 100.6, 3), _Sw(1, 97, 2)], RiskParams(management=2, stop_buffer_pct=0))
+    assert trail.outcome == "trailed" and trail.result_r == pytest.approx(0.3) and all(
+        b[1] >= a[1] for a, b in zip(trail.stop_path, trail.stop_path[1:]))  # the lower swing never lowers the stop
+
+
+# ---------- paper broker: R results and loss limits ----------
+
+class _Feed(MarketDataProvider):
+    def __init__(self):
+        self.px = 100.0
+
+    def history(self, symbol, interval="1d", bars=250):
+        return []
+
+    def quote(self, symbol):
+        return Quote(symbol=symbol, ltp=self.px, change=0, change_pct=0, ts=T0)
+
+
+def test_paper_broker_records_r_and_blocks_new_buys_at_the_daily_limit():
+    feed = _Feed()
+    now = [datetime(2026, 12, 15, 5, 0, tzinfo=timezone.utc)]  # Tuesday 10:30 IST
+    b = PaperBroker(feed, 1_000_000, clock=lambda: now[0])
+    for _ in range(3):  # three 1R losers: buy 100 at 100 with stop 98 → ₹200 risk; sell at 98
+        feed.px = 100
+        o = b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=100, stop_price=98))
+        assert o.status == "FILLED"
+        feed.px = 98
+        s = b.place_order(OrderRequest(symbol="X", side=Side.SELL, quantity=100))
+        assert "-1.00R" in s.message
+    st = b.risk_status()
+    assert st.day_r == -3 and st.blocked
+    feed.px = 100
+    assert b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=1, stop_price=98)).status == "REJECTED"
+    now[0] += timedelta(days=1)  # next day: day limit clears, week is at -3R of -6R
+    st = b.risk_status()
+    assert not st.blocked and st.week_r == -3
+    assert b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=1, stop_price=98)).status == "FILLED"
+
+
+def test_paper_stop_can_rise_never_widen_and_buy_stop_must_be_below():
+    feed = _Feed()
+    b = PaperBroker(feed, 1_000_000)
+    assert b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=10, stop_price=101)).status == "REJECTED"
+    b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=10, stop_price=95))
+    assert b.set_stop("X", 97).stop == 97
+    with pytest.raises(ValueError):
+        b.set_stop("X", 96)
+
+
+# ---------- API ----------
+
+def test_risk_api_plan_tools_account():
+    client.post("/api/paper/reset")
+    plan = client.post("/api/risk/plan", json={"entry": 6400, "stop": 6320, "target": 6640, "invalidation": 6330,
+                                               "equity": 1_000_000, "params": {"max_position_pct": 100}}).json()
+    assert plan["size"]["shares"] == 125 and plan["target_r"] == 3 and plan["ready"] and len(plan["checklist"]) == 5
+    bad = client.post("/api/risk/plan", json={"entry": 6400, "stop": 6390, "invalidation": 6330, "equity": 1_000_000}).json()
+    assert not bad["ready"] and bad["stop"]["verdict"] == "reject"
+    t = client.post("/api/risk/tools", json={}).json()
+    assert t["expectancy"]["net_r"] == 20 and len(t["streak_compare"]) == 10
+    acc = client.post("/api/risk/account", json={"symbol": "INFY", "interval": "1d", "risk": {"management": 2}}).json()
+    assert acc["management"] == "trail below swings" and all(x["shares"] >= 0 for x in acc["trades"])
+    assert {p["name"] for p in client.get("/api/risk/params").json()} >= {"risk_pct", "daily_limit_r", "weekly_limit_r"}
+    assert client.get("/api/paper/risk").json()["status"]["blocked"] is False

@@ -262,14 +262,14 @@ export function Check({ on, set, text }: { on: boolean; set: () => void; text: s
   return <label className="check"><input type="checkbox" checked={on} onChange={set} /> {text}</label>;
 }
 
-export function ParamGroup({ title, specs, values, set }: {
-  title: string; specs: ParamSpec[]; values: Record<string, number>; set: (v: Record<string, number>) => void;
+export function ParamGroup({ title, specs, values, set, labels = {} }: {
+  title: string; specs: ParamSpec[]; values: Record<string, number>; set: (v: Record<string, number>) => void; labels?: Record<string, string>;
 }) {
   return <>
     <h3>{title}</h3>
     {specs.map((s) => (
       <label key={s.name} title={s.description}>
-        <span>{pretty(s.name)} <span className="muted small">(default {s.name === "swing_length" && s.default === 0 ? "0 = by timeframe" : s.default})</span></span>
+        <span>{labels[s.name] ?? pretty(s.name)} <span className="muted small">(default {s.name === "swing_length" && s.default === 0 ? "0 = by timeframe" : s.default})</span></span>
         <input type="number" step={s.type === "int" ? 1 : 0.05} min={s.min ?? undefined} max={s.max ?? undefined}
           value={values[s.name] ?? s.default}
           onChange={(e) => {
