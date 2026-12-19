@@ -213,6 +213,11 @@ class RiskGate(Broker):
             ok = int(one_r * t.risk_factor // (ref - stop_fill))
             return (f"risk is cut to {t.risk_factor:g}x today ({'; '.join(t.risk_reasons)}): this risks {risk / one_r:.2f}R; "
                     f"size {ok:,} shares or fewer")
+        mf = self.params.mitigation_risk_factor
+        if plan.zone_kind == "mitigation" and mf < 1 and risk > one_r * mf * RISK_TOLERANCE:
+            ok = int(one_r * mf // (ref - req.stop_price))
+            return (f"a mitigation block (no sweep before the break) is lower confidence: risk at most {mf:g}R; this risks "
+                    f"{risk / one_r:.2f}R. Size {ok:,} shares or fewer")
         if risk > one_r * RISK_TOLERANCE:
             ok = int(one_r // (ref - stop_fill))
             return (f"risks ₹{risk:,.0f} = {risk / one_r:.2f}R, above 1R (₹{one_r:,.0f} = {self.params.risk_pct:g}% of equity); "
