@@ -84,6 +84,11 @@ class TradePlan(BaseModel):
     # best buy is below the open, and the stop must sit beyond the manipulation extreme.
     period_open: float | None = Field(None, gt=0)
     manipulation_low: float | None = Field(None, gt=0)
+    # Video 30 (OTE): the qualifying leg, wick to wick (origin = sweep extreme, extreme = the leg's high), and the entry
+    # method. With the leg, a buy must be in the 62-79% zone and the stop beyond the origin (not at 79%).
+    ote_origin: float | None = Field(None, gt=0)
+    ote_extreme: float | None = Field(None, gt=0)
+    entry_method: Literal["limit", "confirm"] | None = None
     # Video 28: the key-level break this trade is built on and its five-sign verdict (from the chart). A buy needs
     # a breakout of a high (on the retest) or a sweep of a low (after the CHoCH); mixed / developing = pass.
     break_side: Literal["up", "down"] | None = None

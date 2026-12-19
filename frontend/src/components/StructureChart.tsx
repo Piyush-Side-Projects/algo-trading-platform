@@ -52,6 +52,7 @@ export interface Layers {
   breaks: boolean; // video 28: key-level breaks labelled sweep / breakout / mixed, with retest and reversal entries
   breakers: boolean; // video 26: breaker / mitigation blocks (flipped order blocks)
   amd: boolean; // video 29: period open line, accumulation box, manipulation and AMD entries
+  ote: boolean; // video 30: OTE zone (62-79%, 70.5% line) of qualifying legs, entries with T1 and final target
 }
 
 export const FVG_STATUS_TEXT: Record<Fvg["status"], string> = {
@@ -543,6 +544,26 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
           z.push({ from: start, to: end, top: Math.max(p.entry, p.stop), bottom: Math.min(p.entry, p.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
           if (p.target !== null) z.push({ from: start, to: end, top: Math.max(p.entry, p.target), bottom: Math.min(p.entry, p.target), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)", label: `1:${p.rr?.toFixed(1)}${p.meets_rr ? " ✓" : ""}` });
           m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: "#facc15", size: 1, text: "AMD entry (D)" });
+        }
+      }
+    }
+    // Video 30: the 62-79% zone of the latest qualifying legs (last 4), 70.5% line, entry with T1 and final target.
+    if (layers.ote) {
+      const recent = data.ote.setups.filter((s) => s.state !== "against_bias").slice(-4);
+      for (const s of recent) {
+        const bull = s.direction === "bullish";
+        const last = s === recent[recent.length - 1];
+        const from = toTime(data.candles[s.end_index].ts);
+        const to = toTime(data.candles[Math.min(lastIdx, Math.max(s.end_index + 15, s.outcome_index ?? 0))].ts);
+        z.push({ from, to, top: s.zone[1], bottom: s.zone[0], fill: "rgba(56,189,248,.13)", border: "rgba(56,189,248,.6)", label: last ? `OTE 62–79% (${s.factor_count} conf.)` : undefined });
+        z.push({ from, to, top: s.levels["70.5"], bottom: s.levels["70.5"], fill: "transparent", border: "rgba(56,189,248,1)", label: last ? "70.5%" : undefined });
+        m.push({ time: toTime(data.candles[s.origin_index].ts), position: bull ? "belowBar" : "aboveBar", shape: "circle", color: "#38bdf8", size: 0.5, text: last ? "OTE origin" : "" });
+        if (s.state === "entry" && s.entry_index !== null && s.entry !== null) {
+          const start = toTime(data.candles[s.entry_index].ts), end = toTime(data.candles[s.outcome_index ?? Math.min(s.entry_index + 15, lastIdx)].ts);
+          const goal = s.final ?? s.t1;
+          z.push({ from: start, to: end, top: Math.max(s.entry, s.stop), bottom: Math.min(s.entry, s.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
+          z.push({ from: start, to: end, top: Math.max(s.entry, goal), bottom: Math.min(s.entry, goal), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)", label: `T1 ${s.r_t1?.toFixed(1)}R${s.r_final !== null ? ` · final ${s.r_final.toFixed(1)}R` : ""}` });
+          m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: "#38bdf8", size: 1, text: "OTE entry" });
         }
       }
     }

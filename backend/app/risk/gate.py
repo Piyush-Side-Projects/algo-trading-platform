@@ -202,6 +202,15 @@ class RiskGate(Broker):
         if self.params.amd_rule and plan.manipulation_low and req.stop_price >= plan.manipulation_low:
             return (f"the stop {req.stop_price:,.2f} is not below the manipulation low {plan.manipulation_low:,.2f}: "
                     "put it beyond the extreme with a small buffer")
+        if self.params.ote_rule and plan.ote_origin and plan.ote_extreme and plan.ote_extreme > plan.ote_origin:
+            o, x = plan.ote_origin, plan.ote_extreme
+            z = x - (x - o) * self.params.ote_zone_low_pct / 100
+            if ref > z:
+                return (f"price {ref:,.2f} is only {(x - ref) / (x - o) * 100:.0f}% into the leg {o:,.2f} → {x:,.2f}: the OTE zone starts at "
+                        f"{z:,.2f} ({self.params.ote_zone_low_pct:g}%). Wait for the pullback, don't chase a shallow one")
+            if req.stop_price >= o:
+                return (f"the stop {req.stop_price:,.2f} is inside the leg: put it beyond the origin {o:,.2f} (the sweep low), "
+                        "not at 79%, where a normal wick takes it out")
         if self.params.break_rule and plan.break_verdict:
             v, side = plan.break_verdict, plan.break_side
             if v == "mixed":

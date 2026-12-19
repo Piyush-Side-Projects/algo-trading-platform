@@ -505,6 +505,20 @@ The video reads accumulation → manipulation → distribution inside a gold day
 - **Risk gate** (`amd_rule`, on): with `period_open` on the plan, a buy above it is refused; with `manipulation_low`, the stop must be below it.
 - **Example**: the video's gold day (open 4,120, range 4,112–4,126, sweep 4,104, entry 4,117, stop 4,101, target 4,170 = 3.3R) next to an NSE stock's week on Daily candles with the same R: open ₹1,500, Mon–Tue range ₹1,480–1,515, Wednesday dip to ₹1,460, FVG entry ₹1,492.50, stop ₹1,452.50, target last week's high ₹1,625 = 3.3R, 250 shares (₹3.7 lakh).
 
+## Optimal Trade Entry (video 30)
+
+Code: `app/analysis/ote.py`, `ote` in `/api/analysis`, Chart analysis → "Optimal Trade Entry (OTE)", chart layer "OTE".
+
+- **Qualifying leg only**: a liquidity sweep at the origin, displacement (leg ≥ `displacement_ranges` 2 avg candle ranges and one candle body ≥ `body_ratio` 1 avg range) and a BOS / CHoCH in the same direction within `leg_max_candles` (10). All three, or no fib.
+- **Wick to wick**: from the sweep extreme to the leg's extreme (confirmed after `end_confirm` 2 candles without a new one). Levels 50 / 62 / **70.5** / 79 % (`zone_low_pct`, `sweet_spot_pct`, `zone_high_pct`).
+- **Bias filter** (`bias_filter` on): a leg against the higher-timeframe trend is drawn but not traded.
+- **Confluence in the zone** (each once, the zone itself not counted): FVG from the leg, valid order block, right side of the week / day open (video 29). Session timing is n/a on NSE swing charts. `min_factors` 2 = high probability, else "thin". In the confluence scorer OTE is a note only (no double counting).
+- **Entry** (`entry_confirm`): 0 = limit at 70.5% (default), 1 = first internal CHoCH / BOS after price enters the zone (stands in for the 4H confirmation on Daily). Must come within `entry_window` (15) candles.
+- **Stop** beyond the origin + `stop_buffer_pct` (0.1%), never at 79%. **T1** = the leg's extreme: close `partial_pct` (50%) and move the stop to breakeven (video 21). **Final** = next untaken liquidity pool beyond the leg; R for both, `min_rr` 2 on the final.
+- **Ignored**: a reversal from a pullback of `shallow_pct` (50%) or less that makes a new extreme (no chase); trading through the origin before the entry invalidates the leg.
+- **Risk gate** (`ote_rule`, on): with `ote_origin` / `ote_extreme` on the plan, a buy above the 62% level (`ote_zone_low_pct`) is refused, and the stop must be below the origin. Plans can also record `entry_method` (limit / confirm).
+- **Example**: the video's gold leg 4,104 → 4,140 (62% 4,118, 70.5% 4,115, 79% 4,112; entry 4,115, stop 4,101, T1 4,140 ≈ 1.8R, final 4,170 ≈ 3.9R) next to an NSE stock on Daily candles with the same R: leg ₹1,460 → ₹1,550, 70.5% ₹1,486.55, buy limit ₹1,487.50, stop ₹1,452.50, T1 ₹1,550 = 1.79R (half off, stop to breakeven), final last week's high ₹1,625 = 3.93R, 285 shares (₹4.2 lakh), whole trade +2.86R. A stop at 79% (₹1,478.90) would sit only ₹8.60 under the entry.
+
 ## Open design questions (for later)
 
 - Data source and storage (broker feed vs. vendor, tick vs. bar, database for history)

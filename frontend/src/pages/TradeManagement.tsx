@@ -18,6 +18,7 @@ export default function TradeManagement() {
     rangeLow: "" as number | "", rangeHigh: "" as number | "", inducement: "" as number | "", zoneKind: "",
     breakSide: "" as "" | "up" | "down", breakVerdict: "" as "" | "sweep" | "breakout" | "mixed" | "developing",
     periodOpen: "" as number | "", manipLow: "" as number | "",
+    oteOrigin: "" as number | "", oteExtreme: "" as number | "", entryMethod: "" as "" | "limit" | "confirm",
   });
   const [plans, setPlans] = useState<TradePlan[]>([]);
   const [amendFor, setAmendFor] = useState<Record<string, { stop: string; tf: string; bos: boolean }>>({});
@@ -46,6 +47,7 @@ export default function TradeManagement() {
         inducement_level: f.inducement === "" ? null : f.inducement, zone_kind: f.zoneKind || null,
         break_side: f.breakSide || null, break_verdict: f.breakVerdict || null,
         period_open: f.periodOpen === "" ? null : f.periodOpen, manipulation_low: f.manipLow === "" ? null : f.manipLow,
+        ote_origin: f.oteOrigin === "" ? null : f.oteOrigin, ote_extreme: f.oteExtreme === "" ? null : f.oteExtreme, entry_method: f.entryMethod || null,
         targets: [{ price: f.t1, close_pct: f.t1pct, label: "T1" }, { price: f.t2, close_pct: 100, label: "T2" }],
         rules: { timeframe: f.timeframe, stop_mode: f.mode, breakeven_level: f.beLevel === "" ? null : f.beLevel, exit_zone_close: f.zone === "" ? null : f.zone,
           exit_on_opposing_choch: f.choch, news_dates: news, time_stop_candles: f.timeStop, time_stop_progress_r: f.progress },
@@ -110,6 +112,18 @@ export default function TradeManagement() {
           <label>Week / day open{n("periodOpen", 0.05, true)}</label><label>Manipulation low{n("manipLow", 0.05, true)}</label>
         </div>
         {f.periodOpen !== "" && <p className={`small ${f.entry < f.periodOpen ? "up" : "down"}`}>{f.entry < f.periodOpen ? "Entry below the open: in the manipulation zone." : "Entry above the open: the gate will refuse the buy."}{f.manipLow !== "" && f.stop >= f.manipLow ? " The stop must be below the manipulation low." : ""}</p>}
+        <div className="row wrap" title="Video 30 (OTE): the qualifying leg wick to wick (Chart analysis → OTE). The gate refuses a buy above its 62% level, or a stop that isn't beyond the origin.">
+          <label>OTE leg origin (sweep low){n("oteOrigin", 0.05, true)}</label><label>OTE leg high{n("oteExtreme", 0.05, true)}</label>
+          <label>Entry method
+            <select value={f.entryMethod} onChange={(e) => setF({ ...f, entryMethod: e.target.value as typeof f.entryMethod })}>
+              <option value="">(none)</option><option value="limit">Limit at 70.5%</option><option value="confirm">CHoCH inside the zone</option>
+            </select></label>
+        </div>
+        {f.oteOrigin !== "" && f.oteExtreme !== "" && f.oteExtreme > f.oteOrigin && (() => {
+          const span = f.oteExtreme - f.oteOrigin, z62 = f.oteExtreme - span * 0.62, z705 = f.oteExtreme - span * 0.705, z79 = f.oteExtreme - span * 0.79;
+          const bad = f.entry > z62 ? "Entry above the 62% level: the gate will refuse the buy (chasing)." : f.stop >= f.oteOrigin ? "The stop must be below the origin, not inside the leg." : "";
+          return <p className={`small ${bad ? "down" : "up"}`}>Zone {money(z79)}–{money(z62)}, 70.5% = {money(z705)}. {bad || `Entry at ${((f.oteExtreme - f.entry) / span * 100).toFixed(0)}% of the leg, stop beyond the origin.`}</p>;
+        })()}
         {f.rangeLow !== "" && f.rangeHigh !== "" && f.rangeHigh > f.rangeLow && (() => {
           const pos = ((f.entry - f.rangeLow) / (f.rangeHigh - f.rangeLow)) * 100;
           return <p className={`small ${pos < 50 ? "up" : "down"}`}>Entry at {pos.toFixed(0)}% of the range: {pos < 50 ? "discount" : pos > 50 ? "premium (the gate will refuse the buy)" : "equilibrium"}. 50% = {money((f.rangeLow + f.rangeHigh) / 2)}.</p>;

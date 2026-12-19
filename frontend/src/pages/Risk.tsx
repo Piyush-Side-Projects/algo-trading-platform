@@ -157,7 +157,7 @@ export default function Risk() {
         </section>
 
         {loc && <section className="card">
-          <h2>Location and R <span className="muted small">(videos 24 to 29: each example shown as the video told it, then on an NSE stock with the same R)</span></h2>
+          <h2>Location and R <span className="muted small">(videos 24 to 30: each example shown as the video told it, then on an NSE stock with the same R)</span></h2>
           <Original o={loc.comparison.original} />
           <p className="small"><b>NSE version</b>: {loc.comparison.market}</p>
           <ol className="checklist small">{loc.comparison.steps.map((t) => <li key={t}>{t}</li>)}</ol>
@@ -250,6 +250,28 @@ export default function Risk() {
                 <Stat k="If stopped" v={`-1R (${rupees(loc.amd.nse.risk_rupees)})`} cls="down" />
               </div>
               <p className="small muted">{loc.amd.candle.read}</p>
+            </div>
+          </div>
+          <h3>Optimal Trade Entry (video 30)</h3>
+          <div className="grid two">
+            <div>
+              <p className="small muted"><b>Video's original</b>: {loc.ote.original.market}</p>
+              <ol className="checklist small">{loc.ote.original.story.map((t) => <li key={t}>{t}</li>)}</ol>
+              <p className="small">Entry {loc.ote.original.entry.toLocaleString("en-IN")} · stop {loc.ote.original.stop.toLocaleString("en-IN")} · T1 {loc.ote.original.t1.toLocaleString("en-IN")} = <b>{loc.ote.original.r_t1}R</b> · final {loc.ote.original.final.toLocaleString("en-IN")} = <b>{loc.ote.original.r_final}R</b></p>
+            </div>
+            <div>
+              <p className="small"><b>NSE version</b>: {loc.ote.nse.market}, same R</p>
+              <p className="small muted">{loc.ote.nse.why_changed}</p>
+              <ol className="checklist small">{loc.ote.nse.steps.map((t) => <li key={t}>{t}</li>)}</ol>
+              <div className="stats">
+                <Stat k="Entry / stop" v={`₹${money(loc.ote.nse.entry)} / ₹${money(loc.ote.nse.stop)}`} />
+                <Stat k="Shares for 1R" v={`${loc.ote.nse.shares} (${rupees(loc.ote.nse.position)})`} />
+                <Stat k="Half at T1" v={`+${loc.ote.nse.r_t1}R on half (${rupees(loc.ote.nse.t1_rupees)})`} cls="up" />
+                <Stat k="Half at final" v={`+${loc.ote.nse.r_final}R on half (${rupees(loc.ote.nse.final_rupees)})`} cls="up" />
+                <Stat k="Whole trade" v={`+${loc.ote.nse.both_r}R`} cls="up" />
+                <Stat k="If stopped" v={`-1R (${rupees(loc.ote.nse.risk_rupees)})`} cls="down" />
+              </div>
+              <p className="small muted">{loc.ote.stop_at_79.note}</p>
             </div>
           </div>
         </section>}
