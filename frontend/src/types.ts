@@ -59,7 +59,15 @@ export interface Alignment { index: number; ts: string; direction: Direction; no
 export interface AnalysisResult {
   symbol: string; interval: string; candles: Candle[]; candle_analysis: CandleAnalysis[];
   external: StructureResult; internal: StructureResult; realignments: Alignment[];
-  htf_interval: string | null; htf_trend: Trend | null; liquidity: LiquidityResult;
+  htf_interval: string | null; htf_trend: Trend | null; liquidity: LiquidityResult; order_blocks: OrderBlock[];
+}
+export interface OrderBlock {
+  id: number; direction: Direction; index: number; ts: string; high: number; low: number; displacement_end: number;
+  known_index: number; displacement: number; checks: QualityCheck[]; criteria_met: number; valid: boolean; location: string[];
+  fvg: [number, number] | null; status: "untouched" | "mitigating" | "held" | "invalidated"; touch_index: number | null;
+  reaction: "wick_close_away" | "engulfing" | "slow" | null; reaction_index: number | null; invalidated_index: number | null;
+  htf_trend: Trend | null; htf_alignment: "aligned" | "against" | "htf_ranging" | null;
+  interpretation: QualityCheck[]; interpretation_score: number | null;
 }
 export type PoolSide = "buy_side" | "sell_side";
 export interface Pool {
@@ -74,4 +82,4 @@ export interface Sweep {
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[] }

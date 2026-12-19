@@ -26,7 +26,7 @@ export const api = {
   positions: () => req<Position[]>("/paper/positions"),
   funds: () => req<Funds>("/paper/funds"),
   analysisParams: () => req<AnalysisParamSpecs>("/analysis/params"),
-  analysis: (body: { symbol: string; interval: string; bars: number; candle: Record<string, number>; structure: Record<string, number>; choch: Record<string, number>; bos: Record<string, number>; liquidity: Record<string, number>; htf: string }) =>
+  analysis: (body: { symbol: string; interval: string; bars: number; candle: Record<string, number>; structure: Record<string, number>; choch: Record<string, number>; bos: Record<string, number>; liquidity: Record<string, number>; order_blocks: Record<string, number>; htf: string }) =>
     req<AnalysisResult>("/analysis", { method: "POST", body: JSON.stringify(body) }),
   reset: () => req<{ status: string }>("/paper/reset", { method: "POST" }),
 };

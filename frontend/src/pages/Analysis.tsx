@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import StructureChart, { CONFIRMATION_TEXT, PATTERN_INFO, RETEST_TEXT, STRENGTH_TEXT, poolName, visibleSwings, type Layers } from "../components/StructureChart";
+import StructureChart, { CONFIRMATION_TEXT, OB_STATUS_TEXT, PATTERN_INFO, RETEST_TEXT, STRENGTH_TEXT, poolName, visibleSwings, type Layers } from "../components/StructureChart";
 import { day, money } from "../format";
-import type { AnalysisParamSpecs, AnalysisResult, ParamSpec, Pattern, Quote, StructureEvent, StructureResult, SwingLevel, Trend } from "../types";
+import type { AnalysisParamSpecs, AnalysisResult, OrderBlock, ParamSpec, Pattern, Quote, StructureEvent, StructureResult, SwingLevel, Trend } from "../types";
 
 const INTERVALS = ["5m", "15m", "1h", "1d"];
 const PATTERNS = Object.keys(PATTERN_INFO) as Pattern[];
@@ -18,10 +18,14 @@ const DEFAULT_LAYERS: Layers = {
   takenPools: false,
   sweeps: true,
   roundNumbers: true,
+  orderBlocks: true,
+  obCandidates: false,
+  usedOrderBlocks: false,
 };
 const CHECK_NAMES: Record<string, string> = {
   break_candle: "Break candle", volume: "Volume", trend_maturity: "Trend maturity", held_beyond: "Held beyond",
   clean_pullback: "Clean pullback",
+  displacement: "Displacement + volume", imbalance: "Imbalance (FVG)", location: "Location", structure: "Structure", reaction: "Reaction",
 };
 const ALIGN_TEXT = { aligned: "with HTF", against: "against HTF", htf_ranging: "HTF ranging" } as const;
 
@@ -46,6 +50,7 @@ export default function Analysis() {
   const [chochP, setChochP] = useState<Record<string, number>>({});
   const [bosP, setBosP] = useState<Record<string, number>>({});
   const [liqP, setLiqP] = useState<Record<string, number>>({});
+  const [obP, setObP] = useState<Record<string, number>>({});
   const [htf, setHtf] = useState("auto");
   const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
   const [data, setData] = useState<AnalysisResult | null>(null);
@@ -56,7 +61,7 @@ export default function Analysis() {
 
   useEffect(() => {
     api.watchlist().then((q) => { setQuotes(q); if (q.length) setSymbol(q[0].symbol); }).catch((e) => setError(e.message));
-    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); })
+    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); })
       .catch((e) => setError(e.message));
   }, []);
 
@@ -64,12 +69,12 @@ export default function Analysis() {
   useEffect(() => {
     if (!symbol || !specs) return;
     const t = setTimeout(() => {
-      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, htf })
+      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, htf })
         .then((d) => { setData(d); setError(""); setPinned(null); })
         .catch((e) => setError(e.message));
     }, 250);
     return () => clearTimeout(t);
-  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, htf, specs]);
+  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, htf, specs]);
 
   const shown = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
   const onScreen = data && range
@@ -112,6 +117,9 @@ export default function Analysis() {
         <Check on={layers.takenPools} set={() => toggle("takenPools")} text="Pools already taken" />
         <Check on={layers.sweeps} set={() => toggle("sweeps")} text="Liquidity sweeps" />
         <Check on={layers.roundNumbers} set={() => toggle("roundNumbers")} text="Round numbers" />
+        <Check on={layers.orderBlocks} set={() => toggle("orderBlocks")} text="Order blocks (valid)" />
+        <Check on={layers.obCandidates} set={() => toggle("obCandidates")} text="Order block candidates (fewer criteria)" />
+        <Check on={layers.usedOrderBlocks} set={() => toggle("usedOrderBlocks")} text="Invalidated order blocks" />
         <Check on={layers.internalSwings} set={() => toggle("internalSwings")} text="Internal swings" />
         <Check on={layers.internalEvents} set={() => toggle("internalEvents")} text="Internal BOS / CHoCH" />
         <Check on={layers.realignments} set={() => toggle("realignments")} text="Internal realigns with external" />
@@ -127,11 +135,12 @@ export default function Analysis() {
 
         {specs && <>
           <ParamGroup title="Market structure" specs={specs.structure} values={structP} set={setStructP} />
+          <ParamGroup title="Order blocks (video 12)" specs={specs.order_blocks} values={obP} set={setObP} />
           <ParamGroup title="Liquidity (video 11)" specs={specs.liquidity} values={liqP} set={setLiqP} />
           <ParamGroup title="BOS quality (video 10, plus the shared CHoCH settings below)" specs={specs.bos} values={bosP} set={setBosP} />
           <ParamGroup title="CHoCH quality (video 9; lookback, body, beyond, volume and retest also apply to BOS)" specs={specs.choch} values={chochP} set={setChochP} />
           <ParamGroup title="Candle thresholds" specs={specs.candle} values={candleP} set={setCandleP} />
-          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setHtf("auto"); }}>Reset to defaults</button>
+          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setHtf("auto"); }}>Reset to defaults</button>
         </>}
       </section>
 
@@ -157,6 +166,7 @@ export default function Analysis() {
             <LastChoch s={data.external} />
             <LastBos s={data.external} />
             <NearestLiquidity data={data} />
+            <ActiveOrderBlocks data={data} />
             {tooMany && (
               <p className="hint">
                 {onScreen} swing points on screen. Video 8: more than 5 or 6 on a Daily screen is structural fog. Show
@@ -171,6 +181,7 @@ export default function Analysis() {
               <b style={{ color: "#f59e0b" }}>CHoCH n</b> close through the last HL/LH against the trend; n = its place in the reversal count once it has held, ✓ = confirmed reversal ·
               {" "}CHoCH quality: strong / weak / sweep (snapped back) / … (waiting) · Retest, Confirmed, Reclaimed = two-step check ·
               {" "}Liquidity: BSL above swing highs, SSL below swing lows, EQH/EQL ×n equal highs/lows (thicker), sweep ✓ held / ✗ broke through ·
+              {" "}Order blocks: green/red boxes from the OB candle's high to low, OB± n/3 = criteria met (ob? = candidate), OB held n/3 = Location + Structure + Reaction ·
               {" "}Swings: hh minor · HH intermediate · HH★ major (bigger dot = more candles held) ·
               {" "}M marubozu · D doji · H hammer · IH inverted hammer · E engulfing. Hover a candle for its checklist, click to pin it.
             </p>
@@ -225,6 +236,7 @@ function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pin
   const swings = data.external.swings.filter((w) => w.index === i);
   const chochs = data.external.events.filter((e) => e.index === i);
   const sweeps = data.liquidity.sweeps.filter((s) => s.index === i);
+  const obs = data.order_blocks.filter((o) => o.index === i || o.touch_index === i || o.reaction_index === i);
   return (
     <section className="card">
       <div className="row spread">
@@ -247,6 +259,7 @@ function CandlePanel({ data, i, pinned }: { data: AnalysisResult; i: number; pin
         </p>
       ))}
       {chochs.map((e) => <ChochDetail key={e.direction} e={e} />)}
+      {obs.map((o) => <ObDetail key={o.id} o={o} />)}
       {sweeps.map((s) => (
         <p key={s.pool_id} className="swinginfo">
           <span className={`badge ${s.direction === "bullish" ? "up" : "down"}`}>Liquidity sweep{s.touches > 1 ? ` (${s.touches} equal touches)` : ""}</span>{" "}
@@ -358,5 +371,45 @@ function NearestLiquidity({ data }: { data: AnalysisResult }) {
       {" "}(round step ₹{data.liquidity.round_step.toLocaleString("en-IN")}).
       {sw && <> Last sweep {day(sw.ts)}: {sw.side === "buy_side" ? "buy-side" : "sell-side"} at {money(sw.level)}, {sw.status === "held" ? "held" : sw.status === "broke_through" ? "broke through" : "pending"}.</>}
     </p>
+  );
+}
+
+function ActiveOrderBlocks({ data }: { data: AnalysisResult }) {
+  const live = data.order_blocks.filter((o) => o.valid && o.status !== "invalidated");
+  if (!live.length) return <p className="muted small spacing">No valid order block is live right now.</p>;
+  const last = data.candles.at(-1)!.close;
+  const near = [...live].sort((a, b) => Math.abs((a.high + a.low) / 2 - last) - Math.abs((b.high + b.low) / 2 - last))[0];
+  return (
+    <p className="muted small spacing">
+      {live.length} valid order block{live.length > 1 ? "s" : ""} live. Nearest: <b className={near.direction === "bullish" ? "up" : "down"}>
+        {near.direction} OB {money(near.low)}–{money(near.high)}</b> ({day(near.ts)}), {OB_STATUS_TEXT[near.status]}
+      {near.htf_alignment && near.htf_alignment !== "htf_ranging" && <>, {near.htf_alignment === "aligned" ? "with" : "against"} the higher timeframe</>}.
+    </p>
+  );
+}
+
+function ObDetail({ o }: { o: OrderBlock }) {
+  const reaction = { wick_close_away: "wick in, close away", engulfing: "engulfing", slow: "closed away later" } as const;
+  return (
+    <div className="swinginfo">
+      <p>
+        <span className={`badge ${o.direction === "bullish" ? "up" : "down"}`}>
+          {o.valid ? "" : "Candidate "}{o.direction} order block {money(o.low)}–{money(o.high)} · {o.criteria_met}/3 criteria
+        </span>{" "}
+        {OB_STATUS_TEXT[o.status]}{o.reaction && ` (${reaction[o.reaction]})`}
+        {o.htf_alignment && ` · ${o.htf_alignment === "aligned" ? "with HTF" : o.htf_alignment === "against" ? "against HTF" : "HTF ranging"}`}
+      </p>
+      <ul className="checklist">
+        {o.checks.map((k) => <li key={k.name}>{k.passed ? "✓" : "✗"} <b>{CHECK_NAMES[k.name] ?? k.name}</b>: {k.detail}</li>)}
+      </ul>
+      {o.interpretation.length > 0 && <>
+        <p className="muted small">On the return to the zone (Location + Structure + Reaction = {o.interpretation_score}/3):</p>
+        <ul className="checklist">
+          {o.interpretation.map((k) => (
+            <li key={k.name}>{k.passed === null ? "…" : k.passed ? "✓" : "✗"} <b>{CHECK_NAMES[k.name] ?? k.name}</b>: {k.detail}</li>
+          ))}
+        </ul>
+      </>}
+    </div>
   );
 }

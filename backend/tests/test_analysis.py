@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.analysis.candles import CandleParams, Pattern, analyze_candles
 from app.analysis.liquidity import LiquidityParams, analyze_liquidity, auto_round_step, round_levels
+from app.analysis.orderblocks import OrderBlockParams, analyze_order_blocks
 from app.analysis.resample import weekly
 from app.analysis.structure import (BosParams, ChochParams, StructureParams, annotate_htf, analyze_structure, find_swings, internal_realignments, significance,
                                     spacing)
@@ -466,3 +467,78 @@ def test_analysis_api_liquidity():
     assert all(p["side"] in {"buy_side", "sell_side"} for p in liq["pools"])
     specs = client.get("/api/analysis/params").json()
     assert {p["name"] for p in specs["liquidity"]} >= {"equal_tolerance_pct", "sweep_wick_pct", "round_step"}
+
+
+# ---------- order blocks (video 12) ----------
+
+def ob_candles(touch=None, after=None, leg_volume=3000):
+    """Flat base, a bearish OB candle (index 10, zone 99.2-100.8), a two-candle bullish
+    displacement leaving a gap, a drift higher, then an optional return to the zone."""
+    cs = [C(i, 100, 100.5, 99.5, 100.2) for i in range(10)]
+    cs.append(C(10, 100.5, 100.8, 99.2, 99.5))  # OB: last bearish candle
+    cs.append(C(11, 99.5, 101.7, 99.4, 101.5))  # displacement 1
+    cs.append(C(12, 101.5, 103.7, 101.3, 103.5))  # displacement 2 (low 101.3 > OB high 100.8: FVG)
+    cs[11] = cs[11].model_copy(update={"volume": leg_volume})
+    cs[12] = cs[12].model_copy(update={"volume": leg_volume})
+    cs += [C(13 + k, 103.5 - k * 0.5, 104 - k * 0.5, 102.8 - k * 0.5, 103 - k * 0.5) for k in range(3)]
+    if touch:
+        cs.append(C(len(cs), *touch))
+    for a in after or []:
+        cs.append(C(len(cs), *a))
+    return cs
+
+
+def run_ob(cs, **kw):
+    return analyze_order_blocks(cs, find_swings(cs, 2), [], [], ["ranging"] * len(cs), OrderBlockParams(**kw))
+
+
+def test_bullish_order_block_detected_and_valid():
+    obs = run_ob(ob_candles())
+    ob = next(o for o in obs if o.index == 10)
+    assert ob.direction == "bullish" and (ob.low, ob.high) == (99.2, 100.8)
+    assert ob.known_index == 12 and ob.displacement_end == 12
+    assert {c.name: c.passed for c in ob.checks} == {"displacement": True, "imbalance": True, "location": True}
+    assert ob.valid and ob.fvg == (100.8, 101.3) and "at a prior swing low" in ob.location
+    assert ob.status == "untouched"
+
+
+def test_order_block_needs_displacement_and_volume():
+    assert not any(o.index == 10 for o in run_ob(ob_candles(), displacement_ratio=10))
+    weak = next(o for o in run_ob(ob_candles(leg_volume=1000)) if o.index == 10)
+    assert weak.criteria_met == 2 and not weak.valid
+    assert next(o for o in run_ob(ob_candles(leg_volume=1000), min_criteria=2) if o.index == 10).valid
+
+
+def test_mitigation_held_with_wick_and_close_away():
+    ob = next(o for o in run_ob(ob_candles(touch=(101.8, 102, 100.4, 101.6))) if o.index == 10)
+    assert ob.status == "held" and ob.reaction == "wick_close_away" and ob.touch_index == 16
+    assert {c.name: c.passed for c in ob.interpretation} == {"location": True, "structure": False, "reaction": True}
+    assert ob.interpretation_score == 2  # chart trend is ranging, so structure doesn't agree
+
+
+def test_mitigation_slow_and_invalidated():
+    slow = next(o for o in run_ob(ob_candles(touch=(101.8, 102, 100.2, 100.6), after=[(100.6, 101.5, 100.5, 101.3)]))
+                if o.index == 10)
+    assert slow.status == "held" and slow.reaction == "slow" and slow.reaction_index == 17
+    dead = next(o for o in run_ob(ob_candles(touch=(101.8, 102, 98.5, 98.9))) if o.index == 10)
+    assert dead.status == "invalidated" and dead.invalidated_index == 16
+    # a wick below the low that closes back inside is not an invalidation
+    wick = next(o for o in run_ob(ob_candles(touch=(101.8, 102, 98.8, 99.6))) if o.index == 10)
+    assert wick.status == "mitigating"
+
+
+def test_order_block_htf_alignment():
+    cs = ob_candles(touch=(101.8, 102, 100.4, 101.6))
+    obs = analyze_order_blocks(cs, find_swings(cs, 2), [], [], ["ranging"] * len(cs), OrderBlockParams(),
+                               htf_trend_at=lambda ts: "bullish")
+    ob = next(o for o in obs if o.index == 10)
+    assert ob.htf_alignment == "aligned" and ob.interpretation_score == 3
+
+
+def test_analysis_api_order_blocks():
+    r = client.post("/api/analysis", json={"symbol": "RELIANCE", "order_blocks": {"min_criteria": 2}}).json()
+    for ob in r["order_blocks"]:
+        assert ob["low"] <= ob["high"] and ob["known_index"] > ob["index"]
+        assert ob["valid"] == (ob["criteria_met"] >= 2)
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["order_blocks"]} >= {"displacement_ratio", "volume_ratio", "min_criteria"}

@@ -47,7 +47,7 @@ backend/app/
   strategies/          Strategy interface, registry, indicators, sample strategies
   risk/                position sizing rules
   broker/              Broker interface + in-memory PaperBroker
-  analysis/            candle analyzer (candles.py), market structure engine (structure.py), liquidity (liquidity.py)
+  analysis/            candle analyzer (candles.py), market structure engine (structure.py), liquidity (liquidity.py), order blocks (orderblocks.py)
   backtest/engine.py   bar-by-bar backtester (long-only, single symbol)
   api/                 FastAPI routes + dependency wiring
 ```
@@ -100,6 +100,31 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | CHoCH | A candle close through the most recent swing against the trend (last higher low in an uptrend, last lower high in a downtrend). |
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
+
+### Order blocks (video 12)
+
+Code: `app/analysis/orderblocks.py`.
+
+- **Order block**: the last opposite candle before a sharp displacement (last bearish candle before an up-move = bullish OB, and the mirror). The zone is that candle's full high to low. A candle only counts as an OB if the displacement is large: up to `max_displacement_candles` (3) consecutive candles in the move's direction that carry price at least `displacement_ratio` (1.5) average ranges beyond the OB candle. The OB is known once that leg has closed.
+- **Validity: three criteria**, all three needed by default (`min_criteria` 3). With fewer it is shown as a dimmed "ob?" candidate.
+  1. Displacement with expanding volume: the leg's average volume is at least `volume_ratio` (1.2) times the 10-candle average.
+  2. Imbalance: the move leaves a simple 3-candle fair value gap (for bullish, the high of the candle before is below the low of the candle after). **This is a placeholder** until the FVG video is built.
+  3. Structural location: the move caused a BOS within `bos_window` (5) candles, or the OB sits within `location_tolerance` (0.5) average ranges of a prior swing low/high, or it comes within `sweep_window` (3) candles after a liquidity sweep in the same direction.
+- **Mitigation**: the first return into the zone. Reaction on that candle: wick into the zone and close beyond the near edge (**wick in, close away**), or an **engulfing** candle, means held. Closing away only on a later candle is held but **slow** (not a clean rejection).
+- **Invalidation**: a close through the far edge (below a bullish OB's low, above a bearish OB's high). A wick through it is not enough.
+- **Location + Structure + Reaction**, scored at the return: location = criterion 3; structure = the OB's direction matches the higher-timeframe trend (the chart's own trend if HTF is off); reaction = a clean reaction on the touch candle. Shown as "OB held n/3".
+- Each OB also carries the HTF alignment flag (with, against, or HTF ranging) at the touch, or as of now if untouched.
+
+| Setting | Default |
+| --- | --- |
+| `lookback` | 10 candles for average range and volume |
+| `max_displacement_candles` | 3 |
+| `displacement_ratio` | 1.5 average ranges |
+| `volume_ratio` | 1.2x average volume |
+| `bos_window` | 5 candles |
+| `location_tolerance` | 0.5 average ranges |
+| `sweep_window` | 3 candles |
+| `min_criteria` | 3 of 3 |
 
 ### Liquidity pools and sweeps (video 11)
 

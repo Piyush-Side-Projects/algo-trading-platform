@@ -5,7 +5,8 @@ import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
-import type { AnalysisResult, BosRetest, Pool, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
+import { ZonesPrimitive, type Zone } from "./zones";
+import type { AnalysisResult, BosRetest, OrderBlock, Pool, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
 
 export interface Layers {
   externalSwings: boolean;
@@ -22,7 +23,15 @@ export interface Layers {
   takenPools: boolean; // pools already swept, tapped or broken
   sweeps: boolean;
   roundNumbers: boolean;
+  orderBlocks: boolean; // valid OBs
+  obCandidates: boolean; // OBs meeting fewer criteria than required
+  usedOrderBlocks: boolean; // OBs already invalidated
 }
+
+export const OB_STATUS_TEXT: Record<OrderBlock["status"], string> = {
+  untouched: "untouched", mitigating: "price in the zone", held: "mitigated and held", invalidated: "invalidated",
+};
+const obLabel = (o: OrderBlock) => `${o.valid ? "OB" : "ob?"}${o.direction === "bullish" ? "+" : "−"} ${o.criteria_met}/3`;
 
 const BSL = "#f472b6", SSL = "#22d3ee";
 export const poolName = (p: Pool) =>
@@ -117,6 +126,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
   const markers = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const lines = useRef<ISeriesApi<"Line">[]>([]);
   const priceLines = useRef<IPriceLine[]>([]);
+  const zones = useRef<ZonesPrimitive | null>(null);
   const indexByTime = useRef(new Map<number, number>());
   const handlers = useRef({ onHover, onSelect, onVisibleRange });
   handlers.current = { onHover, onSelect, onVisibleRange };
@@ -137,6 +147,8 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     volume.current = c.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
     c.priceScale("vol").applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
     markers.current = createSeriesMarkers(candles.current, []);
+    zones.current = new ZonesPrimitive();
+    candles.current.attachPrimitive(zones.current);
     const idx = (t: Time | undefined) => (t === undefined ? null : indexByTime.current.get(t as number) ?? null);
     c.subscribeCrosshairMove((p) => handlers.current.onHover(idx(p.time)));
     c.subscribeClick((p) => { const i = idx(p.time); if (i !== null) handlers.current.onSelect(i); });
@@ -223,8 +235,6 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     if (selected !== null && data.candles[selected]) {
       m.push({ time: toTime(data.candles[selected].ts), position: "aboveBar", shape: "arrowDown", color: "#ffffff", size: 0.8 });
     }
-    m.sort((a, b) => (a.time as number) - (b.time as number));
-    markers.current!.setMarkers(m);
 
     const addLines = (s: StructureResult, internal: boolean) => {
       for (const e of s.events) {
@@ -251,6 +261,32 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
       l.setData([{ time: toTime(data.candles[p.swing_indexes[0]].ts), value: p.level }, { time: toTime(end), value: p.level }]);
       lines.current.push(l);
     }
+    const z: Zone[] = [];
+    for (const o of data.order_blocks) {
+      if (o.valid ? !layers.orderBlocks : !layers.obCandidates) continue;
+      if (o.status === "invalidated" && !layers.usedOrderBlocks) continue;
+      const endIdx = o.status === "invalidated" ? o.invalidated_index! : data.candles.length - 1;
+      const bull = o.direction === "bullish";
+      const alpha = o.valid ? 0.18 : 0.07;
+      z.push({
+        from: toTime(o.ts), to: toTime(data.candles[endIdx].ts), top: o.high, bottom: o.low,
+        fill: bull ? `rgba(34,197,94,${alpha})` : `rgba(239,68,68,${alpha})`,
+        border: o.status === "invalidated" ? "rgba(139,149,167,.6)" : bull ? "rgba(34,197,94,.7)" : "rgba(239,68,68,.7)",
+        label: obLabel(o),
+      });
+      if (o.touch_index !== null && data.candles[o.touch_index]) {
+        const held = o.status === "held", dead = o.status === "invalidated";
+        const at = dead ? o.invalidated_index! : held ? o.reaction_index! : o.touch_index;
+        m.push({
+          time: toTime(data.candles[at].ts), position: bull ? "belowBar" : "aboveBar", shape: "circle",
+          color: dead ? MUTED : held ? (bull ? UP : DOWN) : AMBER, size: 0.6,
+          text: dead ? "OB broken" : held ? `OB held ${o.interpretation_score ?? ""}/3` : "In OB",
+        });
+      }
+    }
+    m.sort((a, b) => (a.time as number) - (b.time as number));
+    markers.current!.setMarkers(m);
+    zones.current!.setZones(z);
     if (layers.roundNumbers) {
       for (const r of data.liquidity.round_levels) {
         priceLines.current.push(candles.current!.createPriceLine({

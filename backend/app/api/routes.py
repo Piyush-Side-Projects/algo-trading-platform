@@ -6,8 +6,9 @@ from pydantic import BaseModel, Field
 from app.analysis import (CandleAnalysis, CandleParams, StructureParams, StructureResult,
                           analyze_candles, analyze_structure, internal_realignments)
 from app.analysis.liquidity import LiquidityParams, LiquidityResult, analyze_liquidity
+from app.analysis.orderblocks import OrderBlock, OrderBlockParams, analyze_order_blocks
 from app.analysis.resample import HTF_FOR, htf_candles
-from app.analysis.structure import Alignment, BosParams, ChochParams, annotate_htf
+from app.analysis.structure import Alignment, BosParams, ChochParams, annotate_htf, htf_lookup
 from app.api import deps
 from app.backtest.engine import BacktestResult, run_backtest
 from app.broker import Broker
@@ -123,12 +124,14 @@ class AnalysisParams(BaseModel):
     choch: list[ParamSpec]
     bos: list[ParamSpec]
     liquidity: list[ParamSpec]
+    order_blocks: list[ParamSpec]
 
 
 @router.get("/analysis/params", response_model=AnalysisParams)
 def analysis_params():
     """Every tunable threshold with its default, so the UI can build the settings form."""
-    return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams), liquidity=_specs(LiquidityParams))
+    return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams), liquidity=_specs(LiquidityParams),
+                          order_blocks=_specs(OrderBlockParams))
 
 
 class AnalysisRequest(BaseModel):
@@ -140,6 +143,7 @@ class AnalysisRequest(BaseModel):
     choch: ChochParams = ChochParams()
     bos: BosParams = BosParams()
     liquidity: LiquidityParams = LiquidityParams()
+    order_blocks: OrderBlockParams = OrderBlockParams()
     htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
 
 
@@ -154,6 +158,7 @@ class AnalysisResult(BaseModel):
     htf_interval: str | None = None
     htf_trend: str | None = None
     liquidity: LiquidityResult
+    order_blocks: list[OrderBlock]
 
 
 @router.post("/analysis", response_model=AnalysisResult)
@@ -170,7 +175,7 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
 
     # Higher-timeframe alignment (video 10): structure on the next timeframe up, as of each event.
     htf = HTF_FOR.get(req.interval) if req.htf == "auto" else None if req.htf == "off" else req.htf
-    htf_trend = None
+    htf_trend = trend_at = None
     if htf:
         try:
             hc, step = htf_candles(d, req.symbol.upper(), htf, candles[0].ts)
@@ -180,8 +185,12 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
         annotate_htf(external, h, hc, step)
         annotate_htf(internal, h, hc, step)
         htf_trend = h.trend
+        trend_at = htf_lookup(h, hc, step)
+    liquidity = analyze_liquidity(candles, external.swings, req.liquidity, req.choch.snapback_candles)
+    order_blocks = analyze_order_blocks(candles, external.swings, external.events, liquidity.sweeps,
+                                        external.trend_by_bar, req.order_blocks, trend_at)
     return AnalysisResult(symbol=req.symbol.upper(), interval=req.interval, candles=candles,
                           candle_analysis=analyze_candles(candles, req.candle), external=external,
                           internal=internal, realignments=internal_realignments(external, internal),
                           htf_interval=htf, htf_trend=htf_trend,
-                          liquidity=analyze_liquidity(candles, external.swings, req.liquidity, req.choch.snapback_candles))
+                          liquidity=liquidity, order_blocks=order_blocks)
