@@ -157,7 +157,7 @@ export default function Risk() {
         </section>
 
         {loc && <section className="card">
-          <h2>Location and R <span className="muted small">(videos 24 to 30: each example shown as the video told it, then on an NSE stock with the same R)</span></h2>
+          <h2>Location and R <span className="muted small">(videos 24 to 31: each example shown as the video told it, then on an NSE stock with the same R)</span></h2>
           <Original o={loc.comparison.original} />
           <p className="small"><b>NSE version</b>: {loc.comparison.market}</p>
           <ol className="checklist small">{loc.comparison.steps.map((t) => <li key={t}>{t}</li>)}</ol>
@@ -272,6 +272,28 @@ export default function Risk() {
                 <Stat k="If stopped" v={`-1R (${rupees(loc.ote.nse.risk_rupees)})`} cls="down" />
               </div>
               <p className="small muted">{loc.ote.stop_at_79.note}</p>
+            </div>
+          </div>
+          <h3>The 7-stage entry model (video 31)</h3>
+          <div className="grid two">
+            <div>
+              <p className="small muted"><b>Video's original</b>: {loc.seven_stage.original.market}</p>
+              <ul className="checklist small">{loc.seven_stage.original.stages.map(([k, t]) => <li key={k}><b>{k}</b>: {t}</li>)}</ul>
+              <p className="small">Sell {loc.seven_stage.original.entry.toLocaleString("en-IN")} · stop {loc.seven_stage.original.stop.toLocaleString("en-IN")} · T1 {loc.seven_stage.original.t1.toLocaleString("en-IN")} = <b>{loc.seven_stage.original.r_t1}R</b> · final {loc.seven_stage.original.final.toLocaleString("en-IN")} = <b>{loc.seven_stage.original.r_final}R</b></p>
+            </div>
+            <div>
+              <p className="small"><b>NSE version</b>: {loc.seven_stage.nse.market}, same R</p>
+              <p className="small muted">{loc.seven_stage.nse.why_changed}</p>
+              <ul className="checklist small">{loc.seven_stage.nse.stages.map(([k, t]) => <li key={k}><b>{k}</b>: {t}</li>)}</ul>
+              <div className="stats">
+                <Stat k="Buy / stop" v={`₹${money(loc.seven_stage.nse.entry)} / ₹${money(loc.seven_stage.nse.stop)}`} />
+                <Stat k="Shares for 1R" v={`${loc.seven_stage.nse.shares} (${rupees(loc.seven_stage.nse.position)})`} />
+                <Stat k="T1 / final" v={`+${loc.seven_stage.nse.r_t1}R / +${loc.seven_stage.nse.r_final}R`} cls="up" />
+                <Stat k="Half at each" v={`+${loc.seven_stage.nse.both_r}R`} cls="up" />
+                <Stat k="If stopped" v={`-1R (${rupees(loc.seven_stage.nse.risk_rupees)})`} cls="down" />
+              </div>
+              <p className="small"><b>Sit on your hands when:</b></p>
+              <ul className="checklist small">{loc.seven_stage.skip.map((t) => <li key={t}>{t}</li>)}</ul>
             </div>
           </div>
         </section>}

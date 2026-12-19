@@ -519,6 +519,26 @@ Code: `app/analysis/ote.py`, `ote` in `/api/analysis`, Chart analysis → "Optim
 - **Risk gate** (`ote_rule`, on): with `ote_origin` / `ote_extreme` on the plan, a buy above the 62% level (`ote_zone_low_pct`) is refused, and the stop must be below the origin. Plans can also record `entry_method` (limit / confirm).
 - **Example**: the video's gold leg 4,104 → 4,140 (62% 4,118, 70.5% 4,115, 79% 4,112; entry 4,115, stop 4,101, T1 4,140 ≈ 1.8R, final 4,170 ≈ 3.9R) next to an NSE stock on Daily candles with the same R: leg ₹1,460 → ₹1,550, 70.5% ₹1,486.55, buy limit ₹1,487.50, stop ₹1,452.50, T1 ₹1,550 = 1.79R (half off, stop to breakeven), final last week's high ₹1,625 = 3.93R, 285 shares (₹4.2 lakh), whole trade +2.86R. A stop at 79% (₹1,478.90) would sit only ₹8.60 under the entry.
 
+## The 7-stage entry model (video 31)
+
+Code: `app/analysis/seven_stage.py`, `seven_stage` in `/api/analysis`, `POST /api/analysis/seven-stage/backtest`, `GET /api/broker/model-status`, Chart analysis → "7-stage entry model".
+
+Every liquidity sweep is checked stage by stage; the first failure stops the evaluation and names the blocker ("sit on your hands"):
+
+1. **Bias**: higher-timeframe structure, premium / discount of the last close and an untouched draw on liquidity beyond price must all agree (`bias_votes` 3).
+2. **Levels**: previous period high / low, period open, accumulation range, the swept level, the nearest FVG; at least `min_levels` (2), at most `max_levels` (6).
+3. **Time**: London / New York don't exist on NSE. On 4H / Daily it passes (event days are refused by the gate's execution settings, video 27); on 1H and below the trigger avoids the first / last `edge_minutes` (15).
+4. **Trap**: the sweep is against the bias and closed back inside (not broken through).
+5. **Confirmation**: the video 30 qualifying leg (displacement + CHoCH / BOS) plus an FVG inside the leg.
+6. **Entry**: the OTE has an FVG or OB inside it, sits on the right side of the period open (`require_open_side`) and price filled there (no chase).
+7. **Risk**: stop beyond the sweep, T1 at the leg extreme (half + breakeven), final at the liquidity; at least `min_rr` (2).
+
+- **Risk gate** (`seven_stage_rule`): a plan with `entry_model` "seven_stage" needs `stages_passed` 7 and its `rules_version`; the stage record is shown on the journal row.
+- **Frozen rules** (`freeze_trades` 50): the first 7-stage trade freezes the rules version (a hash of every stage and OTE setting); a plan with a changed version is refused until 50 trades have run on the frozen one.
+- **Live rollout** (`live_rollout`): 7-stage trades risk `rollout_risk_pct` (0.5%) until `rollout_min_trades` (20) live trades reach `rollout_match_pct` (80%) of `backtest_expectancy_r`. No demo step: trades go live on Kite later.
+- **Backtest scan**: the first `backtest_setups` (50) setups passing all 7 stages across the watchlist, in time order, with win rate, expectancy, total and max drawdown in R. Simulated data gives few: the stages are strict by design.
+- **Example**: the video's gold sell (sweep 4,124, sell 4,117, stop 4,127, T1 4,100 = 1.7R, final 4,070 = 4.7R) mirrored as an NSE long on Daily (₹ = 1,500 + (4,110 − gold) × 4): sweep ₹1,444, buy ₹1,472, stop ₹1,432, T1 ₹1,540 = 1.7R, final ₹1,660 = 4.7R, 250 shares (₹3.7 lakh).
+
 ## Open design questions (for later)
 
 - Data source and storage (broker feed vs. vendor, tick vs. bar, database for history)

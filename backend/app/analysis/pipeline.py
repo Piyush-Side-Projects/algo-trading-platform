@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from app.analysis.breaks import BreakParams, BreakResult, analyze_breaks
 from app.analysis.power_of_three import AmdParams, AmdResult, analyze_amd
 from app.analysis.ote import OteParams, OteResult, analyze_ote
+from app.analysis.seven_stage import StageModelResult, StageParams, analyze_stages
 from app.analysis.candles import CandleAnalysis, CandleParams, analyze_candles
 from app.analysis.fvg import INTERVAL_MINUTES, Fvg, FvgParams, analyze_fvgs
 from app.analysis.liquidity import LiquidityParams, LiquidityResult, analyze_liquidity
@@ -52,6 +53,7 @@ class AnalysisRequest(BaseModel):
     breakers: BreakerParams = BreakerParams()
     amd: AmdParams = AmdParams()
     ote: OteParams = OteParams()
+    seven_stage: StageParams = StageParams()
     htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
 
 
@@ -79,6 +81,7 @@ class AnalysisResult(BaseModel):
     breakers: BreakerResult
     amd: AmdResult
     ote: OteResult
+    seven_stage: StageModelResult
 
 
 
@@ -129,6 +132,8 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
     brks = analyze_breaks(candles, mins, external, internal, liquidity, fvgs, trend_at, pd.ranges, eqp, req.breaks)
     amd = analyze_amd(candles, interval, external, internal, fvgs, liquidity.pools, trend_at, pd.ranges, eqp, req.amd)
     ote = analyze_ote(candles, external, internal, liquidity, fvgs, order_blocks, trend_at, amd.periods, req.ote)
+    stages = analyze_stages(candles, mins, external, liquidity, fvgs, order_blocks, trend_at, pd.ranges, eqp, amd.periods,
+                            ote.setups, req.seven_stage, req.ote)
     confluence = analyze_confluence(candles, INTERVAL_MINUTES.get(interval, 24 * 60), external, internal, liquidity,
                                     order_blocks, fvgs, volume, sessions, zones, htf_trend, trend_at, htf_bundle,
                                     req.volume.low_ratio, req.supply_demand, req.confluence,
@@ -138,4 +143,4 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
                           internal=internal, realignments=internal_realignments(external, internal),
                           htf_interval=htf_name, htf_trend=htf_trend,
                           liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs, volume=volume, sessions=sessions, order_flow=order_flow, zones=zones, confluence=confluence,
-                          premium_discount=pd, inducement=ind, breakers=brk, breaks=brks, amd=amd, ote=ote)
+                          premium_discount=pd, inducement=ind, breakers=brk, breaks=brks, amd=amd, ote=ote, seven_stage=stages)

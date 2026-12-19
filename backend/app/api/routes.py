@@ -21,6 +21,7 @@ from app.analysis.breaks import BreakParams
 from app.analysis.breakers import BreakerParams
 from app.analysis.power_of_three import AmdParams
 from app.analysis.ote import OteParams
+from app.analysis.seven_stage import StageParams
 from app.analysis.pipeline import AnalysisRequest, AnalysisResult, build_analysis
 from app.api import deps
 from app.backtest.engine import BacktestResult, run_backtest
@@ -151,6 +152,7 @@ class AnalysisParams(BaseModel):
     breakers: list[ParamSpec]
     amd: list[ParamSpec]
     ote: list[ParamSpec]
+    seven_stage: list[ParamSpec]
 
 
 @router.get("/analysis/params", response_model=AnalysisParams)
@@ -159,7 +161,7 @@ def analysis_params():
     return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams), liquidity=_specs(LiquidityParams),
                           order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams), volume=_specs(VolumeParams), sessions=_specs(SessionParams), mtf=_specs(MtfParams), order_flow=_specs(OrderFlowParams), supply_demand=_specs(SupplyDemandParams), confluence=_specs(ConfluenceParams),
                           premium_discount=_specs(PdParams), inducement=_specs(InducementParams),
-                          breakers=_specs(BreakerParams), breaks=_specs(BreakParams), amd=_specs(AmdParams), ote=_specs(OteParams))
+                          breakers=_specs(BreakerParams), breaks=_specs(BreakParams), amd=_specs(AmdParams), ote=_specs(OteParams), seven_stage=_specs(StageParams))
 
 
 @router.post("/analysis", response_model=AnalysisResult)
@@ -188,6 +190,32 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
             raise HTTPException(400, str(e))
         hdata = (htf, hc, step)
     return build_analysis(sym, req.interval, candles, req, hdata)
+
+
+class StageBacktestRequest(AnalysisRequest):
+    symbol: str = ""
+    symbols: list[str] | None = Field(default=None, description="Symbols to scan (default: the watchlist).")
+    bars: int = Field(default=1000, ge=50, le=2000)
+
+
+@router.post("/analysis/seven-stage/backtest")
+def seven_stage_backtest(req: StageBacktestRequest, d: MarketDataProvider = Depends(deps.data_provider)):
+    """Video 31 rollout step 1: scan the symbols, keep the setups that pass all 7 stages, in time order, and report the
+    first `backtest_setups` (50) in R with the rules version they were found under."""
+    from app.analysis.seven_stage import rollout_backtest, rules_version
+    rows = []
+    for sym in (req.symbols or settings.watchlist):
+        res = analysis(req.model_copy(update={"symbol": sym}), d)
+        for s in res.seven_stage.setups:
+            if s.first_failed is None and s.result_r is not None and s.entry_index is not None:
+                rows.append({"symbol": sym, "ts": res.candles[s.entry_index].ts, "entry": s.entry, "stop": s.stop, "r_t1": s.r_t1,
+                             "r_final": s.r_final, "outcome": s.outcome, "result_r": s.result_r})
+    rows.sort(key=lambda x: x["ts"])
+    n = req.seven_stage.backtest_setups
+    return {"interval": req.interval, "rules_version": rules_version(req.seven_stage, req.ote), "symbols": req.symbols or settings.watchlist,
+            "stats": rollout_backtest([x["result_r"] for x in rows], n), "trades": rows[:n],
+            "note": "Simulated data: replace with real NSE history before trusting the numbers. Enter the expectancy in the Risk tab "
+                    "(backtest expectancy) to unlock the scale-up from 0.5% to 1% once live results match."}
 
 
 class MtfRequest(AnalysisRequest):

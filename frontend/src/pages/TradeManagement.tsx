@@ -19,6 +19,7 @@ export default function TradeManagement() {
     breakSide: "" as "" | "up" | "down", breakVerdict: "" as "" | "sweep" | "breakout" | "mixed" | "developing",
     periodOpen: "" as number | "", manipLow: "" as number | "",
     oteOrigin: "" as number | "", oteExtreme: "" as number | "", entryMethod: "" as "" | "limit" | "confirm",
+    sevenStage: false, stagesPassed: "" as number | "", firstFailed: "", rulesVersion: "",
   });
   const [plans, setPlans] = useState<TradePlan[]>([]);
   const [amendFor, setAmendFor] = useState<Record<string, { stop: string; tf: string; bos: boolean }>>({});
@@ -48,6 +49,8 @@ export default function TradeManagement() {
         break_side: f.breakSide || null, break_verdict: f.breakVerdict || null,
         period_open: f.periodOpen === "" ? null : f.periodOpen, manipulation_low: f.manipLow === "" ? null : f.manipLow,
         ote_origin: f.oteOrigin === "" ? null : f.oteOrigin, ote_extreme: f.oteExtreme === "" ? null : f.oteExtreme, entry_method: f.entryMethod || null,
+        entry_model: f.sevenStage ? "seven_stage" : null, stages_passed: f.sevenStage && f.stagesPassed !== "" ? f.stagesPassed : null,
+        first_failed_stage: f.sevenStage ? f.firstFailed || null : null, rules_version: f.sevenStage ? f.rulesVersion || null : null,
         targets: [{ price: f.t1, close_pct: f.t1pct, label: "T1" }, { price: f.t2, close_pct: 100, label: "T2" }],
         rules: { timeframe: f.timeframe, stop_mode: f.mode, breakeven_level: f.beLevel === "" ? null : f.beLevel, exit_zone_close: f.zone === "" ? null : f.zone,
           exit_on_opposing_choch: f.choch, news_dates: news, time_stop_candles: f.timeStop, time_stop_progress_r: f.progress },
@@ -124,6 +127,18 @@ export default function TradeManagement() {
           const bad = f.entry > z62 ? "Entry above the 62% level: the gate will refuse the buy (chasing)." : f.stop >= f.oteOrigin ? "The stop must be below the origin, not inside the leg." : "";
           return <p className={`small ${bad ? "down" : "up"}`}>Zone {money(z79)}–{money(z62)}, 70.5% = {money(z705)}. {bad || `Entry at ${((f.oteExtreme - f.entry) / span * 100).toFixed(0)}% of the leg, stop beyond the origin.`}</p>;
         })()}
+        <div className="row wrap" title="Video 31: the 7-stage entry model. Copy the stage result and rules version from Chart analysis → 7-stage entry model. The gate refuses anything short of 7/7.">
+          <label className="check"><input type="checkbox" checked={f.sevenStage} onChange={(e) => setF({ ...f, sevenStage: e.target.checked })} /> 7-stage model</label>
+          {f.sevenStage && <>
+            <label>Stages passed{n("stagesPassed", 1, true)}</label>
+            <label>First failed stage
+              <select value={f.firstFailed} onChange={(e) => setF({ ...f, firstFailed: e.target.value })}>
+                <option value="">(none)</option>{["bias", "levels", "time", "trap", "confirmation", "entry", "risk"].map((x) => <option key={x}>{x}</option>)}
+              </select></label>
+            <label>Rules version<input value={f.rulesVersion} onChange={(e) => setF({ ...f, rulesVersion: e.target.value.trim() })} placeholder="e.g. 61abf857" /></label>
+          </>}
+        </div>
+        {f.sevenStage && <p className={`small ${f.stagesPassed === 7 && f.rulesVersion ? "up" : "down"}`}>{f.stagesPassed === 7 && f.rulesVersion ? "All 7 stages: the stage record goes on the journal row. Live rollout risk applies until live results match the backtest." : "The risk gate will refuse this buy until all 7 stages pass and the rules version is filled in."}</p>}
         {f.rangeLow !== "" && f.rangeHigh !== "" && f.rangeHigh > f.rangeLow && (() => {
           const pos = ((f.entry - f.rangeLow) / (f.rangeHigh - f.rangeLow)) * 100;
           return <p className={`small ${pos < 50 ? "up" : "down"}`}>Entry at {pos.toFixed(0)}% of the range: {pos < 50 ? "discount" : pos > 50 ? "premium (the gate will refuse the buy)" : "equilibrium"}. 50% = {money((f.rangeLow + f.rangeHigh) / 2)}.</p>;
@@ -242,7 +257,8 @@ export default function TradeManagement() {
                         <option value="">–</option>{jr.emotions.map((m) => <option key={m}>{m}</option>)}</select></td>
                     ))}
                     <td className="small">{[...e.flags.map((f) => <div key={f.code + f.detail} className="down" title={f.detail}>{f.side === "fear" ? "😨" : "🤑"} {f.title}</div>),
-                      ...e.warnings.map((w) => <div key={w} className="down">⚠ {w}</div>)]}</td>
+                      ...e.warnings.map((w) => <div key={w} className="down">⚠ {w}</div>),
+                      ...(e.entry_model === "seven_stage" ? [<div key="7s" className={e.stages_passed === 7 ? "up" : "down"}>7-stage: {e.stages_passed ?? "–"}/7{e.first_failed_stage ? ` (failed ${e.first_failed_stage})` : ""}{e.rules_version ? `, rules ${e.rules_version}` : ""}</div>] : [])]}</td>
                     <td className="small tiltcell">
                       <select value={e.tag ?? ""} onChange={async (ev) => { await api.markTilt(e.plan_id, { tag: ev.target.value }); load(); }}>
                         <option value="">tag: {e.suggested_tag} (suggested)</option><option value="plan">Plan</option><option value="tilt">Tilt</option></select>

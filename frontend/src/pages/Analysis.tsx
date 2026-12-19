@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import StructureChart, { volMark, CONFIRMATION_TEXT, FVG_STATUS_TEXT, OB_STATUS_TEXT, PATTERN_INFO, RETEST_TEXT, STRENGTH_TEXT, poolName, visibleSwings, type Layers } from "../components/StructureChart";
 import { day, money } from "../format";
-import type { ConfluenceSetup, SdZone, SweepSetup, VolumeTag, AnalysisParamSpecs, AnalysisResult, Fvg, OrderBlock, ParamSpec, Pattern, Quote, StructureEvent, StructureResult, SwingLevel, Trend } from "../types";
+import type { ModelStatus, StageBacktest, ConfluenceSetup, SdZone, SweepSetup, VolumeTag, AnalysisParamSpecs, AnalysisResult, Fvg, OrderBlock, ParamSpec, Pattern, Quote, StructureEvent, StructureResult, SwingLevel, Trend } from "../types";
 
 const INTERVALS = ["5m", "15m", "1h", "4h", "1d"]; // swing (1d / 4h) is the default use
 const PATTERNS = Object.keys(PATTERN_INFO) as Pattern[];
@@ -90,6 +90,7 @@ export default function Analysis() {
   const [bkP, setBkP] = useState<Record<string, number>>({});
   const [amP, setAmP] = useState<Record<string, number>>({});
   const [otP, setOtP] = useState<Record<string, number>>({});
+  const [ssP, setSsP] = useState<Record<string, number>>({});
   const [htf, setHtf] = useState("auto");
   const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
   const [data, setData] = useState<AnalysisResult | null>(null);
@@ -100,7 +101,7 @@ export default function Analysis() {
 
   useEffect(() => {
     api.watchlist().then((q) => { setQuotes(q); if (q.length) setSymbol(q[0].symbol); }).catch((e) => setError(e.message));
-    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); setFvgP(defaults(s.fvg)); setVolP(defaults(s.volume)); setSesP(defaults(s.sessions)); setOfP(defaults(s.order_flow)); setSdP(defaults(s.supply_demand)); setCfP(defaults(s.confluence)); setPdP(defaults(s.premium_discount)); setIdP(defaults(s.inducement)); setBkP(defaults(s.breakers)); setBrP(defaults(s.breaks)); setAmP(defaults(s.amd)); setOtP(defaults(s.ote)); })
+    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); setFvgP(defaults(s.fvg)); setVolP(defaults(s.volume)); setSesP(defaults(s.sessions)); setOfP(defaults(s.order_flow)); setSdP(defaults(s.supply_demand)); setCfP(defaults(s.confluence)); setPdP(defaults(s.premium_discount)); setIdP(defaults(s.inducement)); setBkP(defaults(s.breakers)); setBrP(defaults(s.breaks)); setAmP(defaults(s.amd)); setOtP(defaults(s.ote)); setSsP(defaults(s.seven_stage)); })
       .catch((e) => setError(e.message));
   }, []);
 
@@ -108,12 +109,12 @@ export default function Analysis() {
   useEffect(() => {
     if (!symbol || !specs) return;
     const t = setTimeout(() => {
-      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, fvg: fvgP, volume: volP, sessions: sesP, order_flow: ofP, supply_demand: sdP, confluence: cfP, premium_discount: pdP, inducement: idP, breakers: bkP, breaks: brP, amd: amP, ote: otP, htf })
+      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, fvg: fvgP, volume: volP, sessions: sesP, order_flow: ofP, supply_demand: sdP, confluence: cfP, premium_discount: pdP, inducement: idP, breakers: bkP, breaks: brP, amd: amP, ote: otP, seven_stage: ssP, htf })
         .then((d) => { setData(d); setError(""); setPinned(null); })
         .catch((e) => setError(e.message));
     }, 250);
     return () => clearTimeout(t);
-  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, fvgP, volP, sesP, ofP, sdP, cfP, pdP, idP, bkP, brP, amP, otP, htf, specs]);
+  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, fvgP, volP, sesP, ofP, sdP, cfP, pdP, idP, bkP, brP, amP, otP, ssP, htf, specs]);
 
   const shown = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
   const onScreen = data && range
@@ -209,6 +210,7 @@ export default function Analysis() {
           <ParamGroup title="Breaker / mitigation blocks (video 26)" specs={specs.breakers} values={bkP} set={setBkP} />
           <ParamGroup title="Power of 3 / AMD (video 29)" specs={specs.amd} values={amP} set={setAmP} />
           <ParamGroup title="Optimal Trade Entry (video 30)" specs={specs.ote} values={otP} set={setOtP} />
+          <ParamGroup title="7-stage entry model (video 31)" specs={specs.seven_stage} values={ssP} set={setSsP} />
           <ParamGroup title="Order flow (video 17)" specs={specs.order_flow} values={ofP} set={setOfP} />
           <ParamGroup title="Supply and demand zones (video 18)" specs={specs.supply_demand} values={sdP} set={setSdP} />
           <ParamGroup title="NSE sessions (video 15, optional, intraday)" specs={specs.sessions} values={sesP} set={setSesP} />
@@ -217,7 +219,7 @@ export default function Analysis() {
           <ParamGroup title="BOS quality (video 10, plus the shared CHoCH settings below)" specs={specs.bos} values={bosP} set={setBosP} />
           <ParamGroup title="CHoCH quality (video 9; lookback, body, beyond, volume and retest also apply to BOS)" specs={specs.choch} values={chochP} set={setChochP} />
           <ParamGroup title="Candle thresholds" specs={specs.candle} values={candleP} set={setCandleP} />
-          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setFvgP(defaults(specs.fvg)); setVolP(defaults(specs.volume)); setSesP(defaults(specs.sessions)); setOfP(defaults(specs.order_flow)); setSdP(defaults(specs.supply_demand)); setCfP(defaults(specs.confluence)); setPdP(defaults(specs.premium_discount)); setIdP(defaults(specs.inducement)); setBkP(defaults(specs.breakers)); setBrP(defaults(specs.breaks)); setAmP(defaults(specs.amd)); setOtP(defaults(specs.ote)); setHtf("auto"); }}>Reset to defaults</button>
+          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setFvgP(defaults(specs.fvg)); setVolP(defaults(specs.volume)); setSesP(defaults(specs.sessions)); setOfP(defaults(specs.order_flow)); setSdP(defaults(specs.supply_demand)); setCfP(defaults(specs.confluence)); setPdP(defaults(specs.premium_discount)); setIdP(defaults(specs.inducement)); setBkP(defaults(specs.breakers)); setBrP(defaults(specs.breaks)); setAmP(defaults(specs.amd)); setOtP(defaults(specs.ote)); setSsP(defaults(specs.seven_stage)); setHtf("auto"); }}>Reset to defaults</button>
         </>}
       </section>
 
@@ -282,6 +284,7 @@ export default function Analysis() {
         {data && <BreaksPanel data={data} />}
         {data && <BreakerPanel data={data} />}
         {data && <AmdPanel data={data} />}
+        {data && <StagePanel data={data} params={{ interval, ote: otP, seven_stage: ssP }} />}
         {data && <OtePanel data={data} />}
         {data && <ConfluencePanel data={data} onPick={setPinned} showWeak={layers.cfAll} />}
         {data && <EventsTable data={data} onPick={setPinned} />}
@@ -1081,6 +1084,65 @@ function OtePanel({ data }: { data: AnalysisResult }) {
       <p className="muted small">A buy plan can carry the leg (Trade management tab): the risk gate then refuses a buy above the 62% level and a stop that isn't beyond the origin.</p>
       <h3>Four mistakes</h3>
       <ol className="checklist">{o.mistakes.map((m) => <li key={m}>{m}</li>)}</ol>
+    </section>
+  );
+}
+
+// ---- The 7-stage entry model (video 31) ----
+const STAGE_MARK = { pass: "✓", fail: "✗", skipped: "·" } as const;
+
+function StagePanel({ data, params }: { data: AnalysisResult; params: Record<string, unknown> }) {
+  const m = data.seven_stage;
+  const list = [...m.setups].reverse();
+  const [pick, setPick] = useState<number | null>(null);
+  const [bt, setBt] = useState<StageBacktest | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [ms, setMs] = useState<ModelStatus | null>(null);
+  useEffect(() => { api.modelStatus().then(setMs).catch(() => {}); }, []);
+  const cur = list.find((s) => s.id === pick) ?? list.find((s) => s.first_failed === null) ?? list[0];
+  const order = ["bias", "levels", "time", "trap", "confirmation", "entry", "risk"];
+  const ro = bt?.stats ?? m.rollout;
+  return (
+    <section className="card">
+      <h2>7-stage entry model <span className="muted small">(video 31; each stage is a hard filter: the first failure stops the trade)</span></h2>
+      <div className="stats">
+        <div className="stat"><div className="k">Sweeps checked</div><div className="v">{m.setups.length}</div></div>
+        <div className="stat"><div className="k">All 7 passed</div><div className="v up">{m.stage_counts.all_passed ?? 0}</div></div>
+        <div className="stat"><div className="k">Rules version</div><div className="v">{m.rules_version}</div></div>
+      </div>
+      <table className="small"><thead><tr><th>Stopped at</th>{order.map((k) => <th key={k} className="num">{k}</th>)}</tr></thead>
+        <tbody><tr><td>setups</td>{order.map((k) => <td key={k} className="num">{m.stage_counts[k] ?? 0}</td>)}</tr></tbody></table>
+      {!cur ? <p className="muted">No liquidity sweep in this window: nothing to check. Slow days are for sitting on your hands.</p> : (
+        <>
+          <label className="small">Setup
+            <select value={cur.id} onChange={(e) => setPick(Number(e.target.value))}>
+              {list.map((s) => <option key={s.id} value={s.id}>{day(data.candles[s.sweep_index].ts)}: {s.direction}, {s.first_failed ? `stopped at ${s.first_failed}` : "all 7 passed"}</option>)}
+            </select></label>
+          <table className="small"><tbody>
+            {cur.stages.map((st) => (
+              <tr key={st.stage}><td>{st.title}</td><td className={st.status === "pass" ? "up" : st.status === "fail" ? "down" : "muted"}>{STAGE_MARK[st.status]}</td><td className={st.status === "skipped" ? "muted" : ""}>{st.detail}</td></tr>
+            ))}
+          </tbody></table>
+          <p className="small"><b>{cur.first_failed ? `Sit on your hands: ${cur.blocker}` : "All 7 stages passed."}</b> {cur.note}
+            {cur.result_r != null && <> Result: <b className={cur.result_r > 0 ? "up" : cur.result_r < 0 ? "down" : ""}>{cur.result_r > 0 ? "+" : ""}{cur.result_r}R</b>.</>}
+            {cur.cash_note && <span className="muted"> {cur.cash_note}</span>}</p>
+          <p className="muted small">{cur.first_failed ? `A plan for this setup would carry ${cur.passed}/7 stages (failed: ${cur.first_failed}): the risk gate refuses it.`
+            : `To trade it, write a plan on the Trade management tab labelled "7-stage model" with 7/7 stages and rules version ${m.rules_version}. The stage record stays on the journal row.`}</p>
+        </>
+      )}
+      <h3>Rollout: judge it over {ro.target} setups</h3>
+      <div className="stats">
+        <div className="stat"><div className="k">Setups (all 7)</div><div className="v">{ro.setups} / {ro.target}</div></div>
+        <div className="stat"><div className="k">Win rate</div><div className="v">{ro.win_rate == null ? "–" : `${ro.win_rate}%`}</div></div>
+        <div className="stat"><div className="k">Expectancy</div><div className={`v ${(ro.expectancy_r ?? 0) >= 0 ? "up" : "down"}`}>{ro.expectancy_r == null ? "–" : `${ro.expectancy_r}R`}</div></div>
+        <div className="stat"><div className="k">Total / max drawdown</div><div className="v">{ro.total_r}R / {ro.max_drawdown_r}R</div></div>
+      </div>
+      <p className="small">{bt ? `Scan of ${bt.symbols.join(", ")} on ${bt.interval}: ` : "This chart only: "}{ro.note} {bt?.note}</p>
+      <button disabled={busy} onClick={async () => { setBusy(true); try { setBt(await api.stageBacktest({ ...params, bars: 1000 })); } finally { setBusy(false); } }}>{busy ? "Scanning…" : "Scan the watchlist for the first 50 setups"}</button>
+      {ms && <p className="small">Live: {ms.frozen_version ? `rules frozen at ${ms.frozen_version}, ${ms.trades_on_version} of ${ms.freeze_trades} trades on it` : "no 7-stage trade yet"}; risk now <b>{ms.risk_pct_now}%</b>. {ms.note}</p>}
+      <ol className="checklist small">{m.rollout_plan.map((q) => <li key={q}>{q}</li>)}</ol>
+      <h3>Four mistakes that break it</h3>
+      <ol className="checklist">{m.mistakes.map((q) => <li key={q}>{q}</li>)}</ol>
     </section>
   );
 }

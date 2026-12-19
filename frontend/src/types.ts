@@ -72,6 +72,7 @@ export interface AnalysisResult {
   breakers: BreakerResult;
   amd: AmdResult;
   ote: OteResult;
+  seven_stage: StageModelResult;
 }
 // Video 26: breaker and mitigation blocks
 export interface BreakerSetup {
@@ -121,6 +122,7 @@ export interface LocationExamples {
   breaks: BreakExamples;
   amd: AmdExample;
   ote: OteExample;
+  seven_stage: StageExample;
 }
 export interface Fvg {
   id: number; direction: Direction; index: number; ts: string; start_ts: string; known_index: number; bottom: number; top: number;
@@ -153,7 +155,7 @@ export interface Sweep {
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[]; inducement: ParamSpec[]; breakers: ParamSpec[]; breaks: ParamSpec[]; amd: ParamSpec[]; ote: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[]; inducement: ParamSpec[]; breakers: ParamSpec[]; breaks: ParamSpec[]; amd: ParamSpec[]; ote: ParamSpec[]; seven_stage: ParamSpec[] }
 
 // ---- Volume (video 14): confirms or questions structure, never a standalone signal ----
 export type VolumeLevel = "high" | "average" | "low";
@@ -280,7 +282,7 @@ export interface ManagementRules {
   timeframe: string; stop_mode: "leave" | "breakeven_after_bos" | "trail_structure"; breakeven_level: number | null; trail_buffer_pct: number;
   exit_zone_close: number | null; exit_on_opposing_choch: boolean; news_dates: string[]; time_stop_candles: number; time_stop_progress_r: number;
 }
-export interface TradePlan { id: string; symbol: string; direction: string; entry: number; stop: number; targets: TargetLeg[]; rules: ManagementRules; note: string; status: string; locked: boolean; created_at: string | null; range_low?: number | null; range_high?: number | null; inducement_level?: number | null; zone_kind?: string | null; break_side?: "up" | "down" | null; break_verdict?: string | null; period_open?: number | null; manipulation_low?: number | null; ote_origin?: number | null; ote_extreme?: number | null; entry_method?: "limit" | "confirm" | null }
+export interface TradePlan { id: string; symbol: string; direction: string; entry: number; stop: number; targets: TargetLeg[]; rules: ManagementRules; note: string; status: string; locked: boolean; created_at: string | null; range_low?: number | null; range_high?: number | null; inducement_level?: number | null; zone_kind?: string | null; break_side?: "up" | "down" | null; break_verdict?: string | null; period_open?: number | null; manipulation_low?: number | null; ote_origin?: number | null; ote_extreme?: number | null; entry_method?: "limit" | "confirm" | null; entry_model?: string | null; stages_passed?: number | null; first_failed_stage?: string | null; rules_version?: string | null }
 export interface AmendResult { accepted: boolean; errors: string[]; warnings: string[]; plan: TradePlan }
 export interface PartialCase { case: string; full_r: number; partial_r: number }
 export interface LifeEvent { index: number; ts: string; kind: string; price: number; shares: number; r: number; detail: string }
@@ -288,7 +290,7 @@ export interface Lifecycle { shares: number; events: LifeEvent[]; result_r: numb
 export interface ExampleResult { plan: TradePlan; candles: Candle[]; lifecycle: Lifecycle }
 export interface StyleStats { style: string; trades: number; win_rate: number | null; total_r: number; avg_r: number | null; max_drawdown_r: number; best_r: number | null; worst_r: number | null }
 export interface StylesResult { stats: StyleStats[]; trades: { entry_ts: string; zone: string; direction: string; results: Record<string, number>; exits: Record<string, string> }[]; timeframe: string; note: string }
-export interface JournalEntry { plan_id: string; symbol: string; style: string; status: string; opened_at: string; closed_at: string | null; result_r: number | null; exit_reason: string | null; warnings: string[]; emotions: Emotions; flags: Flag[]; tilt_signs: string[]; tag: string | null; suggested_tag: string; triggers: string[] }
+export interface JournalEntry { plan_id: string; symbol: string; style: string; status: string; opened_at: string; closed_at: string | null; result_r: number | null; exit_reason: string | null; warnings: string[]; emotions: Emotions; flags: Flag[]; tilt_signs: string[]; tag: string | null; suggested_tag: string; triggers: string[]; entry_model: string | null; stages_passed: number | null; first_failed_stage: string | null; rules_version: string | null }
 export interface Journal { entries: JournalEntry[]; by_style: StyleStats[]; fingerprint: Fingerprint; emotions: string[]; note: string }
 
 // ---- Psychology (video 22) ----
@@ -377,6 +379,22 @@ export interface AmdPeriod {
   outcome: "open" | "target" | "stopped"; outcome_index: number | null; result_r: number | null; candle: AmdCandleRead | null; cash_note: string | null; note: string;
 }
 export interface AmdResult { parent: string | null; periods: AmdPeriod[]; current: AmdPeriod | null; plan: string[]; mistakes: string[] }
+// Video 31: the 7-stage entry model
+export interface StageResult { stage: string; title: string; status: "pass" | "fail" | "skipped"; detail: string }
+export interface StageSetup {
+  id: number; sweep_index: number; direction: Direction; stages: StageResult[]; passed: number; first_failed: string | null; blocker: string | null;
+  levels: { name: string; price: number }[]; ote_id: number | null; entry_index: number | null; entry: number | null; stop: number | null; t1: number | null;
+  final: number | null; r_t1: number | null; r_final: number | null; outcome: string | null; result_r: number | null; cash_note: string | null; note: string;
+}
+export interface RolloutStats { setups: number; target: number; wins: number; losses: number; scratches: number; win_rate: number | null; expectancy_r: number | null; total_r: number; max_drawdown_r: number; ready: boolean; note: string }
+export interface StageModelResult { setups: StageSetup[]; current: StageSetup | null; stage_counts: Record<string, number>; rollout: RolloutStats; rules_version: string; mistakes: string[]; rollout_plan: string[] }
+export interface StageBacktest { interval: string; rules_version: string; symbols: string[]; stats: RolloutStats; trades: { symbol: string; ts: string; entry: number; stop: number; r_t1: number; r_final: number | null; outcome: string; result_r: number }[]; note: string }
+export interface ModelStatus { frozen_version: string | null; trades_on_version: number; freeze_trades: number; live_expectancy_r: number | null; backtest_expectancy_r: number; risk_pct_now: number; full_risk: boolean; note: string }
+export interface StageExample {
+  original: { market: string; stages: [string, string][]; entry: number; stop: number; t1: number; final: number; r_t1: number; r_final: number };
+  nse: { market: string; why_changed: string; stages: [string, string][]; entry: number; stop: number; t1: number; final: number; r_t1: number; r_final: number; both_r: number; shares: number; position: number; risk_rupees: number };
+  skip: string[]; one_r: number;
+}
 // Video 30: Optimal Trade Entry
 export interface OteFactor { key: "fvg" | "order_block" | "period_open" | "session"; met: boolean | null; detail: string }
 export interface OteSetup {
