@@ -15,6 +15,7 @@ from app.analysis.mtf import ALIGN_STEP, PRESETS, ORDER, resample, MtfParams, Mt
 from app.analysis.orderflow import OrderFlowParams
 from app.analysis.supplydemand import SupplyDemandParams
 from app.analysis.confluence import ConfluenceParams
+from app.analysis.premium_discount import PdParams
 from app.analysis.pipeline import AnalysisRequest, AnalysisResult, build_analysis
 from app.api import deps
 from app.backtest.engine import BacktestResult, run_backtest
@@ -139,13 +140,15 @@ class AnalysisParams(BaseModel):
     order_flow: list[ParamSpec]
     supply_demand: list[ParamSpec]
     confluence: list[ParamSpec]
+    premium_discount: list[ParamSpec]
 
 
 @router.get("/analysis/params", response_model=AnalysisParams)
 def analysis_params():
     """Every tunable threshold with its default, so the UI can build the settings form."""
     return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams), liquidity=_specs(LiquidityParams),
-                          order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams), volume=_specs(VolumeParams), sessions=_specs(SessionParams), mtf=_specs(MtfParams), order_flow=_specs(OrderFlowParams), supply_demand=_specs(SupplyDemandParams), confluence=_specs(ConfluenceParams))
+                          order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams), volume=_specs(VolumeParams), sessions=_specs(SessionParams), mtf=_specs(MtfParams), order_flow=_specs(OrderFlowParams), supply_demand=_specs(SupplyDemandParams), confluence=_specs(ConfluenceParams),
+                          premium_discount=_specs(PdParams))
 
 
 @router.post("/analysis", response_model=AnalysisResult)

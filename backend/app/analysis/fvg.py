@@ -58,6 +58,8 @@ class Fvg(BaseModel):
     strength_score: int = 0
     strength: str = "weak"  # "strong" | "weak"
     status: str = "fresh"  # "fresh" | "entered" | "partial" | "mitigated" | "invalidated"
+    pd_location: str | None = None  # video 24, see OrderBlock.pd_location
+    pd_weight: str | None = None
     touch_index: int | None = None
     depth: float | None = None  # deepest entry into the zone so far, 0 = edge, 1 = far edge
     reaction: str | None = None  # "close_away" | "engulfing"

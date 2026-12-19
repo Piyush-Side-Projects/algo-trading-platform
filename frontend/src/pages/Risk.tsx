@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { day, money, tone } from "../format";
-import type { AccountResult, GateRisk, ParamSpec, PlanResult, ToolsResult } from "../types";
+import type { AccountResult, GateRisk, LocationExamples, ParamSpec, PlanResult, ToolsResult } from "../types";
 import { Stat } from "./Dashboard";
 import { ParamGroup } from "./Analysis";
 
@@ -27,6 +27,8 @@ export default function Risk() {
   const [tr, setTr] = useState<ToolsResult | null>(null);
   const [acc, setAcc] = useState({ symbol: "INFY", interval: "1d", start_equity: 1_000_000 });
   const [ar, setAr] = useState<AccountResult | null>(null);
+  const [loc, setLoc] = useState<LocationExamples | null>(null);
+  useEffect(() => { api.location().then(setLoc).catch(() => {}); }, []);
   const [err, setErr] = useState("");
 
   const loadGate = useCallback(() => api.gateRisk().then((p) => { setGate(p); setRp((v) => (Object.keys(v).length ? v : p.params)); }), []);
@@ -153,6 +155,30 @@ export default function Risk() {
             <p className="muted small">{tr.expectancy.wins} wins × {tools.win_r}R = +{tr.expectancy.win_r_total}R; {tr.expectancy.losses} losses × {tools.loss_r}R = {tr.expectancy.loss_r_total}R. This only holds if every loss stays capped at 1R.</p>
           </>}
         </section>
+
+        {loc && <section className="card">
+          <h2>Location and R <span className="muted small">(video 24, the video's prices ÷ 10 in INR)</span></h2>
+          <p className="small">Bullish range ₹{loc.comparison.low.toLocaleString("en-IN")} → ₹{loc.comparison.high.toLocaleString("en-IN")}, equilibrium ₹{loc.comparison.equilibrium.toLocaleString("en-IN")}. Same ₹60 risk a share, same target at the high:</p>
+          <table>
+            <thead><tr><th>Trader</th><th>Half</th><th className="num">Entry</th><th className="num">Stop</th><th className="num">Risk</th><th className="num">Reward to high</th><th className="num">R</th></tr></thead>
+            <tbody>{loc.comparison.rows.map((r) => (
+              <tr key={r.trader}><td>{r.trader}</td><td className={r.half === "discount" ? "up" : "down"}>{r.half} ({r.position_pct.toFixed(0)}%)</td>
+                <td className="num">{money(r.entry)}</td><td className="num">{money(r.stop)}</td><td className="num">₹{r.risk}</td><td className="num">₹{r.reward}</td>
+                <td className={`num ${r.r_multiple >= 3 ? "up" : "down"}`}><b>{r.r_multiple.toFixed(2)}R</b></td></tr>
+            ))}</tbody>
+          </table>
+          <p className="muted small">{loc.comparison.note}</p>
+          <h3>Full example: discount + order block + sweep</h3>
+          <ol className="checklist">{loc.example.steps.map((s) => <li key={s.step}><b>{s.step}</b>: {s.detail}</li>)}</ol>
+          <div className="stats">
+            <Stat k="Entry / stop / target" v={`${money(loc.example.entry)} / ${money(loc.example.stop)} / ${money(loc.example.target)}`} />
+            <Stat k="Location" v={`discount (${loc.example.position_pct.toFixed(0)}%)`} cls="up" />
+            <Stat k="Reward : risk" v={`${loc.example.r_multiple.toFixed(1)}R`} cls="up" />
+            <Stat k="If it works" v={`+${loc.example.r_multiple.toFixed(0)}R (${rupees(loc.example.reward)})`} cls="up" />
+            <Stat k="If stopped" v={`-1R (${rupees(loc.example.risk)})`} cls="down" />
+          </div>
+          <p className="muted small">{loc.example.bearish} On NSE delivery only the long side applies.</p>
+        </section>}
 
         <section className="card">
           <h2>Chart setups in R <span className="muted small">(meaningful confluence setups, video 19)</span></h2>

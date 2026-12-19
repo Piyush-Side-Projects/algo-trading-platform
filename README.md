@@ -169,6 +169,24 @@ Code: `app/risk/management.py`, **Trade management** tab.
 
 The lifecycle simulator replays a plan candle by candle (stop before target if one candle touches both; close-based rules act at the close). The video's example in INR is a test: A ends at +2.01R (62 + 63 whole shares), B at +0.50R. The styles table replays the chart's setups under four styles; the journal groups closed trades by style. The video says to run one style for 30 to 50 trades before judging it.
 
+### Premium vs discount (video 24)
+
+Code: `app/analysis/premium_discount.py`, the **Premium vs discount** panel and chart shading on **Chart analysis**, "Location and R" on the **Risk** tab.
+
+1. **Range** from the most recent impulse leg that broke structure, using the existing structure engine. Bullish BOS: from the lowest low between the broken swing high and the break candle (the higher low the leg launched from) to the highest high since the break, fixed once a swing high forms. Bearish mirrored. A CHoCH that confirmed a reversal also starts a range (`include_reversal` 1). Every new break redraws it; a close beyond the leg's start breaks it (stale: wait).
+2. **Equilibrium** at `equilibrium_pct` 50%: above = premium (red shading), below = discount (green). Only 0 / 50 / 100 are drawn.
+3. **Half-range filter, trend first**: uptrend + discount = look for buys, downtrend + premium = look for sells, otherwise wait. Also wait when the range points against the trend or the higher timeframe disagrees.
+
+| Where it feeds in | How |
+| --- | --- |
+| Order blocks, S/D zones, FVGs | `pd_location` (discount / premium / straddles) and `pd_weight` when the zone formed: high = correct half of a range pointing its way, medium = across 50% (or right half, range against), low = wrong half |
+| Confluence (video 19) | Part of the Level framework, not a sixth factor (same swings). The "discount/premium" checklist item now uses the impulse range. A zone in the wrong half adds a reducer and the setup is "cut size or pass" (`wrong_half_reducer` 1). Each setup shows the video's 5 questions |
+| Risk gate | A plan may carry `range_low` / `range_high`. With `location_rule` 1 a buy above the range's 50% (premium) is refused |
+
+Warnings for the five mistakes: stale range (price closed beyond the leg's start), ignoring the trend (range vs higher timeframe), equilibrium is not a wall (price within 5% of the 50% line), mixed timeframes (charts at or below `ltf_max_minutes` 60 are entry charts: draw the range on Daily / 4H), and a leg still extending. Drawing the wrong range and forgetting to update it can't happen here because the range is drawn automatically on every break.
+
+Examples (video prices ÷ 10 in INR): Trader A buys ₹6,550 in premium of ₹6,200–6,600 with a ₹60 stop → 0.83R; Trader B buys ₹6,340 in discount with the same stop → 4.33R. The full example: OB ₹6,300–6,350 in discount, sweep, entry ₹6,340, stop ₹6,280, target ₹6,580 = 4R; 166 shares at 1% of ₹10 lakh, or 78 shares (0.47R) under the 50% max position.
+
 ### Confluence scoring (video 19)
 
 Code: `app/analysis/confluence.py`. Every confirmed test of a zone (supply/demand zone, valid order block, fair value gap) is scored on the video's five core factors. Each factor is one independent framework and counts at most once.
@@ -181,7 +199,7 @@ Code: `app/analysis/confluence.py`. Every confirmed test of a zone (supply/deman
 | Time | entry in the NSE opening or closing hour. Only on 1H and below; n/a on 4H and Daily (swing default) |
 | Reaction | the confirming candle closes in the trade direction with body ≥ `weak_body_pct` 40% of its range, or an internal CHoCH |
 
-**Avoiding double counting.** The video's 8-factor bullish example is shown as a checklist (mirrored for bearish setups), but its items are grouped into the five frameworks above and only the frameworks are counted. Nested OB and discount/premium pricing belong to Level (same zone and swing data). LTF CHoCH/BOS and the rejection close both belong to Reaction (same candles). A zone born from a BOS is structure on the same chart, so it is not counted again on top of the HTF trend. Volume never adds a factor; it only appears as a reducer, because it already feeds the FVG level test.
+**Avoiding double counting.** The video's 8-factor bullish example is shown as a checklist (mirrored for bearish setups), but its items are grouped into the five frameworks above and only the frameworks are counted. Nested OB and discount/premium pricing belong to Level (same zone and swing data); since video 24 a zone in the wrong half of the impulse range is also a reducer. LTF CHoCH/BOS and the rejection close both belong to Reaction (same candles). A zone born from a BOS is structure on the same chart, so it is not counted again on top of the HTF trend. Volume never adds a factor; it only appears as a reducer, because it already feeds the FVG level test.
 
 | Setting | Default |
 | --- | --- |

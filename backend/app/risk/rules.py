@@ -46,6 +46,8 @@ class RiskParams(BaseModel):
     tilt_stop_signs: int = Field(2, ge=0, le=7, description="Stop for the day at this many tilt warning signs at once (0 = off). Video 23: two.")
     recovery_risk_factor: float = Field(0.5, ge=0.1, le=1, description="Risk multiplier for the session after a bad tilt day (tilt stop or daily loss limit).")
     max_new_trades_day: int = Field(3, ge=0, le=50, description="Most new trades a day (0 = off): overtrading guard. Swing default 3.")
+    location_rule: int = Field(1, ge=0, le=1, description="Video 24: 1 = refuse a buy above the plan's range equilibrium (premium). Needs the range on the plan.")
+    equilibrium_pct: float = Field(50, ge=30, le=70, description="Equilibrium as % of the plan's range (video: 50).")
 
 
 # ---------- position size ----------

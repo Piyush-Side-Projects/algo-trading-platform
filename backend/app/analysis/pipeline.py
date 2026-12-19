@@ -17,6 +17,7 @@ from app.analysis.orderflow import OrderFlowParams, OrderFlowResult, analyze_ord
 from app.analysis.supplydemand import SdZone, SupplyDemandParams, analyze_supply_demand
 from app.analysis.confluence import ConfluenceParams, ConfluenceResult, analyze_confluence
 from app.analysis.orderblocks import OrderBlock, OrderBlockParams, analyze_order_blocks
+from app.analysis.premium_discount import PdParams, PdResult, analyze_premium_discount, range_as_of, range_at, zone_location
 from app.analysis.sessions import SessionParams, SessionResult, analyze_sessions
 from app.analysis.structure import (Alignment, BosParams, ChochParams, StructureParams, StructureResult,
                                     analyze_structure, annotate_htf, htf_lookup, internal_realignments)
@@ -40,6 +41,7 @@ class AnalysisRequest(BaseModel):
     order_flow: OrderFlowParams = OrderFlowParams()
     supply_demand: SupplyDemandParams = SupplyDemandParams()
     confluence: ConfluenceParams = ConfluenceParams()
+    premium_discount: PdParams = PdParams()
     htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
 
 
@@ -61,6 +63,7 @@ class AnalysisResult(BaseModel):
     order_flow: OrderFlowResult
     zones: list[SdZone]
     confluence: ConfluenceResult
+    premium_discount: PdResult
 
 
 
@@ -95,11 +98,22 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
     order_flow = analyze_order_flow(candles, external.swings, order_blocks, fvgs, external.trend_by_bar,
                                     req.candle, req.volume, req.order_flow)
     zones = analyze_supply_demand(candles, external.swings, internal.events, order_blocks, req.supply_demand)
+    mins = INTERVAL_MINUTES.get(interval, 24 * 60)
+    pd = analyze_premium_discount(candles, mins, external, htf_trend, trend_at, zones, order_blocks, liquidity.sweeps,
+                                  req.premium_discount)
+    eqp = req.premium_discount.equilibrium_pct
+    for z, top, bottom, k in ([(o, o.high, o.low, o.known_index) for o in order_blocks] +
+                              [(z, z.top, z.bottom, z.known_index) for z in zones] +
+                              [(g, g.top, g.bottom, g.known_index) for g in fvgs]):
+        r = range_at(pd.ranges, k, eqp) if k < len(candles) else None
+        z.pd_location, z.pd_weight = zone_location(z.direction, top, bottom, range_as_of(candles, r, k, eqp) if r else None)
     confluence = analyze_confluence(candles, INTERVAL_MINUTES.get(interval, 24 * 60), external, internal, liquidity,
                                     order_blocks, fvgs, volume, sessions, zones, htf_trend, trend_at, htf_bundle,
-                                    req.volume.low_ratio, req.supply_demand, req.confluence)
+                                    req.volume.low_ratio, req.supply_demand, req.confluence,
+                                    pd.ranges, req.premium_discount)
     return AnalysisResult(symbol=symbol, interval=interval, candles=candles,
                           candle_analysis=analyze_candles(candles, req.candle), external=external,
                           internal=internal, realignments=internal_realignments(external, internal),
                           htf_interval=htf_name, htf_trend=htf_trend,
-                          liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs, volume=volume, sessions=sessions, order_flow=order_flow, zones=zones, confluence=confluence)
+                          liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs, volume=volume, sessions=sessions, order_flow=order_flow, zones=zones, confluence=confluence,
+                          premium_discount=pd)
