@@ -51,6 +51,7 @@ class ConfluenceParams(BaseModel):
     stop_buffer_pct: float = Field(0.05, ge=0, le=2, description="Stop this % beyond the whole zone and the sweep wick.")
     include_obs: int = Field(1, ge=0, le=1, description="1 = score confirmed order block tests too, not only supply/demand zones.")
     include_fvgs: int = Field(1, ge=0, le=1, description="1 = score confirmed fair value gap tests too.")
+    include_breakers: int = Field(1, ge=0, le=1, description="1 = score breaker / mitigation block returns too (video 26).")
 
 
 class Factor(BaseModel):
@@ -111,7 +112,8 @@ class ConfluenceResult(BaseModel):
     workflow: list[WorkflowStep]
 
 
-def _pseudo_zones(candles: list[Candle], obs: list[OrderBlock], fvgs: list[Fvg], p: ConfluenceParams) -> list[SdZone]:
+def _pseudo_zones(candles: list[Candle], obs: list[OrderBlock], fvgs: list[Fvg], p: ConfluenceParams,
+                  breakers: list | None = None) -> list[SdZone]:
     """Order blocks and FVGs as zones, so the supply/demand visit and confirmation logic is reused as is."""
     out: list[SdZone] = []
     if p.include_obs:
@@ -126,6 +128,12 @@ def _pseudo_zones(candles: list[Candle], obs: list[OrderBlock], fvgs: list[Fvg],
                               base_end=g.index, departure_end=g.known_index, known_index=g.known_index, ts=g.start_ts,
                               base_candles=1, move_ratio=g.size_ratio, checks=[], score=g.strength_score,
                               quality="high" if g.strength == "strong" else "low"))
+    if p.include_breakers:  # video 26: failed order blocks that flipped sides
+        for b in breakers or []:
+            out.append(SdZone(id=b.id, kind="BB" if b.kind == "breaker" else "MB", direction=b.direction, top=b.top, bottom=b.bottom,
+                              base_start=b.ob_index, base_end=b.ob_index, departure_end=b.break_index, known_index=b.known_index,
+                              ts=b.ob_ts, base_candles=1, move_ratio=1.0, checks=[], score=int(b.displacement),
+                              quality="high" if b.displacement else "low"))
     return out
 
 
@@ -183,6 +191,9 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
         sig, why = z.quality in ("high", "medium"), f"{z.quality}-quality {z.kind} zone ({z.score}/3)"
     elif z.kind == "OB":
         sig, why = True, "valid order block (all criteria met)"
+    elif z.kind in ("BB", "MB"):
+        name = "breaker block" if z.kind == "BB" else "mitigation block"
+        sig, why = z.quality == "high", f"{name} ({'displacement break' if z.quality == 'high' else 'no displacement: weak'})"
     else:
         g = next((x for x in fvgs if x.id == z.id), None)
         hv = bool(g and g.volume and g.volume.verdict == "confirms")
@@ -283,6 +294,8 @@ def score_setup(z: SdZone, s: ZoneSetup, candles: list[Candle], interval_minutes
     against = [b for b in recent if b.verdict == "breakout" and b.side == ("down" if bull else "up")]
     if against:
         reducers.append(f"Price was accepted {'below' if bull else 'above'} {against[-1].level:,.2f} (real break): don't fade it.")
+    if z.kind == "MB":
+        reducers.append("Mitigation block (no sweep before the break): lower confidence, half size.")
     wrong = "premium" if bull else "discount"
     if prng and pdp.wrong_half_reducer and loc == wrong:
         reducers.append(f"Zone in {wrong} of the range ({'buying expensive' if bull else 'selling cheap'}).")
@@ -398,9 +411,9 @@ def analyze_confluence(candles: list[Candle], interval_minutes: int, ext: Struct
                        htf: tuple[StructureResult, list[Candle], Callable[[int], int]] | None, low_volume_ratio: float,
                        sdp: SupplyDemandParams, p: ConfluenceParams | None = None,
                        pd_ranges: list[PdRange] | None = None, pdp: PdParams | None = None,
-                       inducements: list | None = None, breaks: list | None = None) -> ConfluenceResult:
+                       inducements: list | None = None, breaks: list | None = None, breakers: list | None = None) -> ConfluenceResult:
     p = p or ConfluenceParams()
-    pseudo = _pseudo_zones(candles, obs, fvgs, p)
+    pseudo = _pseudo_zones(candles, obs, fvgs, p, breakers)
     track(candles, pseudo, ext.swings, internal.events, [], sdp)
     out = []
     for z in sd_zones + pseudo:

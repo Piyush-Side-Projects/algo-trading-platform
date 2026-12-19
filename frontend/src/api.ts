@@ -1,4 +1,4 @@
-import type { TiltInfo, TriggerRule, DoublingResult, ComparisonRow, PsychologyResult, TraderRun, AmendResult, ExampleResult, LocationExamples, Journal, PartialCase, StylesResult, TradePlan, AccountResult, GateRisk, ParamSpec, PlanResult, ToolsResult, MtfResult, AnalysisParamSpecs, AnalysisResult, BacktestResult, Candle, Funds, Health, Order, Position, Quote, Side, StrategyInfo } from "./types";
+import type { ExecCheckResult, ExecExample, ExecParams, ExecPeriod, TiltInfo, TriggerRule, DoublingResult, ComparisonRow, PsychologyResult, TraderRun, AmendResult, ExampleResult, LocationExamples, Journal, PartialCase, StylesResult, TradePlan, AccountResult, GateRisk, ParamSpec, PlanResult, ToolsResult, MtfResult, AnalysisParamSpecs, AnalysisResult, BacktestResult, Candle, Funds, Health, Order, Position, Quote, Side, StrategyInfo } from "./types";
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, { headers: { "Content-Type": "application/json" }, ...init });
@@ -26,7 +26,7 @@ export const api = {
   positions: () => req<Position[]>("/broker/positions"),
   funds: () => req<Funds>("/broker/funds"),
   analysisParams: () => req<AnalysisParamSpecs>("/analysis/params"),
-  analysis: (body: { symbol: string; interval: string; bars: number; candle: Record<string, number>; structure: Record<string, number>; choch: Record<string, number>; bos: Record<string, number>; liquidity: Record<string, number>; order_blocks: Record<string, number>; fvg: Record<string, number>; volume: Record<string, number>; sessions: Record<string, number>; order_flow: Record<string, number>; supply_demand: Record<string, number>; confluence: Record<string, number>; premium_discount: Record<string, number>; inducement: Record<string, number>; breaks: Record<string, number>; htf: string }) =>
+  analysis: (body: { symbol: string; interval: string; bars: number; candle: Record<string, number>; structure: Record<string, number>; choch: Record<string, number>; bos: Record<string, number>; liquidity: Record<string, number>; order_blocks: Record<string, number>; fvg: Record<string, number>; volume: Record<string, number>; sessions: Record<string, number>; order_flow: Record<string, number>; supply_demand: Record<string, number>; confluence: Record<string, number>; premium_discount: Record<string, number>; inducement: Record<string, number>; breakers: Record<string, number>; breaks: Record<string, number>; htf: string }) =>
     req<AnalysisResult>("/analysis", { method: "POST", body: JSON.stringify(body) }),
   mtf: (body: Record<string, unknown>) => req<MtfResult>("/mtf", { method: "POST", body: JSON.stringify(body) }),
   riskParams: () => req<ParamSpec[]>("/risk/params"),
@@ -43,6 +43,13 @@ export const api = {
   partials: (b: Record<string, number>) => req<PartialCase[]>("/risk/partials", { method: "POST", body: JSON.stringify(b) }),
   example: (c: "A" | "B") => req<ExampleResult>(`/risk/example/${c}`),
   location: () => req<LocationExamples>("/risk/location"),
+  execCheck: (b: { symbol: string; side: Side; quantity: number; entry?: number; stop?: number; depth: "none" | "simulated"; thin?: boolean }) =>
+    req<ExecCheckResult>("/execution/check", { method: "POST", body: JSON.stringify(b) }),
+  execSettings: () => req<ExecParams>("/execution/settings"),
+  setExecSettings: (params: ExecParams, depth: "none" | "simulated") =>
+    req<ExecParams>("/execution/settings", { method: "PUT", body: JSON.stringify({ params, depth }) }),
+  execStatus: () => req<{ period: ExecPeriod; gate_depth: string; thin_market_rule: number; spread_rule: number }>("/execution/status"),
+  execExample: () => req<ExecExample>("/execution/example"),
   styles: (b: Record<string, unknown>) => req<StylesResult>("/risk/styles", { method: "POST", body: JSON.stringify(b) }),
   psychology: () => req<PsychologyResult>("/broker/psychology", { method: "POST", body: "{}" }),
   setEmotions: (id: string, e: Record<string, string>) => req<unknown>(`/broker/plans/${id}/emotions`, { method: "PUT", body: JSON.stringify(e) }),

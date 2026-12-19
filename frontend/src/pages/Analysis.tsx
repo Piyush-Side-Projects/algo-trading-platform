@@ -44,6 +44,7 @@ export const DEFAULT_LAYERS: Layers = {
   pastRanges: false,
   inducement: true,
   breaks: true,
+  breakers: true,
 };
 const CHECK_NAMES: Record<string, string> = {
   break_candle: "Break candle", volume: "Volume", trend_maturity: "Trend maturity", held_beyond: "Held beyond",
@@ -84,6 +85,7 @@ export default function Analysis() {
   const [pdP, setPdP] = useState<Record<string, number>>({});
   const [idP, setIdP] = useState<Record<string, number>>({});
   const [brP, setBrP] = useState<Record<string, number>>({});
+  const [bkP, setBkP] = useState<Record<string, number>>({});
   const [htf, setHtf] = useState("auto");
   const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
   const [data, setData] = useState<AnalysisResult | null>(null);
@@ -94,7 +96,7 @@ export default function Analysis() {
 
   useEffect(() => {
     api.watchlist().then((q) => { setQuotes(q); if (q.length) setSymbol(q[0].symbol); }).catch((e) => setError(e.message));
-    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); setFvgP(defaults(s.fvg)); setVolP(defaults(s.volume)); setSesP(defaults(s.sessions)); setOfP(defaults(s.order_flow)); setSdP(defaults(s.supply_demand)); setCfP(defaults(s.confluence)); setPdP(defaults(s.premium_discount)); setIdP(defaults(s.inducement)); setBrP(defaults(s.breaks)); })
+    api.analysisParams().then((s) => { setSpecs(s); setCandleP(defaults(s.candle)); setStructP(defaults(s.structure)); setChochP(defaults(s.choch)); setBosP(defaults(s.bos)); setLiqP(defaults(s.liquidity)); setObP(defaults(s.order_blocks)); setFvgP(defaults(s.fvg)); setVolP(defaults(s.volume)); setSesP(defaults(s.sessions)); setOfP(defaults(s.order_flow)); setSdP(defaults(s.supply_demand)); setCfP(defaults(s.confluence)); setPdP(defaults(s.premium_discount)); setIdP(defaults(s.inducement)); setBkP(defaults(s.breakers)); setBrP(defaults(s.breaks)); })
       .catch((e) => setError(e.message));
   }, []);
 
@@ -102,12 +104,12 @@ export default function Analysis() {
   useEffect(() => {
     if (!symbol || !specs) return;
     const t = setTimeout(() => {
-      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, fvg: fvgP, volume: volP, sessions: sesP, order_flow: ofP, supply_demand: sdP, confluence: cfP, premium_discount: pdP, inducement: idP, breaks: brP, htf })
+      api.analysis({ symbol, interval, bars, candle: candleP, structure: structP, choch: chochP, bos: bosP, liquidity: liqP, order_blocks: obP, fvg: fvgP, volume: volP, sessions: sesP, order_flow: ofP, supply_demand: sdP, confluence: cfP, premium_discount: pdP, inducement: idP, breakers: bkP, breaks: brP, htf })
         .then((d) => { setData(d); setError(""); setPinned(null); })
         .catch((e) => setError(e.message));
     }, 250);
     return () => clearTimeout(t);
-  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, fvgP, volP, sesP, ofP, sdP, cfP, pdP, idP, brP, htf, specs]);
+  }, [symbol, interval, bars, candleP, structP, chochP, bosP, liqP, obP, fvgP, volP, sesP, ofP, sdP, cfP, pdP, idP, bkP, brP, htf, specs]);
 
   const shown = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
   const onScreen = data && range
@@ -167,6 +169,7 @@ export default function Analysis() {
         <Check on={layers.pastRanges} set={() => toggle("pastRanges")} text="Earlier impulse ranges (replaced or broken)" />
         <Check on={layers.inducement} set={() => toggle("inducement")} text="Inducement (IDM), its sweep and golden-rule entries" />
         <Check on={layers.breaks} set={() => toggle("breaks")} text="Key-level breaks: sweep vs real breakout, retest / reversal entries" />
+        <Check on={layers.breakers} set={() => toggle("breakers")} text="Breaker (BB) / mitigation (MB) blocks" />
         <Check on={layers.cfGrades} set={() => toggle("cfGrades")} text="Confluence grades A / B at zone entries" />
         <Check on={layers.cfAll} set={() => toggle("cfAll")} text="Also weak confluence (C / D: cut size or pass)" />
         <Check on={layers.sdZones} set={() => toggle("sdZones")} text="Supply and demand zones" />
@@ -197,6 +200,7 @@ export default function Analysis() {
           <ParamGroup title="Premium / discount (video 24)" specs={specs.premium_discount} values={pdP} set={setPdP} />
           <ParamGroup title="Inducement (video 25)" specs={specs.inducement} values={idP} set={setIdP} />
           <ParamGroup title="Sweep vs breakout (video 28)" specs={specs.breaks} values={brP} set={setBrP} />
+          <ParamGroup title="Breaker / mitigation blocks (video 26)" specs={specs.breakers} values={bkP} set={setBkP} />
           <ParamGroup title="Order flow (video 17)" specs={specs.order_flow} values={ofP} set={setOfP} />
           <ParamGroup title="Supply and demand zones (video 18)" specs={specs.supply_demand} values={sdP} set={setSdP} />
           <ParamGroup title="NSE sessions (video 15, optional, intraday)" specs={specs.sessions} values={sesP} set={setSesP} />
@@ -205,7 +209,7 @@ export default function Analysis() {
           <ParamGroup title="BOS quality (video 10, plus the shared CHoCH settings below)" specs={specs.bos} values={bosP} set={setBosP} />
           <ParamGroup title="CHoCH quality (video 9; lookback, body, beyond, volume and retest also apply to BOS)" specs={specs.choch} values={chochP} set={setChochP} />
           <ParamGroup title="Candle thresholds" specs={specs.candle} values={candleP} set={setCandleP} />
-          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setFvgP(defaults(specs.fvg)); setVolP(defaults(specs.volume)); setSesP(defaults(specs.sessions)); setOfP(defaults(specs.order_flow)); setSdP(defaults(specs.supply_demand)); setCfP(defaults(specs.confluence)); setPdP(defaults(specs.premium_discount)); setIdP(defaults(specs.inducement)); setBrP(defaults(specs.breaks)); setHtf("auto"); }}>Reset to defaults</button>
+          <button onClick={() => { setCandleP(defaults(specs.candle)); setStructP(defaults(specs.structure)); setChochP(defaults(specs.choch)); setBosP(defaults(specs.bos)); setLiqP(defaults(specs.liquidity)); setObP(defaults(specs.order_blocks)); setFvgP(defaults(specs.fvg)); setVolP(defaults(specs.volume)); setSesP(defaults(specs.sessions)); setOfP(defaults(specs.order_flow)); setSdP(defaults(specs.supply_demand)); setCfP(defaults(specs.confluence)); setPdP(defaults(specs.premium_discount)); setIdP(defaults(specs.inducement)); setBkP(defaults(specs.breakers)); setBrP(defaults(specs.breaks)); setHtf("auto"); }}>Reset to defaults</button>
         </>}
       </section>
 
@@ -268,6 +272,7 @@ export default function Analysis() {
         {data && <PremiumDiscountPanel data={data} />}
         {data && <InducementPanel data={data} />}
         {data && <BreaksPanel data={data} />}
+        {data && <BreakerPanel data={data} />}
         {data && <ConfluencePanel data={data} onPick={setPinned} showWeak={layers.cfAll} />}
         {data && <EventsTable data={data} onPick={setPinned} />}
       </div>
@@ -923,6 +928,45 @@ function BreaksPanel({ data }: { data: AnalysisResult }) {
       <p className="muted small">Mostly acceptance = breakout: wait for the retest. Mostly rejection = sweep: enter the other way after a CHoCH. Mixed = pass. A buy plan can carry the verdict (Trade management tab); the risk gate refuses mixed or developing breaks, buying a swept high and fading a real breakdown.</p>
       <h3>Four mistakes</h3>
       <ol className="checklist">{br.mistakes.map((m) => <li key={m}>{m}</li>)}</ol>
+    </section>
+  );
+}
+
+// ---- Breaker and mitigation blocks (video 26) ----
+const BK_Q: Record<string, string> = {
+  displacement_break: "1. Structure broken with strong displacement", old_ob: "2. The old order block that failed", prior_sweep: "3. Sweep before the break (breaker)",
+  discount: "4. Zone in discount", premium: "4. Zone in premium", inducement_swept: "5. Inducement swept on the pullback", first_return: "6. First return to the zone",
+  reaction: "7. Confirming reaction in the zone", stop_and_rr: "8. Stop beyond the zone, solid R:R",
+};
+
+function BreakerPanel({ data }: { data: AnalysisResult }) {
+  const all = data.breakers.breakers;
+  const live = all.filter((b) => b.status !== "invalidated");
+  const setups = all.flatMap((b) => b.setups.map((s) => ({ b, s }))).sort((x, y) => y.s.entry_index - x.s.entry_index);
+  const latest = setups[0];
+  const taken = setups.filter(({ s }) => s.verdict !== "pass" && s.result_r !== null);
+  const total = taken.reduce((a, { s }) => a + (s.result_r ?? 0) * s.size_factor, 0);
+  return (
+    <section className="card">
+      <h2>Breaker and mitigation blocks <span className="muted small">(video 26; failed order blocks that flipped)</span></h2>
+      <p className="small">{live.length} live: {live.filter((b) => b.kind === "breaker").length} breaker(s) (sweep before the break, stronger), {live.filter((b) => b.kind === "mitigation").length} mitigation block(s) (no sweep, half size).
+        {taken.length > 0 && <> Takes so far: {total >= 0 ? "+" : ""}{total.toFixed(1)}R over {taken.length} (mitigation at half size).</>}</p>
+      {live.length > 0 && (
+        <table>
+          <thead><tr><th>Type</th><th>Zone</th><th>Break</th><th>Displacement</th><th>Touches</th><th>Status</th></tr></thead>
+          <tbody>{live.slice(-6).reverse().map((b) => (
+            <tr key={b.id}><td className={b.direction === "bullish" ? "up" : "down"}>{b.kind === "breaker" ? "Breaker" : "Mitigation"} {b.direction === "bullish" ? "+" : "−"}</td>
+              <td className="small">{money(b.bottom)}–{money(b.top)}</td><td className="small">{b.break_kind} {day(data.candles[b.break_index].ts)}</td>
+              <td className={`small ${b.displacement ? "up" : "down"}`}>{b.displacement ? "yes" : "weak"}</td><td>{b.touches.length}</td><td className="small">{b.status}</td></tr>
+          ))}</tbody>
+        </table>
+      )}
+      {latest && <>
+        <h3>Latest return: {latest.b.kind} {day(latest.s.entry_ts)} <span className={latest.s.verdict === "pass" ? "down" : "up"}>{latest.s.verdict}</span> (grade {latest.s.grade})</h3>
+        <ol className="checklist">{latest.s.checklist.map((q) => <li key={q.name}>{mark(q.passed)} <b>{BK_Q[q.name] ?? q.name}</b>: {q.detail}</li>)}</ol>
+        <p className="small">Entry {money(latest.s.entry)}, stop {money(latest.s.stop)}{latest.s.target !== null ? <>, target {money(latest.s.target)} ({latest.s.target_source}), 1:{latest.s.rr?.toFixed(1)}</> : ", no target level"}. {latest.s.note}</p>
+      </>}
+      {data.breakers.warnings.length > 0 && <><h3>Watch out</h3><ul className="checklist">{data.breakers.warnings.map((w) => <li key={w} className="down">! {w}</li>)}</ul></>}
     </section>
   );
 }

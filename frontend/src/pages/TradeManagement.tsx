@@ -15,7 +15,7 @@ export default function TradeManagement() {
   const [f, setF] = useState({
     symbol: "INFY", entry: 6400, stop: 6320, t1: 6480, t1pct: 50, t2: 6640, timeframe: "1d", mode: "breakeven_after_bos" as Mode,
     beLevel: 6520 as number | "", zone: 6330 as number | "", choch: true, news: "", timeStop: 12, progress: 1, note: "", grade: "B", invalidation: 6330 as number | "", checklist: false,
-    rangeLow: "" as number | "", rangeHigh: "" as number | "", inducement: "" as number | "",
+    rangeLow: "" as number | "", rangeHigh: "" as number | "", inducement: "" as number | "", zoneKind: "",
     breakSide: "" as "" | "up" | "down", breakVerdict: "" as "" | "sweep" | "breakout" | "mixed" | "developing",
   });
   const [plans, setPlans] = useState<TradePlan[]>([]);
@@ -42,7 +42,7 @@ export default function TradeManagement() {
       const p = await api.createPlan({
         symbol: f.symbol, direction: "bullish", entry: f.entry, stop: f.stop, note: f.note, setup_grade: f.grade || null, checklist_done: f.checklist, invalidation: f.invalidation === "" ? null : f.invalidation,
         range_low: f.rangeLow === "" ? null : f.rangeLow, range_high: f.rangeHigh === "" ? null : f.rangeHigh,
-        inducement_level: f.inducement === "" ? null : f.inducement,
+        inducement_level: f.inducement === "" ? null : f.inducement, zone_kind: f.zoneKind || null,
         break_side: f.breakSide || null, break_verdict: f.breakVerdict || null,
         targets: [{ price: f.t1, close_pct: f.t1pct, label: "T1" }, { price: f.t2, close_pct: 100, label: "T2" }],
         rules: { timeframe: f.timeframe, stop_mode: f.mode, breakeven_level: f.beLevel === "" ? null : f.beLevel, exit_zone_close: f.zone === "" ? null : f.zone,
@@ -84,6 +84,8 @@ export default function TradeManagement() {
         <label className="check"><input type="checkbox" checked={f.checklist} onChange={() => setF({ ...f, checklist: !f.checklist })} /> I went through the pre-trade checklist (Risk tab)</label>
         <div className="row wrap" title="Video 24: low and high of the impulse leg that broke structure (Chart analysis → Premium vs discount). With both set, the risk gate refuses a buy above the 50% line.">
           <label>Impulse range low{n("rangeLow", 0.05, true)}</label><label>Impulse range high{n("rangeHigh", 0.05, true)}</label>
+          <label title="Video 26: a mitigation block (no sweep before the break) is capped at half risk by the gate.">Zone type<select value={f.zoneKind} onChange={(e) => setF({ ...f, zoneKind: e.target.value })}>
+            <option value="">other</option><option value="breaker">breaker block</option><option value="mitigation">mitigation block</option></select></label>
           <label title="Video 25: the obvious low in front of your zone. The gate refuses a buy at or above it (not swept yet).">Inducement level{n("inducement", 0.05, true)}</label>
         </div>
         <div className="row wrap" title="Video 28: the key level this trade is built on and its verdict from the chart (Chart analysis → Sweep or real breakout?).">

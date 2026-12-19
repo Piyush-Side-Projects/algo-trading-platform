@@ -84,6 +84,8 @@ class TradePlan(BaseModel):
     # a breakout of a high (on the retest) or a sweep of a low (after the CHoCH); mixed / developing = pass.
     break_side: Literal["up", "down"] | None = None
     break_verdict: Literal["sweep", "breakout", "mixed", "developing"] | None = None
+    # Video 26: the zone type the plan trades. A mitigation block (no sweep before the break) gets reduced risk.
+    zone_kind: str | None = Field(None, pattern="^(breaker|mitigation|)$")
 
     @model_validator(mode="after")
     def _shape(self):

@@ -157,7 +157,7 @@ export default function Risk() {
         </section>
 
         {loc && <section className="card">
-          <h2>Location and R <span className="muted small">(videos 24, 25 and 28: each example shown as the video told it, then on an NSE stock with the same R)</span></h2>
+          <h2>Location and R <span className="muted small">(videos 24 to 28: each example shown as the video told it, then on an NSE stock with the same R)</span></h2>
           <Original o={loc.comparison.original} />
           <p className="small"><b>NSE version</b>: {loc.comparison.market}</p>
           <ol className="checklist small">{loc.comparison.steps.map((t) => <li key={t}>{t}</li>)}</ol>
@@ -182,6 +182,18 @@ export default function Risk() {
             <Stat k="If stopped" v={`-1R (${rupees(loc.example.risk)})`} cls="down" />
           </div>
           <p className="muted small">On NSE delivery only the long side applies. {loc.example.bearish}</p>
+          <h3>Breaker vs mitigation block (video 26)</h3>
+          <p className="small muted"><b>Video's original</b> ({loc.breaker.original.market}): {loc.breaker.original.summary.join(" ")}</p>
+          <p className="small"><b>NSE version</b>: {loc.breaker.market}, same R. Step by step:</p>
+          <ol className="checklist small">{loc.breaker.steps.map((t) => <li key={t}>{t}</li>)}</ol>
+          <table>
+            <thead><tr><th>Case</th><th className="num">Entry</th><th className="num">Stop</th><th className="num">Target</th><th className="num">Risk</th><th className="num">Shares</th><th className="num">If it works</th></tr></thead>
+            <tbody>{loc.breaker.rows.map((r) => (
+              <tr key={r.case}><td>{r.case}</td><td className="num">{money(r.entry)}</td><td className="num">{money(r.stop)}</td><td className="num">{money(r.target)}</td>
+                <td className="num">{r.risk_pct}%</td><td className="num">{r.shares}{r.capped_shares < r.shares ? ` (cap ${r.capped_shares})` : ""}</td><td className="num up"><b>+{r.result_r}R</b></td></tr>
+            ))}</tbody>
+          </table>
+          <p className="muted small">{loc.breaker.note}</p>
           <h3>Inducement: early buyer vs patient trader (video 25)</h3>
           <Original o={loc.inducement.original} />
           <p className="small"><b>NSE version</b>: {loc.inducement.market}. Step by step:</p>
