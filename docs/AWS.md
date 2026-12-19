@@ -78,6 +78,29 @@ The first scan runs at 6:30 PM IST on the next weekday. To run it now: AWS conso
 `algo-trading-EveningFunction-…` function > **Test** > event `{"refresh_universe": true}` > **Test**. The first run
 backfills history for ~200 stocks and takes several minutes.
 
+## Kite (read-only + price alerts)
+
+The app reads orders, fills, positions and holdings and sets price alerts. It has no code path that places, changes
+or cancels an order (no order or GTT method exists in `backend/app/kite/client.py`).
+
+| When (IST, weekdays) | What |
+| --- | --- |
+| 8:30 AM | Alert with the login link (`/api/kite/login`). You log in on Zerodha's own page; password and TOTP are never stored or automated. |
+| after login | Zerodha sends you back to `/api/kite/callback`; the access token is kept in DynamoDB until 6 AM next day. |
+| every 5 min, 9:15-15:35 | New fills: a journal entry waiting for your check-in + a "fill" alert. Held stocks with an entry call: alerts when price hits the stop, T1 (sell half, stop to breakeven) or the final target. Each alert once. |
+| after the 6:30 PM scan | Kite price alerts at each Radar stock's buy zone (`LTP <= top of zone`), named `algo <SYMBOL> buy zone`. Stale ones are removed. Your own alerts are never touched, and 50 of Kite's 500 slots are always left free for you. |
+
+### One-time Kite setup
+1. Go to https://developers.kite.trade, log in, and create an app of type **Personal** (free).
+2. **Redirect URL**: `https://algo-trading-ui.pages.dev/api/kite/callback`. Postback URL: leave empty.
+3. Copy the **API key** and **API secret** from the app page.
+4. AWS console (Mumbai) > **Systems Manager** > **Parameter Store** > **Create parameter**, twice:
+   - Name `/algo-trading/kite/api_key`, Tier **Standard**, Type **SecureString**, Value = the API key
+   - Name `/algo-trading/kite/api_secret`, Tier **Standard**, Type **SecureString**, Value = the API secret
+   Keep the default KMS key (`alias/aws/ssm`, free). Don't paste these anywhere else.
+5. Open `https://algo-trading-ui.pages.dev/api/kite/login` once to test: after the Zerodha login you land back on the
+   app with `?kite=connected`, and `/api/kite/session` shows your user id.
+
 ## Data sources and their limits
 
 - **NSE bhavcopy** (`nsearchives.nseindia.com`), daily at about 6 PM IST: official daily OHLCV with ISIN, series and

@@ -271,9 +271,14 @@ class DynamoStore(Store):
         return _from_dynamo(res["Attributes"])
 
     def update_if(self, pk: str, sk: str, field: str, expected: Any, new: Any) -> bool:
-        return self._conditional(self.t.update_item, Key={"pk": pk, "sk": sk}, UpdateExpression="SET #f = :new",
-                                 ConditionExpression="#f = :old", ExpressionAttributeNames={"#f": field},
-                                 ExpressionAttributeValues={":new": _to_dynamo(new), ":old": _to_dynamo(expected)})
+        kw: dict[str, Any] = {"Key": {"pk": pk, "sk": sk}, "UpdateExpression": "SET #f = :new", "ExpressionAttributeNames": {"#f": field}}
+        if expected is None:  # "not set yet", and the item itself must exist
+            kw["ConditionExpression"] = "attribute_exists(pk) AND attribute_not_exists(#f)"
+            kw["ExpressionAttributeValues"] = {":new": _to_dynamo(new)}
+        else:
+            kw["ConditionExpression"] = "#f = :old"
+            kw["ExpressionAttributeValues"] = {":new": _to_dynamo(new), ":old": _to_dynamo(expected)}
+        return self._conditional(self.t.update_item, **kw)
 
 
 @lru_cache

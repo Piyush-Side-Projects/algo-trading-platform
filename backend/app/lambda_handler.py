@@ -1,7 +1,10 @@
 """AWS Lambda entry points (see infra/template.yaml).
 
 api      the FastAPI app behind the Lambda function URL (the Pages Function forwards /api/* here)
-evening  the 6:30 PM IST scan; invoke by hand with {"refresh_universe": true} to re-run the weekly filters now
+evening  the 6:30 PM IST scan; invoke by hand with {"refresh_universe": true} to re-run the weekly filters now.
+         Afterwards, Kite price alerts are synced to the Radar buy zones (when Kite is logged in today).
+morning  8:30 AM IST: the Kite login link alert
+market   every 5 minutes, 9:15-15:35 IST: new fills (journal + check-in alert) and management alerts
 """
 import logging
 
@@ -18,6 +21,51 @@ def evening(event, context):
     from app.cloud.store import get_store
     from app.jobs.evening import EveningJob
 
-    result = EveningJob(get_store(), get_candle_store()).run(refresh_universe=bool((event or {}).get("refresh_universe")))
+    store = get_store()
+    result = EveningJob(store, get_candle_store()).run(refresh_universe=bool((event or {}).get("refresh_universe")))
+    result["kite_alerts"] = _sync_kite_alerts(store)
     logging.info("evening scan: %s", result)
+    return result
+
+
+def _sync_kite_alerts(store) -> dict | str:
+    from app.cloud.secrets import MissingSecret
+    from app.kite import session, watch
+    from app.kite.client import KiteError
+
+    try:
+        _, rows = store.latest_scan()
+        return session.guarded(store, lambda k: watch.sync_price_alerts(store, k, rows))
+    except (session.NotLoggedIn, MissingSecret, KiteError) as e:
+        return f"skipped: {e}"
+
+
+def morning(event, context):
+    from datetime import datetime
+
+    from app.cloud.store import get_store
+    from app.config import settings
+    from app.kite import watch
+
+    watch.morning(get_store(), settings.ui_origin, datetime.now(watch.IST).date())
+    return {"ok": True}
+
+
+def market(event, context):
+    from datetime import datetime, timezone
+
+    from app.cloud.secrets import MissingSecret
+    from app.cloud.store import get_store
+    from app.kite import session, watch
+    from app.kite.client import KiteError
+
+    now = datetime.now(timezone.utc)
+    if not watch.in_market_hours(now):
+        return {"skipped": "outside market hours"}
+    store = get_store()
+    try:
+        result = session.guarded(store, lambda k: watch.poll(store, k, now))
+    except (session.NotLoggedIn, MissingSecret, KiteError) as e:
+        result = {"skipped": str(e)}
+    logging.info("market poll: %s", result)
     return result

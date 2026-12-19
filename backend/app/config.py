@@ -28,6 +28,7 @@ class Settings(BaseSettings):
 
     # Cloudflare Access check (app/cloud/auth.py). On AWS, require_auth is on and every /api request must carry a
     # valid Access login token for one of access_emails; locally it is off. All three values are comma-separated.
+    ui_origin: str = "https://algo-trading-ui.pages.dev"  # links in alerts / Telegram point here
     require_auth: bool = False
     access_team_domain: str = ""  # e.g. piyush-trading.cloudflareaccess.com
     access_aud: str = ""  # the Access application's audience tag(s)

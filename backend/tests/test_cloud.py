@@ -65,6 +65,9 @@ def test_atomic_counters_and_transitions(store):
     store.put({"pk": "PLAN#INE1", "sk": "ACTIVE", "status": "LOCKED"})
     assert store.update_if("PLAN#INE1", "ACTIVE", "status", "LOCKED", "TAKEN")
     assert not store.update_if("PLAN#INE1", "ACTIVE", "status", "LOCKED", "TAKEN")  # a double tap loses
+    assert store.update_if("PLAN#INE1", "ACTIVE", "used", None, True)  # "not set yet" -> set, once
+    assert not store.update_if("PLAN#INE1", "ACTIVE", "used", None, True)
+    assert not store.update_if("PLAN#NONE", "ACTIVE", "used", None, True)  # missing item
 
 
 def test_scan_calls_instruments_roundtrip(store):
