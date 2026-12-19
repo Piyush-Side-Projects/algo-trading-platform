@@ -71,6 +71,29 @@ class RiskGate(Broker):
         self.tilt_days: set = set()  # IST dates on which the tilt stop fired (recovery protocol)
         self.depth: DepthProvider = NoDepth()  # order book feed (video 27); none until a broker depth feed is wired
         self.exec_params = ExecParams()
+        self.frozen_version: str | None = None  # video 31: rules version the 7-stage model is currently judged on
+
+    def model_status(self) -> dict:
+        """Video 31 rollout: closed 7-stage trades on the frozen rules version, live expectancy and the risk allowed now."""
+        p = self.params
+        rs = [e.result_r for e in self.journal if (pl := self.plans.get(e.plan_id)) is not None and pl.entry_model == "seven_stage"
+              and pl.rules_version == self.frozen_version]
+        exp = round(sum(rs) / len(rs), 3) if rs else None
+        need = p.backtest_expectancy_r * p.rollout_match_pct / 100
+        full = (not p.live_rollout) or (len(rs) >= p.rollout_min_trades and p.backtest_expectancy_r > 0 and exp is not None and exp >= need)
+        risk = p.risk_pct if full else min(p.risk_pct, p.rollout_risk_pct)
+        if not p.live_rollout:
+            why = "Live rollout is off: full risk."
+        elif full:
+            why = f"Live expectancy {exp}R over {len(rs)} trades matches the backtest ({p.backtest_expectancy_r}R): full risk."
+        elif p.backtest_expectancy_r <= 0:
+            why = "Set the backtest expectancy (50-setup backtest) first; until then 7-stage trades use the rollout risk."
+        elif len(rs) < p.rollout_min_trades:
+            why = f"{len(rs)} of {p.rollout_min_trades} live 7-stage trades so far: stay at {p.rollout_risk_pct:g}% risk."
+        else:
+            why = f"Live expectancy {exp}R is below {p.rollout_match_pct:g}% of the backtest's {p.backtest_expectancy_r}R: stay at {p.rollout_risk_pct:g}%."
+        return {"frozen_version": self.frozen_version, "trades_on_version": len(rs), "freeze_trades": p.freeze_trades,
+                "live_expectancy_r": exp, "backtest_expectancy_r": p.backtest_expectancy_r, "risk_pct_now": risk, "full_risk": full, "note": why}
 
     @property
     def is_live(self) -> bool:  # type: ignore[override]
@@ -211,6 +234,19 @@ class RiskGate(Broker):
             if req.stop_price >= o:
                 return (f"the stop {req.stop_price:,.2f} is inside the leg: put it beyond the origin {o:,.2f} (the sweep low), "
                         "not at 79%, where a normal wick takes it out")
+        if self.params.seven_stage_rule and plan.entry_model == "seven_stage":
+            if plan.stages_passed is None:
+                return "a 7-stage plan needs its stage record: check each stage on the chart and journal it (mistake 4: not journaling)"
+            if plan.stages_passed < 7:
+                st = plan.first_failed_stage or f"stage {plan.stages_passed + 1}"
+                return f"only {plan.stages_passed} of 7 stages passed ({st} failed): each stage is a hard filter, stop here (mistake 1: skipping stages)"
+            if not plan.rules_version:
+                return "a 7-stage plan needs the rules version it was checked under (shown on the chart panel)"
+            if self.params.freeze_trades and self.frozen_version and plan.rules_version != self.frozen_version:
+                n = self.model_status()["trades_on_version"]
+                if n < self.params.freeze_trades:
+                    return (f"the rules changed (version {plan.rules_version}, frozen {self.frozen_version}) after only {n} trade(s): "
+                            f"judge the model over {self.params.freeze_trades} trades before changing it (mistake 2)")
         if self.params.break_rule and plan.break_verdict:
             v, side = plan.break_verdict, plan.break_side
             if v == "mixed":
@@ -243,6 +279,12 @@ class RiskGate(Broker):
             ok = int(one_r * mf // (ref - req.stop_price))
             return (f"a mitigation block (no sweep before the break) is lower confidence: risk at most {mf:g}R; this risks "
                     f"{risk / one_r:.2f}R. Size {ok:,} shares or fewer")
+        if plan.entry_model == "seven_stage" and self.params.live_rollout:
+            ms = self.model_status()
+            cap_r = one_r * ms["risk_pct_now"] / self.params.risk_pct
+            if risk > cap_r * RISK_TOLERANCE:
+                ok = int(cap_r // (ref - stop_fill))
+                return f"live rollout: 7-stage trades risk {ms['risk_pct_now']:g}% for now ({ms['note']}) This risks {risk / one_r:.2f}R; size {ok:,} shares or fewer"
         if risk > one_r * RISK_TOLERANCE:
             ok = int(one_r // (ref - stop_fill))
             return (f"risks ₹{risk:,.0f} = {risk / one_r:.2f}R, above 1R (₹{one_r:,.0f} = {self.params.risk_pct:g}% of equity); "
@@ -253,6 +295,11 @@ class RiskGate(Broker):
         cap = equity * self.params.max_position_pct / 100
         if ref * req.quantity > cap:
             return f"needs ₹{ref * req.quantity:,.0f}, above the max position size (₹{cap:,.0f}, {self.params.max_position_pct:g}% of equity)"
+        if plan.entry_model == "seven_stage" and plan.rules_version:
+            # Video 31: freeze the rules on the first 7-stage trade; a new version is adopted only after `freeze_trades`.
+            if self.frozen_version is None or (self.frozen_version != plan.rules_version
+                                               and self.model_status()["trades_on_version"] >= self.params.freeze_trades):
+                self.frozen_version = plan.rules_version
         return None
 
     def place_order(self, req: OrderRequest) -> Order:

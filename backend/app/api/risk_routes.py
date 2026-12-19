@@ -418,6 +418,11 @@ class JournalRow(BaseModel):
     tag: str | None = None
     suggested_tag: str = "plan"
     triggers: list[str] = []
+    # Video 31: the stage record of a 7-stage-model trade, kept on the journal row.
+    entry_model: str | None = None
+    stages_passed: int | None = None
+    first_failed_stage: str | None = None
+    rules_version: str | None = None
 
 
 class Journal(BaseModel):
@@ -426,6 +431,17 @@ class Journal(BaseModel):
     fingerprint: Fingerprint
     emotions: list[str]
     note: str
+
+
+def _stage_fields(plan) -> dict:
+    return {"entry_model": plan.entry_model, "stages_passed": plan.stages_passed, "first_failed_stage": plan.first_failed_stage,
+            "rules_version": plan.rules_version}
+
+
+@router.get("/broker/model-status")
+def model_status(b: RiskGate = Depends(deps.broker)):
+    """Video 31 rollout: frozen rules version, 7-stage trades on it, live vs backtest expectancy and the risk allowed now."""
+    return b.model_status()
 
 
 @router.get("/broker/journal", response_model=Journal)
@@ -443,7 +459,8 @@ def journal(b: RiskGate = Depends(deps.broker)):
                                opened_at=r.opened_at, closed_at=r.closed_at, result_r=r.result_r,
                                exit_reason=e.exit_reason if e else None, warnings=e.warnings if e else [],
                                emotions=r.emotions, flags=flags.get(r.plan_id, []), tilt_signs=record_signs(r), tag=r.tag,
-                               suggested_tag="tilt" if record_signs(r) else "plan", triggers=r.triggers))
+                               suggested_tag="tilt" if record_signs(r) else "plan", triggers=r.triggers,
+                               **_stage_fields(b.plans[r.plan_id])))
     rows.sort(key=lambda x: x.opened_at, reverse=True)
     styles: dict[str, list[float]] = {}
     for e in b.journal:
@@ -539,10 +556,12 @@ def location_examples(equity: float = 1_000_000, risk_pct: float = 1.0, max_posi
     from app.analysis.inducement import inducement_example
     from app.analysis.power_of_three import amd_example
     from app.analysis.ote import ote_example
+    from app.analysis.seven_stage import seven_stage_example
     from app.analysis.premium_discount import location_comparison, location_example
     if equity <= 0 or not 0.1 <= risk_pct <= 5:
         raise HTTPException(400, "equity must be positive and risk_pct 0.1 to 5")
     return {"comparison": location_comparison(equity, risk_pct), "example": location_example(equity, risk_pct, max_position_pct),
             "inducement": inducement_example(equity, risk_pct), "breaker": breaker_example(equity, risk_pct, max_position_pct),
             "breaks": break_examples(equity, risk_pct, max_position_pct),
-            "amd": amd_example(equity, risk_pct, max_position_pct), "ote": ote_example(equity, risk_pct, max_position_pct)}
+            "amd": amd_example(equity, risk_pct, max_position_pct), "ote": ote_example(equity, risk_pct, max_position_pct),
+            "seven_stage": seven_stage_example(equity, risk_pct, max_position_pct)}
