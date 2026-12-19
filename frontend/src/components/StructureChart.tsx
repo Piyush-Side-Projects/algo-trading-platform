@@ -49,6 +49,8 @@ export interface Layers {
   premiumDiscount: boolean; // video 24: premium / discount shading of the latest impulse range
   pastRanges: boolean; // earlier ranges (replaced or broken)
   inducement: boolean; // video 25: inducement levels (IDM), their sweep and the golden-rule entry
+  breaks: boolean; // video 28: key-level breaks labelled sweep / breakout / mixed, with retest and reversal entries
+  breakers: boolean; // video 26: breaker / mitigation blocks (flipped order blocks)
   amd: boolean; // video 29: period open line, accumulation box, manipulation and AMD entries
 }
 
@@ -464,6 +466,23 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         }
       }
     }
+    // Video 26: breaker (BB) / mitigation (MB) blocks: the old OB box from the break to invalidation, faded when depleted.
+    if (layers.breakers) {
+      for (const b of data.breakers.breakers) {
+        if (b.status === "invalidated" && !layers.usedOrderBlocks) continue;
+        const bull = b.direction === "bullish";
+        const end = toTime(data.candles[b.invalidated_index ?? lastIdx].ts);
+        const a = b.status === "depleted" || b.status === "invalidated" || !b.displacement ? 0.45 : 1;
+        const col = bull ? `34,197,94` : `239,68,68`;
+        z.push({ from: toTime(data.candles[b.break_index].ts), to: end, top: b.top, bottom: b.bottom, fill: `rgba(${col},${0.12 * a})`, border: `rgba(${col},${0.9 * a})`,
+          label: `${b.kind === "breaker" ? "BB" : "MB"}${bull ? "+" : "−"}${b.displacement ? "" : " weak"}${b.touches.length ? ` ×${b.touches.length}` : ""}` });
+        for (const s of b.setups) {
+          if (s.verdict === "pass") continue;
+          m.push({ time: toTime(s.entry_ts), position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: bull ? UP : DOWN, size: 1,
+            text: `${b.kind === "breaker" ? "BB" : "MB"} ${s.grade}${s.size_factor < 1 ? " ½" : ""}` });
+        }
+      }
+    }
     // Video 25: labelled inducement (IDM n/5), its sweep, and golden-rule entries with stop and target.
     if (layers.inducement) {
       const ind = data.inducement;
@@ -485,6 +504,25 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         z.push({ from: start, to: end, top: Math.max(s.entry, s.stop), bottom: Math.min(s.entry, s.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
         if (s.target !== null) z.push({ from: start, to: end, top: Math.max(s.entry, s.target), bottom: Math.min(s.entry, s.target), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)", label: `1:${s.rr?.toFixed(1)}${s.meets_rr ? " ✓" : ""}` });
         m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: "#f472b6", size: 1, text: "IDM entry" });
+      }
+    }
+    // Video 28: each taken key level, its verdict, and the retest / reversal entry (never on the break candle).
+    if (layers.breaks) {
+      const tag = { sweep: "Sweep", breakout: "Breakout", mixed: "Mixed: pass", developing: "Break?" } as const;
+      for (const b of data.breaks.breaks) {
+        const up = b.side === "up";
+        const col = b.verdict === "breakout" ? UP : b.verdict === "sweep" ? DOWN : "#94a3b8";
+        // Mixed breaks get a plain grey dot (pass); verdicts show how many of the 5 signs agree.
+        const score = b.verdict === "breakout" ? ` ${b.acceptance}/5` : b.verdict === "sweep" ? ` ${b.rejection}/5` : "";
+        m.push({ time: toTime(b.ts), position: up ? "aboveBar" : "belowBar", shape: b.verdict === "mixed" ? "circle" : "square", color: col,
+          size: b.verdict === "mixed" ? 0.4 : 0.7, text: b.verdict === "mixed" ? "" : `${tag[b.verdict]}${score}` });
+        const s = b.setup;
+        if (!s || s.state !== "entry" || s.entry_index === null || s.entry === null || s.stop === null) continue;
+        const bull = s.direction === "bullish";
+        const start = toTime(data.candles[s.entry_index].ts), end = toTime(data.candles[s.outcome_index ?? Math.min(s.entry_index + 15, lastIdx)].ts);
+        z.push({ from: start, to: end, top: Math.max(s.entry, s.stop), bottom: Math.min(s.entry, s.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
+        if (s.target !== null) z.push({ from: start, to: end, top: Math.max(s.entry, s.target), bottom: Math.min(s.entry, s.target), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)", label: `1:${s.rr?.toFixed(1)}${s.meets_rr ? " ✓" : ""}` });
+        m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: col, size: 1, text: s.kind === "retest" ? "Retest entry" : "Reversal entry" });
       }
     }
     // Video 29: per week (or day): the open as a line, the accumulation box, the manipulation extreme and the entry.

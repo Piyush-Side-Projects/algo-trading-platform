@@ -157,8 +157,10 @@ export default function Risk() {
         </section>
 
         {loc && <section className="card">
-          <h2>Location and R <span className="muted small">(video 24, the video's prices ÷ 10 in INR)</span></h2>
-          <p className="small">Bullish range ₹{loc.comparison.low.toLocaleString("en-IN")} → ₹{loc.comparison.high.toLocaleString("en-IN")}, equilibrium ₹{loc.comparison.equilibrium.toLocaleString("en-IN")}. Same ₹60 risk a share, same target at the high:</p>
+          <h2>Location and R <span className="muted small">(videos 24 to 29: each example shown as the video told it, then on an NSE stock with the same R)</span></h2>
+          <Original o={loc.comparison.original} />
+          <p className="small"><b>NSE version</b>: {loc.comparison.market}</p>
+          <ol className="checklist small">{loc.comparison.steps.map((t) => <li key={t}>{t}</li>)}</ol>
           <table>
             <thead><tr><th>Trader</th><th>Half</th><th className="num">Entry</th><th className="num">Stop</th><th className="num">Risk</th><th className="num">Reward to high</th><th className="num">R</th></tr></thead>
             <tbody>{loc.comparison.rows.map((r) => (
@@ -169,6 +171,8 @@ export default function Risk() {
           </table>
           <p className="muted small">{loc.comparison.note}</p>
           <h3>Full example: discount + order block + sweep</h3>
+          <Original o={loc.example.original} />
+          <p className="small"><b>NSE version</b>: {loc.example.market}. Step by step:</p>
           <ol className="checklist">{loc.example.steps.map((s) => <li key={s.step}><b>{s.step}</b>: {s.detail}</li>)}</ol>
           <div className="stats">
             <Stat k="Entry / stop / target" v={`${money(loc.example.entry)} / ${money(loc.example.stop)} / ${money(loc.example.target)}`} />
@@ -177,8 +181,23 @@ export default function Risk() {
             <Stat k="If it works" v={`+${loc.example.r_multiple.toFixed(0)}R (${rupees(loc.example.reward)})`} cls="up" />
             <Stat k="If stopped" v={`-1R (${rupees(loc.example.risk)})`} cls="down" />
           </div>
-          <p className="muted small">{loc.example.bearish} On NSE delivery only the long side applies.</p>
+          <p className="muted small">On NSE delivery only the long side applies. {loc.example.bearish}</p>
+          <h3>Breaker vs mitigation block (video 26)</h3>
+          <p className="small muted"><b>Video's original</b> ({loc.breaker.original.market}): {loc.breaker.original.summary.join(" ")}</p>
+          <p className="small"><b>NSE version</b>: {loc.breaker.market}, same R. Step by step:</p>
+          <ol className="checklist small">{loc.breaker.steps.map((t) => <li key={t}>{t}</li>)}</ol>
+          <table>
+            <thead><tr><th>Case</th><th className="num">Entry</th><th className="num">Stop</th><th className="num">Target</th><th className="num">Risk</th><th className="num">Shares</th><th className="num">If it works</th></tr></thead>
+            <tbody>{loc.breaker.rows.map((r) => (
+              <tr key={r.case}><td>{r.case}</td><td className="num">{money(r.entry)}</td><td className="num">{money(r.stop)}</td><td className="num">{money(r.target)}</td>
+                <td className="num">{r.risk_pct}%</td><td className="num">{r.shares}{r.capped_shares < r.shares ? ` (cap ${r.capped_shares})` : ""}</td><td className="num up"><b>+{r.result_r}R</b></td></tr>
+            ))}</tbody>
+          </table>
+          <p className="muted small">{loc.breaker.note}</p>
           <h3>Inducement: early buyer vs patient trader (video 25)</h3>
+          <Original o={loc.inducement.original} />
+          <p className="small"><b>NSE version</b>: {loc.inducement.market}. Step by step:</p>
+          <ol className="checklist small">{loc.inducement.steps.map((t) => <li key={t}>{t}</li>)}</ol>
           <table>
             <thead><tr><th>Trader</th><th>Entry and zone</th><th className="num">Stop</th><th className="num">Target</th><th className="num">Result</th></tr></thead>
             <tbody>{loc.inducement.rows.map((r) => (
@@ -187,6 +206,32 @@ export default function Risk() {
             ))}</tbody>
           </table>
           <p className="muted small">{loc.inducement.note}</p>
+          <h3>Sweep vs real breakout (video 28)</h3>
+          <p className="small">The video trades gold on 15-minute charts. Below, each trade is shown first as the video told it, then as the same lesson on an NSE stock (₹1,500, Daily candles, delivery, 1R = {rupees(loc.breaks.one_r)}). The R multiples are kept the same, so the lesson holds.</p>
+          {loc.breaks.examples.map((ex) => (
+            <div key={ex.title}>
+              <h4>{ex.title}</h4>
+              <div className="grid two">
+                <div>
+                  <p className="small muted"><b>Video's original</b>: {ex.original.market}, {ex.original.direction}</p>
+                  <ol className="checklist small">{ex.original.story.map((t) => <li key={t}>{t}</li>)}</ol>
+                  <p className="small">Entry {ex.original.entry.toLocaleString("en-IN")} · stop {ex.original.stop.toLocaleString("en-IN")} · target {ex.original.target.toLocaleString("en-IN")} = <b>{ex.original.rr}R</b></p>
+                </div>
+                <div>
+                  <p className="small"><b>NSE version</b>: {ex.nse.market}, {ex.nse.direction}</p>
+                  <p className="small muted">{ex.nse.why_changed}</p>
+                  <ol className="checklist small">{ex.nse.steps.map((t) => <li key={t}>{t}</li>)}</ol>
+                  <div className="stats">
+                    <Stat k="Entry / stop / target" v={`₹${money(ex.nse.entry)} / ₹${money(ex.nse.stop)} / ₹${money(ex.nse.target)}`} />
+                    <Stat k="Shares for 1R" v={`${ex.nse.shares} (${rupees(ex.nse.position)})`} />
+                    <Stat k="If it works" v={`+${ex.nse.rr}R (${rupees(ex.nse.win_rupees)})`} cls="up" />
+                    <Stat k="If stopped" v={`-1R (${rupees(ex.nse.risk_rupees)})`} cls="down" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+          <p className="small"><b>{loc.breaks.takeaway}</b> {loc.breaks.breakout_candle_entry.note}</p>
           <h3>Power of 3 / AMD (video 29)</h3>
           <div className="grid two">
             <div>
@@ -246,4 +291,8 @@ export default function Risk() {
       </div>
     </div>
   );
+}
+
+function Original({ o }: { o: { market: string; summary: string[] } }) {
+  return <p className="small muted"><b>Video's original</b> ({o.market}): {o.summary.join(" ")}</p>;
 }

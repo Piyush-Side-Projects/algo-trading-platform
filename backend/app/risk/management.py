@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 from datetime import date, datetime
-from typing import Sequence
+from typing import Literal, Sequence
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -84,6 +84,12 @@ class TradePlan(BaseModel):
     # best buy is below the open, and the stop must sit beyond the manipulation extreme.
     period_open: float | None = Field(None, gt=0)
     manipulation_low: float | None = Field(None, gt=0)
+    # Video 28: the key-level break this trade is built on and its five-sign verdict (from the chart). A buy needs
+    # a breakout of a high (on the retest) or a sweep of a low (after the CHoCH); mixed / developing = pass.
+    break_side: Literal["up", "down"] | None = None
+    break_verdict: Literal["sweep", "breakout", "mixed", "developing"] | None = None
+    # Video 26: the zone type the plan trades. A mitigation block (no sweep before the break) gets reduced risk.
+    zone_kind: str | None = Field(None, pattern="^(breaker|mitigation|)$")
 
     @model_validator(mode="after")
     def _shape(self):

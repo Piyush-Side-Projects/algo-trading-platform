@@ -3,6 +3,7 @@ import { api } from "../api";
 import { money, tone, useShowMoney } from "../format";
 import type { Funds, LossStatus, Order, Position, Side, TradePlan } from "../types";
 import { Stat } from "./Dashboard";
+import Execution from "./Execution";
 
 export default function Orders() {
   const [funds, setFunds] = useState<Funds | null>(null);
@@ -38,6 +39,7 @@ export default function Orders() {
   }
 
   return (
+    <div className="stack">
     <div className="grid two">
       <section className="card form">
         <h2>Order</h2>
@@ -118,6 +120,8 @@ export default function Orders() {
           </div>
         )}
       </section>
+    </div>
+    <Execution symbol={symbol} />
     </div>
   );
 }

@@ -98,7 +98,7 @@ def test_min_signs_param():
 def test_example_in_inr():
     e = inducement_example()
     early, patient = e["rows"]
-    assert early["result_r"] == -1 and early["shares"] == 500
+    assert early["result_r"] == -1 and early["shares"] == 333 and early["position"] <= 500_000  # fits the 50% cap
     assert patient["result_r"] == 4 and patient["shares"] == 166 and patient["result_rupees"] == 39840
 
 

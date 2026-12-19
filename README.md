@@ -185,7 +185,7 @@ Code: `app/analysis/premium_discount.py`, the **Premium vs discount** panel and 
 
 Warnings for the five mistakes: stale range (price closed beyond the leg's start), ignoring the trend (range vs higher timeframe), equilibrium is not a wall (price within 5% of the 50% line), mixed timeframes (charts at or below `ltf_max_minutes` 60 are entry charts: draw the range on Daily / 4H), and a leg still extending. Drawing the wrong range and forgetting to update it can't happen here because the range is drawn automatically on every break.
 
-Examples (video prices ÷ 10 in INR): Trader A buys ₹6,550 in premium of ₹6,200–6,600 with a ₹60 stop → 0.83R; Trader B buys ₹6,340 in discount with the same stop → 4.33R. The full example: OB ₹6,300–6,350 in discount, sweep, entry ₹6,340, stop ₹6,280, target ₹6,580 = 4R; 166 shares at 1% of ₹10 lakh, or 78 shares (0.47R) under the 50% max position.
+Examples (the video's Bitcoin 4H trades shown on an NSE stock, Daily, same R; the Risk tab shows both): Trader A buys ₹1,550 in premium of a ₹1,200–1,600 leg with a ₹60 stop → 0.83R; Trader B buys ₹1,340 in discount with the same stop → 4.33R. The full example: OB ₹1,300–1,350 in discount, sweep, entry ₹1,340, stop ₹1,280, target ₹1,580 = 4R; 166 shares at 1% of ₹10 lakh (₹2.2 lakh position, inside the 50% cap).
 
 ### Inducement (video 25)
 
@@ -197,7 +197,21 @@ Code: `app/analysis/inducement.py`, the **Inducement** panel and IDM marks on **
 - **Stop and target**: stop beyond the whole zone and the lowest wick since price reached it + `stop_buffer_pct` 0.05%, never at the inducement. Target `target_buffer_pct` 0.3% short of the nearest untaken buy-side pool, else the range high. R:R ≥ `min_rr` 3 flagged.
 - **Confluence**: a swept inducement in front of the zone counts in the Liquidity framework (it is a liquidity grab), not as a new factor. A zone that holds a labelled inducement level with a better zone beyond it gets a "looks like inducement" reducer.
 - **Risk gate**: plans may carry `inducement_level`; with `inducement_rule` 1 a buy at or above it is refused (buying the bait).
-- **Example** (video prices ÷ 10): early buyer ₹6,480 in premium, stop ₹6,460 at the inducement → swept, -1R; patient trader ₹6,340 at the discount OB after the sweep and a reaction, stop ₹6,280, target ₹6,580 → +4R.
+- **Example** (NSE stock, Daily, same R as the video's Bitcoin trade): early buyer ₹1,480 on the neat higher low at ₹1,460 (premium), stop ₹1,450 → swept, -1R; patient trader ₹1,340 at the discount OB after the sweep and a reaction, stop ₹1,280, target ₹1,580 → +4R. Both risk ₹10,000 and fit the 50% cap.
+
+### Breaker and mitigation blocks (video 26)
+
+Code: `app/analysis/breakers.py`, the **Breaker and mitigation blocks** panel and BB / MB boxes on **Chart analysis**, the breaker vs mitigation table on the **Risk** tab.
+
+- **Detection** (bullish; bearish mirrored): a bullish BOS or CHoCH closes above a swing high. Look left up to `look_left` 5 candles from that swing for the last up candle: the old bearish order block. The zone is its full high-to-low.
+- **Breaker vs mitigation**: the pullback low between the swing high and the break vs the swing low before the high. Lower low (sell-side swept) = breaker; higher low = mitigation block (lower confidence).
+- **Displacement** (required for a valid zone): within `displacement_window` 3 candles up to the break, a candle with range ≥ `displacement_ranges` 1.2 average ranges and body ≥ `displacement_body` 50%, and the break candle closes beyond the zone. Otherwise the zone is kept but marked weak.
+- **Returns**: each visit is a touch; first return strongest; `depleted_touches` 3 = depleted (faded); a close through the far edge invalidates. Entries only on the first `max_entry_touch` 2 returns.
+- **Entry**: a candle in the trade direction that closes back beyond the zone's middle. Stop beyond the full zone and the touch's wick + `stop_buffer_pct` 0.3% (liquidity buffer). Target `target_buffer_pct` 0.15% short of the nearest untaken opposing pool, else the range extreme. "Take" needs displacement, the zone in discount (premium for shorts), the higher timeframe not against, R:R ≥ `min_rr` 3; a mitigation block also needs a swept inducement (extra confluence) and is "take, half size" (`mitigation_size` 0.5).
+- **8-question checklist** per return; grade A–D from it, one grade lower for a mitigation block.
+- **Confluence**: breaker / mitigation returns are scored as zones (`include_breakers` 1). Level = a breaker with displacement; a mitigation block adds a reducer. Location, inducement and sweeps stay in their own frameworks, so nothing is counted twice.
+- **Risk gate**: a plan can say `zone_kind` breaker / mitigation; a mitigation plan is capped at `mitigation_risk_factor` 0.5R.
+- **Example** (the video's Bitcoin 4H trade shown on an NSE stock, Daily, same R; the Risk tab shows both): swing low ₹1,280 → high ₹1,460 (OB ₹1,420–1,460) → sweep to ₹1,240 → displacement to ₹1,700; range 50% ₹1,470, so the breaker is in discount. Entry ₹1,450, stop ₹1,390, target ₹1,690 = 4R, 166 shares (₹2.4 lakh, inside the 50% cap). Mitigation variant (higher low ₹1,320): same prices at half risk.
 
 ### Confluence scoring (video 19)
 
@@ -440,6 +454,41 @@ External vs internal: two runs of the same engine, external with `swing_length` 
 ### Why Lightweight Charts and not a TradingView widget
 
 TradingView's embeddable widgets are iframes that load TradingView's own data and can't take custom markings. Lightweight Charts is TradingView's open-source (Apache 2.0) library: it looks the same, takes our candles, and lets us draw our own markers and lines. The license asks for attribution, which the small TradingView logo on the chart provides. Times on the chart are shown in IST.
+
+## Execution: order book, order types, slippage (video 27)
+
+Code: `app/execution/` (orderbook.py, advisor.py), `/api/execution/*`, Orders tab → Execution check.
+
+The chart shows the last traded price; a market order pays whatever rests on the other side. **Candles carry no depth**, so depth is a pluggable feed (`DepthProvider`): `NoDepth` (default, nothing assumed), `SimulatedDepth` (demo ladder around the last price, NSE tick ₹0.05, about 0.02% spread, wider and thinner when the period is thin), and later Kite's 5-level market depth.
+
+- **Slippage walk**: a market order eats levels one by one; average price and slippage per share, total and in R of the plan. The video's case (2 at 64,001 / 64,005 / 64,010 against a chart price of 64,000) gives 64,005.75.
+- **Order type advice**: LIMIT when there is a planned entry at a key level, no depth feed, a spread wider than `max_spread_pct` (0.10%), a thin period, or a book too shallow for the size; otherwise MARKET is cheap.
+- **Stop realism**: a stop is a pending market order. SL-M fills past its trigger (`stop_slippage_pct` 0.10% expected, `gap_slippage_pct` 2% on a gap / event day), shown in R; SL (stop-limit) caps the price but may not fill in a gap. Shares for 1R on the trigger vs on the expected fill.
+- **Stop clusters**: untaken liquidity pools (video 11) become sell-stop zones below lows and buy-stop zones above highs, `cluster_band_pct` (0.3%) wide. A stop inside one fails check 4.
+- **Thin periods (IST)**: pre-open 9:00–9:15, first `open_avoid_minutes` (15) after 9:15, last `close_avoid_minutes` (15) before 15:30, closed hours, and `event_dates` (results, RBI, Budget).
+- **The 5 practical changes** are a checklist: spread first, limit for planned entries, clusters mapped, stop beyond the crowd, thin / news periods.
+- **Risk gate**: `spread_rule` (on) refuses a MARKET buy over the spread limit, only when a depth feed is set for the gate (none by default). `thin_market_rule` (off = advise only) refuses MARKET buys in thin periods. `size_for_slippage` (off) checks 1R against the stop's expected fill instead of the trigger. Limit orders are never refused on these grounds.
+- **Example** (the video's Bitcoin trades shown on an NSE stock, Daily, same R; both are on the panel): beginner market ₹1,350 / stop ₹1,340 inside the cluster → stopped (1R would need 1,000 shares; the 50% cap allows 370, so he loses ₹3,700); aware limit ₹1,360 / stop ₹1,290 below demand and the sweep / target ₹1,570 → +3R with 142 shares (₹29,820). Slippage: the video's 2 BTC at 64,001 / 64,005 / 64,010 = 64,005.75, and on NSE 2,000 shares at ₹1,500.05 / 1,500.25 / 1,500.50 = ₹1,500.29 average (₹575 over the chart price).
+
+## Liquidity sweep vs real breakout (video 28)
+
+Code: `app/analysis/breaks.py`, `breaks` in `/api/analysis`, Chart analysis → "Sweep or real breakout?", chart layer "Key-level breaks".
+
+Every taken liquidity pool (swing high / low, equal highs / lows from video 11) is a break, judged on the main timeframe (Daily / 4H for swing; the video says 15m or higher) with five signs. Each leans rejection (sweep), acceptance (breakout), neutral or pending:
+
+| Sign | Sweep (rejection) | Breakout (acceptance) |
+| --- | --- | --- |
+| 1. Close | closed back inside | body ≥ `close_body_pct` (50%) closed ≥ `close_beyond_pct` (0.1%) beyond |
+| 2. Follow-through (`follow_candles` 3) | closed back inside | every close beyond (retest within `retest_tolerance_pct` 0.2% that holds is noted) |
+| 3. Displacement & volume (`displacement_window` 3) | candle ≥ `displacement_ranges` (1.5) avg ranges against the break, or absorption (volume ≥ 1.5x, body < 30%) | the same with the break, FVG / volume ≥ 1.2x noted |
+| 4. Context | against HTF trend, beyond `deep_premium_pct` (75%) of the impulse range, equal highs / lows (bait) | with HTF trend, launched from discount (lowest low of the last 10 candles) |
+| 5. Timing | first `open_minutes` (15) after 9:15 (1H and below), gap through the level at the open, news-style spike (≥ 2.5 avg ranges on 2x volume) | steady progress into the level (3 rising closes) |
+
+Verdict: ≥ `majority` (3) one way with ≤ `max_opposing` (1) the other; else mixed (pass); "developing" until the follow-through window has closed. Setups (never on the break candle): sweep → CHoCH the other way within 10 candles, entry on the pullback into the FVG, stop beyond the sweep extreme + `stop_buffer_pct` (0.1%), target the nearest untaken pool; breakout → retest within 10 candles that closes back beyond with a rejection close, entry at that close, stop below the retest low − buffer, target the next pool beyond. `min_rr` 2.5 (the video's trades are 2.8 and 3.8). Cash delivery can't short: bearish setups are shown as "don't buy / take profits".
+
+Confluence: a sweep verdict counts in the Liquidity framework (not a new factor); a sweep that was really accepted no longer counts; reducers for a mixed break and for fading a real break. Risk gate (`break_rule`, on): a plan can carry `break_side` / `break_verdict`; refused when mixed or developing, buying a swept high, or buying into a real breakdown. Key levels from sessions (PDH / PDL, opening range) are not breaks yet; swing users get pools only.
+
+Examples: the video's two gold 15m trades are shown as told, then on an NSE stock (₹1,500, Daily, delivery) with the same R: sweep of equal lows at ₹1,500 after a results gap → buy the FVG ₹1,508, stop ₹1,468, target ₹1,620 = 2.8R; breakout of ₹1,500 → retest buy ₹1,508, stop ₹1,468, target ₹1,660 = 3.8R; 250 shares (₹3.8 lakh) for 1R. Buying the ₹1,548 breakout close instead = 1.4R.
 
 ## Power of 3 / AMD (video 29)
 

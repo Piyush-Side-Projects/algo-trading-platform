@@ -49,6 +49,8 @@ class RiskParams(BaseModel):
     location_rule: int = Field(1, ge=0, le=1, description="Video 24: 1 = refuse a buy above the plan's range equilibrium (premium). Needs the range on the plan.")
     equilibrium_pct: float = Field(50, ge=30, le=70, description="Equilibrium as % of the plan's range (video: 50).")
     amd_rule: int = Field(1, ge=0, le=1, description="Video 29: 1 = refuse a buy above the plan's period open (weekly / daily open), or with the stop not below its manipulation low.")
+    break_rule: int = Field(1, ge=0, le=1, description="Video 28: 1 = refuse a buy whose key-level break is mixed or still developing, or that fades a real break (buying a swept high / a real breakdown).")
+    mitigation_risk_factor: float = Field(0.5, ge=0.1, le=1, description="Video 26: most risk on a mitigation-block plan, as a share of 1R (lower confidence).")
     inducement_rule: int = Field(1, ge=0, le=1, description="Video 25: 1 = refuse a buy at or above the plan's inducement level (not swept into the real zone yet).")
 
 
