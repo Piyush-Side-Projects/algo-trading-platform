@@ -106,7 +106,7 @@ export default function Orders() {
               <thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th className="num">Qty</th><th>Type</th><th className="num">Fill</th><th>Status</th><th /></tr></thead>
               <tbody>{orders.map((o) => (
                 <tr key={o.id}>
-                  <td>{new Date(o.created_at).toLocaleTimeString("en-IN")}</td><td>{o.symbol}</td>
+                  <td>{new Date(o.created_at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" })}</td><td>{o.symbol}</td>
                   <td className={o.side === "BUY" ? "up" : "down"}>{o.side}</td><td className="num">{o.quantity}</td>
                   <td>{o.order_type}{o.limit_price ? ` @ ${money(o.limit_price)}` : ""}</td>
                   <td className="num">{o.filled_price ? money(o.filled_price) : "–"}</td>

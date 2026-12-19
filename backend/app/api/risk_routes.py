@@ -413,6 +413,10 @@ class JournalRow(BaseModel):
     warnings: list[str] = []
     emotions: Emotions
     flags: list[Flag] = []
+    tilt_signs: list[str] = []
+    tag: str | None = None
+    suggested_tag: str = "plan"
+    triggers: list[str] = []
 
 
 class Journal(BaseModel):
@@ -437,7 +441,8 @@ def journal(b: RiskGate = Depends(deps.broker)):
         rows.append(JournalRow(plan_id=r.plan_id, symbol=r.symbol, style=style_of(b.plans[r.plan_id]), status=r.status,
                                opened_at=r.opened_at, closed_at=r.closed_at, result_r=r.result_r,
                                exit_reason=e.exit_reason if e else None, warnings=e.warnings if e else [],
-                               emotions=r.emotions, flags=flags.get(r.plan_id, [])))
+                               emotions=r.emotions, flags=flags.get(r.plan_id, []), tilt_signs=record_signs(r), tag=r.tag,
+                               suggested_tag="tilt" if record_signs(r) else "plan", triggers=r.triggers))
     rows.sort(key=lambda x: x.opened_at, reverse=True)
     styles: dict[str, list[float]] = {}
     for e in b.journal:
@@ -463,3 +468,61 @@ class ThreeTraders(BaseModel):
 def traders():
     cs, runs = three_traders()
     return ThreeTraders(candles=[c.model_dump() for c in cs], traders=runs)
+
+
+
+# ---------- revenge trading and tilt (video 23) ----------
+
+from app.risk.tilt import (MANUAL_SIGNS, SIGNS, TRIGGERS, ComparisonRow, DoublingResult, TiltStatus, TriggerRule,  # noqa: E402
+                           doubling_down, record_signs, revenge_vs_planned)
+
+
+class TiltInfo(BaseModel):
+    status: TiltStatus
+    signs: dict[str, str]
+    manual_signs: list[str]
+    triggers: list[str]
+    rules: list[TriggerRule]
+
+
+@router.get("/broker/tilt", response_model=TiltInfo)
+def tilt(b: RiskGate = Depends(deps.broker)):
+    return TiltInfo(status=b.tilt(), signs=SIGNS, manual_signs=list(MANUAL_SIGNS), triggers=list(TRIGGERS), rules=b.trigger_rules)
+
+
+@router.put("/broker/trigger-rules", response_model=list[TriggerRule])
+def set_rules(rules: list[TriggerRule], b: RiskGate = Depends(deps.broker)):
+    b.trigger_rules = rules
+    return b.trigger_rules
+
+
+class TiltMark(BaseModel):
+    manual: list[str] | None = None
+    triggers: list[str] | None = None
+    tag: str | None = Field(None, pattern="^(plan|tilt|)$")
+
+
+@router.put("/broker/plans/{plan_id}/tilt", response_model=TradeRecord)
+def mark_tilt(plan_id: str, m: TiltMark, b: RiskGate = Depends(deps.broker)):
+    if plan_id not in b.records:
+        raise HTTPException(404, "no such plan")
+    if m.manual and any(x not in MANUAL_SIGNS for x in m.manual):
+        raise HTTPException(400, f"manual signs are {MANUAL_SIGNS}")
+    return b.set_tilt(plan_id, m.manual, m.triggers, m.tag)
+
+
+class DoublingRequest(BaseModel):
+    equity: float = Field(1_000_000, gt=0)
+    start_risk_pct: float = Field(1.0, gt=0, le=10)
+    multiplier: float = Field(2.0, ge=1, le=5)
+    losses: int = Field(4, ge=1, le=10)
+
+
+@router.post("/risk/doubling", response_model=DoublingResult)
+def doubling(req: DoublingRequest):
+    return doubling_down(req.equity, req.start_risk_pct, req.multiplier, req.losses)
+
+
+@router.get("/risk/revenge-vs-planned", response_model=list[ComparisonRow])
+def revenge():
+    return revenge_vs_planned()

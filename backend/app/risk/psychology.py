@@ -80,6 +80,10 @@ class TradeRecord(BaseModel):
     result_r: float | None = None
     closed_at: datetime | None = None
     emotions: Emotions = Emotions()
+    tilt_auto: list[str] = []  # tilt signs detected when the order went in (video 23)
+    tilt_manual: list[str] = []  # ticked on the journal row: physical_tension, arguing_with_chart
+    triggers: list[str] = []  # hidden triggers noted on the journal row
+    tag: str | None = None  # "plan" | "tilt", set once calm
 
 
 def _day(t: datetime):

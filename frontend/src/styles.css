@@ -61,3 +61,9 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .row.wrap { flex-wrap: wrap; align-items: flex-end; }
 .row.wrap > label { min-width: 120px; }
 .row.top { align-items: flex-start; gap: 24px; }
+.scroll-x { overflow-x: auto; }
+.tiltcell { min-width: 180px; max-width: 220px; white-space: normal; }
+.journal select { padding: 6px 4px; }
+.tiltcell select, .tiltcell input:not([type=checkbox]) { width: 100%; box-sizing: border-box; margin-top: 4px; }
+.tiltcell input[type=checkbox] { width: auto; margin-right: 6px; }
+.tiltcell label.check { display: flex; align-items: center; white-space: nowrap; }

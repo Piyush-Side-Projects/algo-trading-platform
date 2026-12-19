@@ -30,11 +30,14 @@ class _Feed(MarketDataProvider):
 
 def _plan(sym="X", entry=100, stop=98, targets=(106,), **kw):
     return TradePlan(symbol=sym, entry=entry, stop=stop, targets=[TargetLeg(price=t, close_pct=100 if k == len(targets) - 1 else 50)
-                                                                 for k, t in enumerate(targets)], rules=ManagementRules(), **kw)
+                                                                 for k, t in enumerate(targets)], rules=ManagementRules(),
+                     **{"setup_grade": "B", "checklist_done": True, **kw})
 
 
 def _gate(**params):
     feed, now = _Feed(), [T0]
+    # video 23's cooling-off, journal sentence and half-risk rules are tested in test_tilt.py; off here
+    params = {"cooldown_minutes": 0, "journal_after_loss": 0, "halve_after_losses": 0, **params}
     g = RiskGate(DemoBroker(feed, 1_000_000), feed, RiskParams(**params), clock=lambda: now[0])
     return g, feed, now
 
@@ -189,7 +192,8 @@ def test_psychology_api():
     client.post("/api/broker/reset")
     ltp = next(q["ltp"] for q in client.get("/api/watchlist").json() if q["symbol"] == "TCS")
     plan = client.post("/api/broker/plans", json={"symbol": "TCS", "entry": ltp, "stop": round(ltp * 0.97, 2),
-                                                  "targets": [{"price": round(ltp * 1.09, 2), "close_pct": 100}]}).json()
+                                                  "targets": [{"price": round(ltp * 1.09, 2), "close_pct": 100}],
+                                                  "setup_grade": "B", "checklist_done": True}).json()
     r = client.put(f"/api/broker/plans/{plan['id']}/emotions", json={"before": "calm"}).json()
     assert r["emotions"]["before"] == "calm"
     assert client.put(f"/api/broker/plans/{plan['id']}/emotions", json={"before": "angry"}).status_code == 400

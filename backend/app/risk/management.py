@@ -69,6 +69,8 @@ class TradePlan(BaseModel):
     note: str = ""
     invalidation: float | None = Field(None, description="Structural level that proves the idea wrong (for the tight-stop check, video 22).")
     avg_range: float | None = Field(None, description="Average candle range on the entry timeframe (for the tight-stop check).")
+    setup_grade: str | None = Field(None, description="Setup grade from the confluence scorer (A-D). C/D counts as a tilt sign (video 23).")
+    checklist_done: bool = Field(False, description="The pre-trade checklist was gone through (video 20). False counts as a tilt sign.")
     status: str = "planned"  # planned | open | closed | cancelled
     locked: bool = False
     created_at: datetime | None = None
