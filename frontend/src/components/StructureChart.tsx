@@ -5,7 +5,7 @@ import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
   type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
-import type { AnalysisResult, Pattern, StructureResult, Swing, SwingLevel } from "../types";
+import type { AnalysisResult, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
 
 export interface Layers {
   externalSwings: boolean;
@@ -16,6 +16,21 @@ export interface Layers {
   patterns: Record<Pattern, boolean>;
   volume: boolean;
   minLevel: SwingLevel; // hide swings below this significance
+  pullbacks: boolean;
+  confirmation: boolean; // retest / confirmed / failed markers after each CHoCH
+}
+
+export const STRENGTH_TEXT: Record<ChochStrength, string> = { strong: "strong", weak: "weak", sweep: "sweep", pending: "…" };
+export const CONFIRMATION_TEXT: Record<ChochConfirmation, string> = {
+  awaiting: "awaiting new swing + retest", swing_formed: "new swing formed, awaiting retest",
+  retest_held: "retest held, awaiting new swing", confirmed: "confirmed (new swing + retest held)", failed: "failed (level reclaimed)",
+};
+
+function eventTag(e: StructureEvent, internal: boolean) {
+  const base = `${internal ? "i" : ""}${e.kind}`;
+  if (e.kind !== "CHoCH") return base;
+  const n = e.confirmed_reversal ? " ✓" : ` ${e.choch_count}`;
+  return internal ? base + n : `${base}${n} · ${STRENGTH_TEXT[e.strength ?? "pending"]}`;
 }
 
 export const LEVEL_RANK: Record<SwingLevel, number> = { minor: 0, intermediate: 1, major: 2 };
@@ -61,7 +76,7 @@ function structureMarkers(s: StructureResult, swings: boolean, events: boolean, 
   }
   if (events) {
     for (const e of s.events) {
-      const tag = `${internal ? "i" : ""}${e.kind}${e.kind === "CHoCH" ? (e.confirmed_reversal ? " ✓" : ` ${e.choch_count}`) : ""}`;
+      const tag = eventTag(e, internal);
       out.push({
         time: toTime(e.ts), position: e.direction === "bullish" ? "aboveBar" : "belowBar",
         shape: e.direction === "bullish" ? "arrowUp" : "arrowDown",
@@ -151,6 +166,23 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
           shape: bull ? "arrowUp" : bear ? "arrowDown" : "square", size: 0.5,
           color: bull ? "#86efac" : bear ? "#fca5a5" : "#cbd5e1", text: PATTERN_INFO[p].short,
         });
+      }
+    }
+    if (layers.pullbacks) {
+      for (const p of data.external.pullbacks) {
+        m.push({ time: toTime(p.ts), position: p.trend === "bullish" ? "belowBar" : "aboveBar", shape: "circle", color: "#38bdf8", text: "PB held", size: 0.5 });
+      }
+    }
+    if (layers.confirmation && layers.externalEvents) {
+      for (const e of data.external.events) {
+        if (e.kind !== "CHoCH") continue;
+        const pos = e.direction === "bearish" ? "aboveBar" : "belowBar";
+        const at = (i: number | null, text: string, color: string) => {
+          if (i !== null && data.candles[i]) m.push({ time: toTime(data.candles[i].ts), position: pos, shape: "square", color, text, size: 0.5 });
+        };
+        if (e.retest_index !== e.confirmed_index) at(e.retest_index, "Retest", "#38bdf8");
+        at(e.confirmed_index, "Confirmed", UP);
+        at(e.failed_index, "Reclaimed", MUTED);
       }
     }
     if (layers.realignments) {

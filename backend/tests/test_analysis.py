@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from fastapi.testclient import TestClient
 
 from app.analysis.candles import CandleParams, Pattern, analyze_candles
-from app.analysis.structure import (StructureParams, analyze_structure, find_swings, internal_realignments, significance,
+from app.analysis.structure import (ChochParams, StructureParams, analyze_structure, find_swings, internal_realignments, significance,
                                     spacing)
 from app.core.models import Candle
 from app.main import app
@@ -148,7 +148,10 @@ def test_no_lookahead():
     for cut in range(5, len(cs)):
         part = analyze_structure(cs[:cut], 2)
         assert part.trend_by_bar == full.trend_by_bar[:cut]
-        assert [e for e in full.events if e.index < cut] == part.events
+        core = lambda evs: [(e.kind, e.direction, e.index, e.level, e.choch_count, e.confirmed_reversal, e.trend_after,
+                             e.trend_bos_count) for e in evs]
+        assert core([e for e in full.events if e.index < cut]) == core(part.events)
+        assert [p for p in full.pullbacks if p.index < cut] == part.pullbacks
 
 
 def test_ranging_when_swings_overlap():
@@ -238,3 +241,65 @@ def test_spacing_note_in_result():
     r = analyze_structure(from_closes(UPTREND_THEN_REVERSAL[:25], wick=0.3), 2)
     assert r.trend == "bullish" and r.spacing_highs in {"widening", "shrinking", "steady"}
     assert r.spacing_note
+
+
+# ---------- CHoCH quality and confirmation (video 9) ----------
+
+# Uptrend with two BOS, a pullback that holds the last HL (107.7), then a full-bodied high-volume
+# close through it, a bounce back up to the level that fails (retest), and a lower high.
+STRONG_CHOCH = UPTREND_THEN_REVERSAL[:25] + [115, 112, 110, 108, 100, 99, 98, 101, 104, 107, 103, 100, 97]
+
+
+def strong_choch_candles():
+    cs = from_closes(STRONG_CHOCH, wick=0.3)
+    cs[29] = cs[29].model_copy(update={"volume": 5000})
+    return cs
+
+
+def test_pullback_that_holds_is_not_a_choch():
+    r = analyze_structure(strong_choch_candles(), 2)
+    pb = r.pullbacks[0]
+    assert pb.index == 28 and pb.level == 107.7 and pb.trend == "bullish" and not pb.wick_through
+    assert all(e.index != 28 for e in r.events)
+
+
+def test_strong_choch_with_two_step_confirmation():
+    r = analyze_structure(strong_choch_candles(), 2)
+    e = next(e for e in r.events if e.kind == "CHoCH")
+    assert (e.index, e.level, e.trend_bos_count) == (29, 107.7, 2)
+    assert {k.name: k.passed for k in e.checks} == {
+        "break_candle": True, "volume": True, "trend_maturity": True, "held_beyond": True}
+    assert e.strength == "strong" and e.strength_score == 4
+    assert e.opposing_swing_index == 34  # the lower high at 107
+    assert e.retest_index == 34  # that bounce reached the broken level and closed below it
+    assert e.confirmation == "confirmed" and e.confirmed_index == 36  # the lower high is known 2 candles later
+
+
+def test_choch_quality_thresholds_are_configurable():
+    r = analyze_structure(strong_choch_candles(), 2, choch=ChochParams(volume_ratio=10, mature_bos=5))
+    e = next(e for e in r.events if e.kind == "CHoCH")
+    assert e.strength_score == 2 and e.strength == "weak"
+
+
+def test_snap_back_marks_a_sweep_and_fails_confirmation():
+    r = analyze_structure(from_closes(UPTREND_THEN_REVERSAL, wick=0.3), 2)
+    e = next(e for e in r.events if e.kind == "CHoCH")
+    assert e.index == 29 and e.strength == "sweep"  # closed back above 107.7 three candles later
+    assert e.confirmation == "failed" and e.failed_index == 32
+
+
+def test_choch_pending_until_snapback_window_passes():
+    cs = strong_choch_candles()[:31]  # only one candle after the break
+    e = next(e for e in analyze_structure(cs, 2).events if e.kind == "CHoCH")
+    assert e.strength == "pending" and e.confirmation == "awaiting"
+    held = next(k for k in e.checks if k.name == "held_beyond")
+    assert held.passed is None
+
+
+def test_analysis_api_has_choch_params():
+    specs = client.get("/api/analysis/params").json()
+    assert {p["name"] for p in specs["choch"]} >= {"volume_ratio", "snapback_candles", "strong_score"}
+    r = client.post("/api/analysis", json={"symbol": "INFY", "choch": {"snapback_candles": 2}})
+    assert r.status_code == 200
+    for e in r.json()["external"]["events"]:
+        assert (e["strength"] is not None) == (e["kind"] == "CHoCH")

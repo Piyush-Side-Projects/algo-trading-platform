@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 from app.analysis import (CandleAnalysis, CandleParams, StructureParams, StructureResult,
                           analyze_candles, analyze_structure, internal_realignments)
-from app.analysis.structure import Alignment
+from app.analysis.structure import Alignment, ChochParams
 from app.api import deps
 from app.backtest.engine import BacktestResult, run_backtest
 from app.broker import Broker
@@ -118,12 +118,13 @@ def _specs(model: type[BaseModel]) -> list[ParamSpec]:
 class AnalysisParams(BaseModel):
     candle: list[ParamSpec]
     structure: list[ParamSpec]
+    choch: list[ParamSpec]
 
 
 @router.get("/analysis/params", response_model=AnalysisParams)
 def analysis_params():
     """Every tunable threshold with its default, so the UI can build the settings form."""
-    return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams))
+    return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams))
 
 
 class AnalysisRequest(BaseModel):
@@ -132,6 +133,7 @@ class AnalysisRequest(BaseModel):
     bars: int = Field(default=250, ge=20, le=2000)
     candle: CandleParams = CandleParams()
     structure: StructureParams = StructureParams()
+    choch: ChochParams = ChochParams()
 
 
 class AnalysisResult(BaseModel):
@@ -152,8 +154,8 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
         raise HTTPException(400, str(e))
     s = req.structure
     levels = (s.intermediate_min_candles, s.major_min_candles)
-    external = analyze_structure(candles, s.resolved_swing_length(req.interval), s.choch_to_reverse, *levels)
-    internal = analyze_structure(candles, s.internal_swing_length, s.choch_to_reverse, *levels)
+    external = analyze_structure(candles, s.resolved_swing_length(req.interval), s.choch_to_reverse, *levels, req.choch)
+    internal = analyze_structure(candles, s.internal_swing_length, s.choch_to_reverse, *levels, req.choch)
     return AnalysisResult(symbol=req.symbol.upper(), interval=req.interval, candles=candles,
                           candle_analysis=analyze_candles(candles, req.candle), external=external,
                           internal=internal, realignments=internal_realignments(external, internal))

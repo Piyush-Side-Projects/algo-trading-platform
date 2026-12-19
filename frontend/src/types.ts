@@ -35,16 +35,24 @@ export interface Swing {
 }
 export interface StructureEvent {
   kind: "BOS" | "CHoCH"; direction: Direction; index: number; ts: string; level: number; swing_index: number;
-  swing_ts: string; choch_count: number; confirmed_reversal: boolean; trend_after: Trend;
+  swing_ts: string; choch_count: number; confirmed_reversal: boolean; trend_after: Trend; trend_bos_count: number;
+  // CHoCH only (video 9)
+  strength: ChochStrength | null; strength_score: number | null; checks: QualityCheck[];
+  confirmation: ChochConfirmation | null; opposing_swing_index: number | null; retest_index: number | null;
+  confirmed_index: number | null; failed_index: number | null;
 }
+export type ChochStrength = "strong" | "weak" | "sweep" | "pending";
+export type ChochConfirmation = "awaiting" | "swing_formed" | "retest_held" | "confirmed" | "failed";
+export interface QualityCheck { name: string; passed: boolean | null; detail: string }
+export interface Pullback { index: number; ts: string; trend: Trend; level: number; swing_index: number; wick_through: boolean }
 export type Spacing = "widening" | "shrinking" | "steady" | "n/a";
 export interface StructureResult {
   swing_length: number; swings: Swing[]; events: StructureEvent[]; trend: Trend; choch_warnings: number; trend_by_bar: Trend[];
-  spacing_highs: Spacing; spacing_lows: Spacing; spacing_note: string;
+  spacing_highs: Spacing; spacing_lows: Spacing; spacing_note: string; pullbacks: Pullback[];
 }
 export interface Alignment { index: number; ts: string; direction: Direction; note: string }
 export interface AnalysisResult {
   symbol: string; interval: string; candles: Candle[]; candle_analysis: CandleAnalysis[];
   external: StructureResult; internal: StructureResult; realignments: Alignment[];
 }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[] }

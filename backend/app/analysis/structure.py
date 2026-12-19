@@ -67,6 +67,26 @@ class StructureParams(BaseModel):
         return self.swing_length or default_swing_length(interval)
 
 
+class ChochParams(BaseModel):
+    """Video 9. The video gives no numbers; these are adjustable starting points."""
+    lookback: int = Field(10, ge=2, le=100, description=(
+        "Candles before the break used for the average range, body and volume."))
+    min_body_pct: float = Field(0.6, ge=0, le=1, description=(
+        "Strong break candle: body is at least this share of its range (full-bodied)."))
+    beyond_ratio: float = Field(0.25, ge=0, le=5, description=(
+        "Strong break candle: closes beyond the level by at least this many average ranges ('well beyond')."))
+    volume_ratio: float = Field(1.2, ge=0, le=10, description=(
+        "Strong: break candle volume is at least this multiple of the recent average volume."))
+    mature_bos: int = Field(2, ge=0, le=20, description=(
+        "Strong: the trend being broken had at least this many BOS (a mature trend)."))
+    snapback_candles: int = Field(3, ge=1, le=10, description=(
+        "Weak / likely sweep: a close back inside the level within this many candles after the break."))
+    strong_score: int = Field(3, ge=1, le=4, description=(
+        "Checks (of 4: candle, volume, maturity, held beyond) a CHoCH needs to be called strong."))
+    retest_tolerance: float = Field(0.25, ge=0, le=5, description=(
+        "Pullback / retest: price within this many average ranges of the level counts as a test."))
+
+
 def significance(strength: int, intermediate: int = 3, major: int = 5) -> str:
     return "major" if strength >= major else "intermediate" if strength >= intermediate else "minor"
 
@@ -85,6 +105,12 @@ class Swing(BaseModel):
     clearance: float | None = None  # price minus the previous swing of the same kind (how far it cleared it)
 
 
+class QualityCheck(BaseModel):
+    name: str  # "break_candle" | "volume" | "trend_maturity" | "held_beyond"
+    passed: bool | None  # None = not decided yet (held_beyond while the snap-back window is open)
+    detail: str
+
+
 class StructureEvent(BaseModel):
     kind: str  # "BOS" | "CHoCH"
     direction: str  # "bullish" (break up) | "bearish" (break down)
@@ -96,6 +122,26 @@ class StructureEvent(BaseModel):
     choch_count: int = 0  # for CHoCH: position in the current sequence (1 = first warning)
     confirmed_reversal: bool = False
     trend_after: str
+    trend_bos_count: int = 0  # BOS in the current trend before this event (trend maturity)
+    # ---- CHoCH only (video 9). These look at candles after the break, so they update as candles close.
+    strength: str | None = None  # "strong" | "weak" | "sweep" (snapped back) | "pending"
+    strength_score: int | None = None
+    checks: list[QualityCheck] = []
+    confirmation: str | None = None  # "awaiting" | "swing_formed" | "retest_held" | "confirmed" | "failed"
+    opposing_swing_index: int | None = None  # the lower high / higher low that formed after the break
+    retest_index: int | None = None  # candle that revisited the level and failed to reclaim it
+    confirmed_index: int | None = None
+    failed_index: int | None = None  # candle that closed back beyond the level (reclaimed it)
+
+
+class Pullback(BaseModel):
+    """Video 9: price tests the last HL (uptrend) / LH (downtrend) but closes on the trend side."""
+    index: int
+    ts: datetime
+    trend: str
+    level: float
+    swing_index: int
+    wick_through: bool  # the wick went past the level but the close held
 
 
 class StructureResult(BaseModel):
@@ -108,6 +154,7 @@ class StructureResult(BaseModel):
     spacing_highs: str  # "widening" | "shrinking" | "steady" | "n/a": gaps between the last 3 swing highs
     spacing_lows: str
     spacing_note: str
+    pullbacks: list[Pullback] = []
 
 
 def _strength(candles: list[Candle], i: int, kind: str) -> int:
@@ -196,8 +243,19 @@ def _spacing_note(trend: str, highs: str, lows: str) -> str:
     return "Not enough clean swings in the trend direction to read spacing."
 
 
+def _avg(xs: list[float]) -> float:
+    return sum(xs) / len(xs) if xs else 0.0
+
+
+def avg_range(candles: list[Candle], t: int, lookback: int) -> float:
+    """Average high-low range of the `lookback` candles before index t."""
+    return _avg([c.high - c.low for c in candles[max(0, t - lookback):t]])
+
+
 def analyze_structure(candles: list[Candle], swing_length: int = 2, choch_to_reverse: int = 2,
-                      intermediate_min_candles: int = 3, major_min_candles: int = 5) -> StructureResult:
+                      intermediate_min_candles: int = 3, major_min_candles: int = 5,
+                      choch: ChochParams | None = None) -> StructureResult:
+    cp = choch or ChochParams()
     swings = find_swings(candles, swing_length, intermediate_min_candles, major_min_candles)
     by_confirm: dict[int, list[Swing]] = {}
     for s in swings:
@@ -210,6 +268,9 @@ def analyze_structure(candles: list[Candle], swing_length: int = 2, choch_to_rev
     latest_label: dict[str, str | None] = {"high": None, "low": None}
     events: list[StructureEvent] = []
     trend_by_bar: list[str] = []
+    pullbacks: list[Pullback] = []
+    tested: set[int] = set()  # swings already reported as a held pullback
+    bos_in_trend = 0
 
     for t, c in enumerate(candles):
         # 1. Breaks by this candle's close, against swings known before this candle.
@@ -227,6 +288,7 @@ def analyze_structure(candles: list[Candle], swing_length: int = 2, choch_to_rev
                 continue
             if direction == trend:
                 kind, choch_count, confirmed = "BOS", 0, False
+                bos_in_trend += 1
             else:
                 kind = "CHoCH"
                 choch_count += 1
@@ -234,11 +296,27 @@ def analyze_structure(candles: list[Candle], swing_length: int = 2, choch_to_rev
             ev = StructureEvent(kind=kind, direction=direction, index=t, ts=c.ts, level=swing.price,
                                 swing_index=swing.index, swing_ts=swing.ts,
                                 choch_count=choch_count if kind == "CHoCH" else 0,
-                                confirmed_reversal=confirmed, trend_after=trend)
+                                confirmed_reversal=confirmed, trend_after=trend,
+                                trend_bos_count=bos_in_trend - (1 if kind == "BOS" else 0))
             if confirmed:
-                trend, choch_count = direction, 0
+                trend, choch_count, bos_in_trend = direction, 0, 0
                 ev.trend_after = trend
             events.append(ev)
+
+        # Normal pullback: tests the swing that a CHoCH would break, but the close holds.
+        guard = last_low if trend == "bullish" else last_high if trend == "bearish" else None
+        if guard is not None and guard.index not in tested:
+            tol = cp.retest_tolerance * avg_range(candles, t, cp.lookback)
+            if trend == "bullish" and c.low <= guard.price + tol and c.close >= guard.price:
+                hit = c.low < guard.price
+            elif trend == "bearish" and c.high >= guard.price - tol and c.close <= guard.price:
+                hit = c.high > guard.price
+            else:
+                hit = None
+            if hit is not None:
+                tested.add(guard.index)
+                pullbacks.append(Pullback(index=t, ts=c.ts, trend=trend, level=guard.price,
+                                          swing_index=guard.index, wick_through=hit))
 
         # 2. Swings that become known at this close.
         for s in by_confirm.get(t, []):
@@ -252,12 +330,86 @@ def analyze_structure(candles: list[Candle], swing_length: int = 2, choch_to_rev
                 trend = "bullish"
             elif latest_label["high"] == "LH" and latest_label["low"] == "LL":
                 trend = "bearish"
+            if trend != "ranging":
+                bos_in_trend = 0
         trend_by_bar.append(trend)
 
+    for ev in events:
+        if ev.kind == "CHoCH":
+            assess_choch(ev, candles, swings, cp)
     sh, sl = spacing(swings, "high"), spacing(swings, "low")
     return StructureResult(swing_length=swing_length, swings=swings, events=events, trend=trend,
                            choch_warnings=choch_count, trend_by_bar=trend_by_bar,
-                           spacing_highs=sh, spacing_lows=sl, spacing_note=_spacing_note(trend, sh, sl))
+                           spacing_highs=sh, spacing_lows=sl, spacing_note=_spacing_note(trend, sh, sl),
+                           pullbacks=pullbacks)
+
+
+def assess_choch(ev: StructureEvent, candles: list[Candle], swings: list[Swing], p: ChochParams) -> None:
+    """Video 9: strong vs weak, then the two-step confirmation (new opposing swing, retest and hold).
+
+    Directions below are written for a bearish CHoCH (an uptrend's higher low broken);
+    a bullish CHoCH is the mirror image.
+    """
+    t, level = ev.index, ev.level
+    bear = ev.direction == "bearish"
+    c = candles[t]
+    rng_avg = avg_range(candles, t, p.lookback)
+    vol_avg = _avg([x.volume for x in candles[max(0, t - p.lookback):t]])
+    rng = c.high - c.low
+    body_pct = abs(c.close - c.open) / rng if rng > 0 else 0.0
+    beyond = (level - c.close) if bear else (c.close - level)
+    beyond_r = beyond / rng_avg if rng_avg > 0 else 0.0
+    vol_r = c.volume / vol_avg if vol_avg > 0 else 0.0
+    inside = (lambda x: x.close >= level) if bear else (lambda x: x.close <= level)  # back inside the old structure
+
+    after = candles[t + 1:t + 1 + p.snapback_candles]
+    snap = next((t + 1 + k for k, x in enumerate(after) if inside(x)), None)
+    held: bool | None = False if snap is not None else (True if len(after) == p.snapback_candles else None)
+
+    checks = [
+        QualityCheck(name="break_candle", passed=body_pct >= p.min_body_pct and beyond_r >= p.beyond_ratio,
+                     detail=f"Body {body_pct:.0%} of range, closed {beyond_r:.2f} avg ranges beyond the level."),
+        QualityCheck(name="volume", passed=vol_r >= p.volume_ratio,
+                     detail=f"Volume {vol_r:.1f}x the {p.lookback}-candle average."),
+        QualityCheck(name="trend_maturity", passed=ev.trend_bos_count >= p.mature_bos,
+                     detail=f"The trend had {ev.trend_bos_count} BOS before this break."),
+        QualityCheck(name="held_beyond", passed=held, detail=(
+            f"Closed back inside {snap - t} candle(s) later: likely a liquidity sweep." if snap is not None
+            else f"Stayed beyond the level for {p.snapback_candles} candles." if held
+            else f"Waiting for {p.snapback_candles - len(after)} more candle(s).")),
+    ]
+    ev.checks = checks
+    ev.strength_score = sum(1 for k in checks if k.passed)
+    ev.strength = ("sweep" if held is False else "pending" if held is None
+                   else "strong" if ev.strength_score >= p.strong_score else "weak")
+
+    # Two-step confirmation.
+    prior = [s for s in swings if s.kind == ("high" if bear else "low") and s.index < t]
+    ref = prior[-1].price if prior else None  # the high (low) before the break
+    tol = p.retest_tolerance * rng_avg
+    swing_at = retest_at = None
+    moved_away = False  # a retest needs price to leave the level first, then come back to it
+    status = "awaiting"
+    for k in range(t + 1, len(candles)):
+        x = candles[k]
+        if inside(x):
+            ev.failed_index, status = k, "failed"
+            break
+        if swing_at is None:
+            new = next((s for s in swings if s.kind == ("high" if bear else "low") and s.index > t
+                        and s.confirmed_index == k and ref is not None
+                        and (s.price < ref if bear else s.price > ref)), None)
+            if new:
+                swing_at, ev.opposing_swing_index = k, new.index
+        near = x.high >= level - tol if bear else x.low <= level + tol
+        if retest_at is None and moved_away and near:
+            retest_at = ev.retest_index = k
+        moved_away = moved_away or not near
+        if swing_at is not None and retest_at is not None:
+            ev.confirmed_index, status = k, "confirmed"
+            break
+        status = "swing_formed" if swing_at is not None else "retest_held" if retest_at is not None else "awaiting"
+    ev.confirmation = status
 
 
 class Alignment(BaseModel):

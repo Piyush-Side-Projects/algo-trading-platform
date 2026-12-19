@@ -101,6 +101,23 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
 
+### CHoCH quality and confirmation (video 9)
+
+- **Pullback vs CHoCH**: a candle that reaches the last HL (uptrend) or LH (downtrend), within `retest_tolerance` average ranges, but closes on the trend side is a *normal pullback*: structure intact, shown as "PB held" (switch on "Pullbacks that held"). Only a close through the level is a CHoCH.
+- **Strong vs weak**: each CHoCH gets four checks. The video gives no numbers, so these are adjustable starting points:
+
+| Check | Passes when (default) |
+| --- | --- |
+| Break candle | Body at least 60% of its range (`min_body_pct` 0.6) and the close is at least 0.25 average ranges beyond the level (`beyond_ratio`), average over the last 10 candles (`lookback`) |
+| Volume | Break candle volume at least 1.2x the 10-candle average (`volume_ratio`) |
+| Trend maturity | The trend being broken had at least 2 BOS (`mature_bos`) |
+| Held beyond | No close back inside the level within 3 candles (`snapback_candles`) |
+
+  Rating: **sweep** if price closed back inside within the window (the video's clearest tell of a liquidity sweep), **pending** until the window has passed, otherwise **strong** with at least 3 of 4 checks (`strong_score`) and **weak** below that.
+- **Two-step confirmation** (for a bearish CHoCH; a bullish one is the mirror): (1) a new swing high forms below the swing high before the break (a lower high), and (2) a retest: after moving away, price comes back to within `retest_tolerance` of the broken level and does not close back above it. Status: awaiting, new swing formed, retest held, confirmed, or failed (a close back above the level at any point before confirmation). The chart marks Retest, Confirmed and Reclaimed.
+- The confirmation is shown as status only. The trend still flips on `choch_to_reverse` CHoCHs in a row (video 7), and a sweep still counts toward that sequence.
+- Strength and confirmation look at candles after the break, so the latest CHoCH updates as new candles close. Detection of the CHoCH itself never looks ahead.
+
 ### Swing significance (video 8)
 
 | Level | Candles held each side (default) | Use |
