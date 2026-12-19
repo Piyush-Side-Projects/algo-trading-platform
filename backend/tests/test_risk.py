@@ -133,9 +133,9 @@ class _Feed(MarketDataProvider):
 def test_gate_records_r_and_blocks_new_buys_at_the_daily_limit():
     feed = _Feed()
     now = [datetime(2026, 12, 15, 5, 0, tzinfo=timezone.utc)]  # Tuesday 10:30 IST
-    b = RiskGate(DemoBroker(feed, 1_000_000), feed, clock=lambda: now[0])
+    b = RiskGate(DemoBroker(feed, 1_000_000), feed, RiskParams(pause_after_losses=0, max_new_trades_day=0), clock=lambda: now[0])
     plan = lambda: b.create_plan(_plan()).id
-    for _ in range(3):  # three 1R losers: buy 100 at 100 with stop 98 → ₹200 risk; sell at 98
+    for _ in range(3):  # (the 2-loss pause of video 22 is off here to reach the -3R limit)  # three 1R losers: buy 100 at 100 with stop 98 → ₹200 risk; sell at 98
         feed.px = 100
         o = b.place_order(OrderRequest(symbol="X", side=Side.BUY, quantity=100, plan_id=plan()))
         assert o.status == "FILLED"

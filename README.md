@@ -102,6 +102,22 @@ Shapes only: the analyzer names hammer and inverted hammer by shape. The video s
 | Warning vs reversal | One CHoCH is a warning; the trend stays. `choch_to_reverse` (default 2) CHoCHs in a row with no BOS in between is a confirmed reversal and flips the trend. A BOS resets the count. A CHoCH only counts once it has held beyond its level for `snapback_candles` (3) closes, so the flip happens on that candle; a CHoCH that closes back inside first is a sweep and is not counted (decided by Piyush). |
 | While ranging | Closes beyond swings are not labelled BOS/CHoCH. |
 
+### Trading psychology (video 22)
+
+Code: `app/risk/psychology.py`, **Psychology** tab. The aim is a system where fear and greed never get a vote.
+
+| Guardrail (risk gate, any broker) | Default |
+| --- | --- |
+| Step away after losses in a row | `pause_after_losses` 2 (same IST day; 0 = off): new buys paused until the next session |
+| After a big win | `big_win_r` 2R; `after_big_win` 1 = no sizing up (risk % capped at the winning trade's), 2 = stop for the day, 0 = off |
+| Overtrading | `max_new_trades_day` 3 (0 = off) |
+| Loss limits | -3R day / -6R week, as before |
+
+- **Emotion journal**: before / during / after each trade (calm, anxious, frustrated, excited). The fingerprint shows average R, win rate and fear/greed flags per feeling, and says when it becomes meaningful (`fingerprint_trades` 20).
+- **Fear / greed flags** from the trade record: skipped a plan right after a loss, sold a winner before the first target for no written reason, stop inside the invalidation level or under 0.5 average ranges, breakeven before a BOS, late fill (≥ `late_entry_r` 0.25R past the plan); oversizing (orders refused over 1R), target moved mid-trade, chasing (< `chase_min_rr` 2R left at the fill), holding a loser (tried to widen the stop, or closed beyond `loser_beyond_r` 1.1R), trading again the same day after a big win.
+- **One setup, three traders**: the video's example in INR (entry ₹6,400, stop ₹6,320, target ₹6,640). Fearful -1R, greedy +0.25R of her own 4% risk (+1R in 1% units, and a size delivery can't fund), planned +3R.
+- **R, not money**: live rupee P&L is hidden by default (toggle in the top bar, kept in the browser); the Orders tab shows realised R for the day and week instead.
+
 ### Broker-agnostic risk gate (videos 20-21)
 
 Real trades will go through Kite; that connection is added later. Every broker is wrapped in `RiskGate` (`app/risk/gate.py`) behind the same `Broker` interface, so the risk rules stay the same when a Kite adapter (`app/broker/kite.py`, `ALGO_BROKER=kite`) is plugged in. Today the gate wraps the in-memory `DemoBroker`, which is only the test and demo implementation. No live orders are wired.

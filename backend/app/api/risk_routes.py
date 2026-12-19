@@ -350,3 +350,79 @@ def styles(req: StylesRequest, d: MarketDataProvider = Depends(deps.data_provide
     return StylesResult(stats=[_stats(k, v) for k, v in per.items()], trades=rows, timeframe=req.interval,
                         note=f"{n} closed setup(s) on this chart. The video says to run one style for 30 to 50 trades "
                              "before judging; this sample is too small to choose a style from, and the data is simulated.")
+
+
+# ---------- trading psychology (video 22) ----------
+
+from app.risk.psychology import (EMOTIONS, Emotions, Fingerprint, Flag, GuardStatus, PsychParams, TraderRun,  # noqa: E402
+                                 TradeRecord, behaviour_flags, fingerprint, three_traders)
+
+
+@router.get("/broker/guard", response_model=GuardStatus)
+def guard(b: RiskGate = Depends(deps.broker)):
+    return b.guard()
+
+
+@router.delete("/broker/plans/{plan_id}", response_model=TradePlan)
+def cancel_plan(plan_id: str, b: RiskGate = Depends(deps.broker)):
+    if plan_id not in b.plans:
+        raise HTTPException(404, "no such plan")
+    try:
+        return b.cancel_plan(plan_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.put("/broker/plans/{plan_id}/emotions", response_model=TradeRecord)
+def set_emotions(plan_id: str, e: Emotions, b: RiskGate = Depends(deps.broker)):
+    if plan_id not in b.records:
+        raise HTTPException(404, "no such plan")
+    for v in (e.before, e.during, e.after):
+        if v not in (None, "") and v not in EMOTIONS:
+            raise HTTPException(400, f"feelings are one of {EMOTIONS}")
+    return b.set_emotions(plan_id, e)
+
+
+class LogRow(BaseModel):
+    record: TradeRecord
+    flags: list[Flag]
+
+
+class Psychology(BaseModel):
+    guard: GuardStatus
+    log: list[LogRow]
+    fear_count: int
+    greed_count: int
+    by_code: dict[str, int]
+    fingerprint: Fingerprint
+    emotions: list[str]
+
+
+@router.post("/broker/psychology", response_model=Psychology)
+def psychology(p: PsychParams = PsychParams(), b: RiskGate = Depends(deps.broker)):
+    recs = sorted(b.records.values(), key=lambda r: r.created_at, reverse=True)
+    allr = list(b.records.values())
+    flags = {r.plan_id: behaviour_flags(r, allr, b.params.risk_pct, b.params.big_win_r, p) for r in recs}
+    every = [f for fs in flags.values() for f in fs]
+    codes: dict[str, int] = {}
+    for f in every:
+        codes[f.code] = codes.get(f.code, 0) + 1
+    return Psychology(guard=b.guard(), log=[LogRow(record=r, flags=flags[r.plan_id]) for r in recs],
+                      fear_count=sum(f.side == "fear" for f in every), greed_count=sum(f.side == "greed" for f in every),
+                      by_code=codes, fingerprint=fingerprint(allr, flags, p), emotions=list(EMOTIONS))
+
+
+@router.get("/risk/psych-params", response_model=list[ParamSpec])
+def psych_params():
+    return _specs(PsychParams)
+
+
+class ThreeTraders(BaseModel):
+    candles: list
+    traders: list[TraderRun]
+
+
+@router.get("/risk/three-traders", response_model=ThreeTraders)
+def traders():
+    cs, runs = three_traders()
+    return ThreeTraders(candles=[c.model_dump() for c in cs], traders=runs)

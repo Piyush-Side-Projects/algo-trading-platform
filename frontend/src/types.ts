@@ -226,3 +226,16 @@ export interface StyleStats { style: string; trades: number; win_rate: number | 
 export interface StylesResult { stats: StyleStats[]; trades: { entry_ts: string; zone: string; direction: string; results: Record<string, number>; exits: Record<string, string> }[]; timeframe: string; note: string }
 export interface JournalEntry { plan_id: string; symbol: string; style: string; opened_at: string; closed_at: string; result_r: number; exit_reason: string; warnings: string[] }
 export interface Journal { entries: JournalEntry[]; by_style: StyleStats[]; note: string }
+
+// ---- Psychology (video 22) ----
+export interface GuardStatus { blocked: boolean; reason: string; losses_in_a_row_today: number; big_win_today_r: number | null; max_risk_pct_now: number | null; new_trades_today: number; open_trades: number; open_risk_r: number }
+export interface Emotions { before: string | null; during: string | null; after: string | null; note: string }
+export interface TradeRecord {
+  plan_id: string; symbol: string; direction: string; planned_entry: number; planned_stop: number; planned_targets: number[]; status: string;
+  fill_price: number | null; opened_at: string | null; risk_pct: number | null; result_r: number | null; closed_at: string | null; created_at: string; emotions: Emotions;
+}
+export interface Flag { side: "fear" | "greed"; code: string; title: string; detail: string }
+export interface EmotionRow { phase: string; emotion: string; trades: number; win_rate: number | null; avg_r: number | null; fear_flags: number; greed_flags: number }
+export interface Fingerprint { trades: number; logged: number; meaningful: boolean; rows: EmotionRow[]; insights: string[] }
+export interface PsychologyResult { guard: GuardStatus; log: { record: TradeRecord; flags: Flag[] }[]; fear_count: number; greed_count: number; by_code: Record<string, number>; fingerprint: Fingerprint; emotions: string[] }
+export interface TraderRun { name: string; story: string; entry_index: number; entry: number; stop: number; target: number | null; risk_pct: number; shares: number; capital: number; result_own_r: number; result_r: number; pnl: number; exit_index: number; exit_price: number; lesson: string }

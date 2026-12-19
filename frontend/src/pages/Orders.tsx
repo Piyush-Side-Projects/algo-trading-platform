@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import { money, tone } from "../format";
+import { money, tone, useShowMoney } from "../format";
 import type { Funds, LossStatus, Order, Position, Side, TradePlan } from "../types";
 import { Stat } from "./Dashboard";
 
@@ -18,6 +18,7 @@ export default function Orders() {
   const [planId, setPlanId] = useState("");
   const [exitReason, setExitReason] = useState("target");
   const [loss, setLoss] = useState<LossStatus | null>(null);
+  const [showMoney] = useShowMoney();
   const [raise, setRaise] = useState<Record<string, string>>({});
 
   const refresh = useCallback(async () => {
@@ -75,7 +76,8 @@ export default function Orders() {
           <div className="stats">
             <Stat k="Equity" v={money(funds.equity)} /><Stat k="Cash" v={money(funds.cash)} />
             <Stat k="Holdings" v={money(funds.positions_value)} />
-            <Stat k="Realised P&L" v={money(funds.realised_pnl)} cls={tone(funds.realised_pnl)} />
+            {showMoney ? <Stat k="Realised P&L" v={money(funds.realised_pnl)} cls={tone(funds.realised_pnl)} />
+              : loss && <Stat k="Realised today / week" v={`${loss.day_r >= 0 ? "+" : ""}${loss.day_r.toFixed(2)}R / ${loss.week_r >= 0 ? "+" : ""}${loss.week_r.toFixed(2)}R`} cls={tone(loss.day_r)} />}
           </div>
         )}
         <h3>Positions</h3>
@@ -84,7 +86,7 @@ export default function Orders() {
             <thead><tr><th>Symbol</th><th className="num">Qty</th><th className="num">Avg</th><th className="num">LTP</th><th className="num">P&amp;L</th><th className="num">Stop</th><th className="num">Open R</th><th /></tr></thead>
             <tbody>{positions.map((p) => (
               <tr key={p.symbol}><td>{p.symbol}</td><td className="num">{p.quantity}</td><td className="num">{money(p.avg_price)}</td>
-                <td className="num">{money(p.ltp)}</td><td className={`num ${tone(p.pnl)}`}>{money(p.pnl)}</td>
+                <td className="num">{money(p.ltp)}</td><td className={`num ${tone(p.pnl)}`}>{showMoney ? money(p.pnl) : "hidden"}</td>
                 <td className="num">{p.stop !== null ? money(p.stop) : "–"}</td>
                 <td className={`num ${tone(p.open_r ?? 0)}`}>{p.open_r !== null ? `${p.open_r.toFixed(2)}R` : "–"}</td>
                 <td className="row">
