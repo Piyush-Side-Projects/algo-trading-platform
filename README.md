@@ -441,6 +441,21 @@ External vs internal: two runs of the same engine, external with `swing_length` 
 
 TradingView's embeddable widgets are iframes that load TradingView's own data and can't take custom markings. Lightweight Charts is TradingView's open-source (Apache 2.0) library: it looks the same, takes our candles, and lets us draw our own markers and lines. The license asks for attribution, which the small TradingView logo on the chart provides. Times on the chart are shown in IST.
 
+## Execution: order book, order types, slippage (video 27)
+
+Code: `app/execution/` (orderbook.py, advisor.py), `/api/execution/*`, Orders tab → Execution check.
+
+The chart shows the last traded price; a market order pays whatever rests on the other side. **Candles carry no depth**, so depth is a pluggable feed (`DepthProvider`): `NoDepth` (default, nothing assumed), `SimulatedDepth` (demo ladder around the last price, NSE tick ₹0.05, about 0.02% spread, wider and thinner when the period is thin), and later Kite's 5-level market depth.
+
+- **Slippage walk**: a market order eats levels one by one; average price and slippage per share, total and in R of the plan. The video's case (2 at 64,001 / 64,005 / 64,010 against a chart price of 64,000) gives 64,005.75.
+- **Order type advice**: LIMIT when there is a planned entry at a key level, no depth feed, a spread wider than `max_spread_pct` (0.10%), a thin period, or a book too shallow for the size; otherwise MARKET is cheap.
+- **Stop realism**: a stop is a pending market order. SL-M fills past its trigger (`stop_slippage_pct` 0.10% expected, `gap_slippage_pct` 2% on a gap / event day), shown in R; SL (stop-limit) caps the price but may not fill in a gap. Shares for 1R on the trigger vs on the expected fill.
+- **Stop clusters**: untaken liquidity pools (video 11) become sell-stop zones below lows and buy-stop zones above highs, `cluster_band_pct` (0.3%) wide. A stop inside one fails check 4.
+- **Thin periods (IST)**: pre-open 9:00–9:15, first `open_avoid_minutes` (15) after 9:15, last `close_avoid_minutes` (15) before 15:30, closed hours, and `event_dates` (results, RBI, Budget).
+- **The 5 practical changes** are a checklist: spread first, limit for planned entries, clusters mapped, stop beyond the crowd, thin / news periods.
+- **Risk gate**: `spread_rule` (on) refuses a MARKET buy over the spread limit, only when a depth feed is set for the gate (none by default). `thin_market_rule` (off = advise only) refuses MARKET buys in thin periods. `size_for_slippage` (off) checks 1R against the stop's expected fill instead of the trigger. Limit orders are never refused on these grounds.
+- **Example** (4H, rupees ÷ 10): beginner market ₹6,350 / stop ₹6,340 inside the cluster → -1R; aware limit ₹6,360 / stop ₹6,290 below demand and the sweep / target ₹6,570 → +3R with 142 shares (78 under the 50% cap).
+
 ## Open design questions (for later)
 
 - Data source and storage (broker feed vs. vendor, tick vs. bar, database for history)

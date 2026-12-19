@@ -7,7 +7,9 @@ the risk logic does not change when the real broker is plugged in. A BUY must:
   2. execute a written trade plan (video 21): entry, structural stop, targets and management rules written
      before the order, locked once it fills (stop and target come from the plan),
   4. risk no more than 1R = risk % of current equity ((entry - stop) x quantity),
-  5. need no more than the max position size (delivery: full amount, no leverage).
+  5. need no more than the max position size (delivery: full amount, no leverage),
+  6. (video 27) as a market order, not cross a spread wider than the limit when a depth feed is wired, and,
+     if `thin_market_rule` is on, not go in during the open / close minutes or on an event day.
 
 Sells that reduce or close a position always pass; an exit that is not one of the pre-written reasons is
 flagged. Each filled sell is recorded in R against the risk at entry, and a fully closed plan goes into the
@@ -23,6 +25,8 @@ from typing import Callable
 from app.broker.base import Broker
 from app.core.models import Funds, Order, OrderRequest, OrderStatus, OrderType, Position, Side
 from app.data.base import MarketDataProvider
+from app.execution.advisor import ExecParams, gate_reason, period_at
+from app.execution.orderbook import DepthProvider, NoDepth
 from app.risk.management import Amendment, AmendResult, TradePlan, amend_plan, exit_check
 from app.risk.psychology import IST, AmendLog, Emotions, ExitFill, GuardStatus, TradeRecord, guard_status
 from app.risk.rules import LossLimits, LossStatus, RiskParams
@@ -65,6 +69,8 @@ class RiskGate(Broker):
         self.records: dict[str, TradeRecord] = {}  # plan id -> what actually happened (video 22)
         self.trigger_rules: list[TriggerRule] = [r.model_copy() for r in DEFAULT_RULES]  # personal trigger rules (video 23)
         self.tilt_days: set = set()  # IST dates on which the tilt stop fired (recovery protocol)
+        self.depth: DepthProvider = NoDepth()  # order book feed (video 27); none until a broker depth feed is wired
+        self.exec_params = ExecParams()
 
     @property
     def is_live(self) -> bool:  # type: ignore[override]
@@ -175,6 +181,12 @@ class RiskGate(Broker):
             return f"the stop ({req.stop_price:,.2f}) must be below the entry ({ref:,.2f}) for a buy"
         if req.target_price is None or req.target_price <= ref:
             return "lock a target above the entry before the order"
+        if req.order_type == OrderType.MARKET:
+            now = self.clock()
+            book = self.depth.depth(req.symbol, period_at(now, self.exec_params).thin)
+            why = gate_reason(now, self.exec_params, book, True)
+            if why:
+                return why
         if self.params.location_rule and plan.range_low and plan.range_high:
             lo, hi = plan.range_low, plan.range_high
             eq = lo + (hi - lo) * self.params.equilibrium_pct / 100
@@ -186,7 +198,10 @@ class RiskGate(Broker):
                     "No inducement sweep, no entry: wait for the sweep into your real zone and a reaction there")
         equity = self.inner.funds().equity
         one_r = equity * self.params.risk_pct / 100
-        risk = (ref - req.stop_price) * req.quantity
+        stop_fill = req.stop_price
+        if self.exec_params.size_for_slippage:  # video 27: an SL-M fills past its trigger; keep the rupee risk at 1R
+            stop_fill = req.stop_price * (1 - self.exec_params.stop_slippage_pct / 100)
+        risk = (ref - stop_fill) * req.quantity
         signs = candidate_signs(list(self.records.values()), self.clock(), self.params, risk / equity * 100, plan)
         allsigns = sorted(set(signs) | set(t.tilt_signs_today))
         self._pending_signs = signs
@@ -195,11 +210,11 @@ class RiskGate(Broker):
             return (f"on tilt: {len(allsigns)} warning signs ({', '.join(s.replace('_', ' ') for s in allsigns)}). "
                     "Stop trading for the day (video 23)")
         if t.risk_factor < 1 and risk > one_r * t.risk_factor * RISK_TOLERANCE:
-            ok = int(one_r * t.risk_factor // (ref - req.stop_price))
+            ok = int(one_r * t.risk_factor // (ref - stop_fill))
             return (f"risk is cut to {t.risk_factor:g}x today ({'; '.join(t.risk_reasons)}): this risks {risk / one_r:.2f}R; "
                     f"size {ok:,} shares or fewer")
         if risk > one_r * RISK_TOLERANCE:
-            ok = int(one_r // (ref - req.stop_price))
+            ok = int(one_r // (ref - stop_fill))
             return (f"risks ₹{risk:,.0f} = {risk / one_r:.2f}R, above 1R (₹{one_r:,.0f} = {self.params.risk_pct:g}% of equity); "
                     f"size {ok:,} shares or fewer")
         if g.max_risk_pct_now is not None and risk / equity * 100 > g.max_risk_pct_now * RISK_TOLERANCE:

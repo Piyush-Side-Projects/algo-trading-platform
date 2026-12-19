@@ -286,3 +286,35 @@ export interface TriggerRule { trigger: string; action: "break" | "stop_day" | "
 export interface TiltInfo { status: TiltStatus; signs: Record<string, string>; manual_signs: string[]; triggers: string[]; rules: TriggerRule[] }
 export interface DoublingResult { rows: { loss: number; risk_pct: number; loss_amount: number; total_loss: number; drawdown_pct: number; normal_total_loss: number }[]; total_loss: number; drawdown_pct: number; recovery_needed_pct: number; normal_drawdown_pct: number }
 export interface ComparisonRow { approach: string; action: string; entry: number; stop: number; target: number | null; risk_pct: number; shares: number; capital: number; trade_r: number; day_r: number; day_rupees: number; note: string }
+
+// Video 27: execution (order book, slippage, order type, stop realism, stop clusters)
+export interface BookLevel { price: number; qty: number }
+export interface OrderBook { symbol: string; ts: string; last: number; bids: BookLevel[]; asks: BookLevel[]; source: string }
+export interface BookFill {
+  side: string; quantity: number; filled: number; unfilled: number; avg_price: number | null; levels: BookLevel[];
+  reference: number; slippage: number | null; slippage_total: number | null; slippage_pct: number | null;
+}
+export interface ExecPeriod { key: string; label: string; thin: boolean; event_day: boolean; detail: string }
+export interface StopRealism {
+  entry: number; trigger: number; expected_fill: number; worst_fill: number; planned_risk: number;
+  expected_risk_r: number; worst_risk_r: number; shares_planned: number | null; shares_slippage_aware: number | null; note: string;
+}
+export interface StopCluster { side: string; level: number; zone_low: number; zone_high: number; kind: string; touches: number; significance: string }
+export interface ExecCheck { key: string; passed: boolean | null; detail: string }
+export interface ExecAdvice {
+  symbol: string; side: string; quantity: number; period: ExecPeriod; depth_source: string;
+  best_bid: number | null; best_ask: number | null; spread: number | null; spread_pct: number | null;
+  market_fill: BookFill | null; slippage_r: number | null; recommended: "LIMIT" | "MARKET"; limit_price: number | null;
+  reasons: string[]; stop: StopRealism | null; cluster: StopCluster | null; clusters: StopCluster[]; checklist: ExecCheck[];
+}
+export interface ExecCheckResult { advice: ExecAdvice; book: OrderBook | null; gate_depth: string; one_r: number }
+export interface ExecParams {
+  max_spread_pct: number; open_avoid_minutes: number; close_avoid_minutes: number; event_dates: string[];
+  thin_market_rule: number; spread_rule: number; stop_slippage_pct: number; gap_slippage_pct: number;
+  size_for_slippage: number; cluster_band_pct: number;
+}
+export interface ExecExampleRow { trader: string; order: string; entry: number; stop: number; target: number; shares: number; capped_shares: number; position: number; result_r: number; result_rupees: number; note: string }
+export interface ExecExample {
+  swing_low: number; demand: number[]; sweep_low: number; equal_highs: number; rows: ExecExampleRow[];
+  slippage_demo: { levels: number[][]; qty: number; chart: number }; slippage_fill: BookFill; note: string;
+}
