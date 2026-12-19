@@ -49,7 +49,7 @@ export class ZonesPrimitive implements ISeriesPrimitive<Time> {
         ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
         if (z.label) {
           ctx.fillStyle = z.border;
-          ctx.font = "11px Inter, system-ui, sans-serif";
+          ctx.font = "10px 'JetBrains Mono', ui-monospace, monospace";
           ctx.fillText(z.label, x + 4, y + 12);
         }
       }

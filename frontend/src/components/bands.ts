@@ -37,7 +37,7 @@ export class BandsPrimitive implements ISeriesPrimitive<Time> {
         ctx.fillRect(x, 0, w, mediaSize.height);
         if (b.label && w > 44) {
           ctx.fillStyle = b.labelColor ?? "rgba(148,163,184,.8)";
-          ctx.font = "10px Inter, system-ui, sans-serif";
+          ctx.font = "10px 'JetBrains Mono', ui-monospace, monospace";
           ctx.fillText(b.label, x + 3, 11);
         }
       }

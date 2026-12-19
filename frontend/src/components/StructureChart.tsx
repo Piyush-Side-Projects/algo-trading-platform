@@ -5,6 +5,7 @@ import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
+import { CHART } from "./chartTheme";
 import { ZonesPrimitive, type Zone } from "./zones";
 import { BandsPrimitive, type Band } from "./bands";
 import { ProfilePrimitive, type ProfileSettings } from "./profile";
@@ -109,7 +110,7 @@ export const PATTERN_INFO: Record<Pattern, { label: string; short: string }> = {
   bearish_engulfing: { label: "Bearish engulfing", short: "E" },
 };
 
-const UP = "#22c55e", DOWN = "#ef4444", MUTED = "#8b95a7", ACCENT = "#3b82f6", AMBER = "#f59e0b", PURPLE = "#a78bfa";
+const UP = CHART.bull, DOWN = CHART.bear, MUTED = CHART.text, ACCENT = CHART.accent, AMBER = CHART.warn, PURPLE = "#a78bfa";
 const IST_OFFSET = 5.5 * 3600; // Lightweight Charts shows UTC; shift so axis labels read in IST.
 
 export const toTime = (ts: string) => (Math.floor(Date.parse(ts) / 1000) + IST_OFFSET) as UTCTimestamp;
@@ -150,7 +151,7 @@ interface Props {
   onHover: (index: number | null) => void;
   onSelect: (index: number) => void;
   onVisibleRange?: (from: number, to: number) => void; // candle indexes on screen
-  height?: number;
+  height?: number | string; // a number of px, or "100%" to fill a sized parent
   profile?: ProfileSettings;
   extraZones?: Zone[]; // drawn on top of the analysis markings (e.g. multi-timeframe zones)
   extraMarkers?: SeriesMarker<Time>[];
@@ -175,11 +176,11 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
   // Create the chart once.
   useEffect(() => {
     const c = createChart(box.current!, {
-      height, autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: MUTED, attributionLogo: true },
-      grid: { vertLines: { color: "#1f2937" }, horzLines: { color: "#1f2937" } },
-      rightPriceScale: { borderColor: "#1f2937" },
-      timeScale: { borderColor: "#1f2937", timeVisible: true, secondsVisible: false },
+      height: typeof height === "number" ? height : undefined, autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: MUTED, fontFamily: CHART.font, fontSize: 11, attributionLogo: true },
+      grid: { vertLines: { color: CHART.grid }, horzLines: { color: CHART.grid } },
+      rightPriceScale: { borderColor: CHART.border },
+      timeScale: { borderColor: CHART.border, timeVisible: true, secondsVisible: false },
       crosshair: { mode: CrosshairMode.Normal },
     });
     candles.current = c.addSeries(CandlestickSeries, {
@@ -211,7 +212,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     volume.current!.setData(data.candles.map((k, i) => ({
       // Video 14: brighter bars = volume above the recent average, faint = below it.
       time: toTime(k.ts), value: k.volume,
-      color: `rgba(${k.close >= k.open ? "34,197,94" : "239,68,68"},${({ high: 0.75, average: 0.35, low: 0.15 })[data.volume.candles[i]?.level ?? "average"]})`,
+      color: `rgba(${k.close >= k.open ? "22,163,74" : "220,38,38"},${({ high: 0.75, average: 0.35, low: 0.15 })[data.volume.candles[i]?.level ?? "average"]})`,
     })));
     const n = data.candles.length;
     if (initialBars && n > initialBars) chart.current!.timeScale().setVisibleLogicalRange({ from: n - initialBars, to: n + 2 });
@@ -322,8 +323,8 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
       const alpha = o.valid ? 0.18 : 0.07;
       z.push({
         from: toTime(o.ts), to: toTime(data.candles[endIdx].ts), top: o.high, bottom: o.low,
-        fill: bull ? `rgba(34,197,94,${alpha})` : `rgba(239,68,68,${alpha})`,
-        border: o.status === "invalidated" ? "rgba(139,149,167,.6)" : bull ? "rgba(34,197,94,.7)" : "rgba(239,68,68,.7)",
+        fill: bull ? `rgba(22,163,74,${alpha})` : `rgba(220,38,38,${alpha})`,
+        border: o.status === "invalidated" ? "rgba(139,149,167,.6)" : bull ? "rgba(22,163,74,.7)" : "rgba(220,38,38,.7)",
         label: obLabel(o),
       });
       if (o.touch_index !== null && data.candles[o.touch_index]) {
@@ -405,9 +406,9 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
       if (layers.sdSetups) {
         for (const st of zn.setups) {
           const start = toTime(st.entry_ts), stop = toTime(data.candles[st.outcome_index ?? Math.min(st.entry_index + 10, lastIdx)].ts);
-          z.push({ from: start, to: stop, top: Math.max(st.entry, st.stop), bottom: Math.min(st.entry, st.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
+          z.push({ from: start, to: stop, top: Math.max(st.entry, st.stop), bottom: Math.min(st.entry, st.stop), fill: "rgba(220,38,38,.16)", border: "rgba(220,38,38,.5)" });
           if (st.target !== null) z.push({ from: start, to: stop, top: Math.max(st.entry, st.target), bottom: Math.min(st.entry, st.target),
-            fill: "rgba(34,197,94,.13)", border: "rgba(34,197,94,.5)", label: st.rr !== null ? `1:${st.rr.toFixed(1)}${st.meets_rr ? " ✓" : ""}` : undefined });
+            fill: "rgba(22,163,74,.13)", border: "rgba(22,163,74,.5)", label: st.rr !== null ? `1:${st.rr.toFixed(1)}${st.meets_rr ? " ✓" : ""}` : undefined });
           m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: bull ? UP : DOWN, size: 0.9,
             text: `${bull ? "Long" : "Short"} (${st.confirmation === "rejection candle" ? "rejection" : st.confirmation === "close back out" ? "close out" : "iCHoCH"})` });
         }
@@ -457,8 +458,8 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         for (const st of ss.setups) {
           const bull = st.direction === "bullish";
           const end = toTime(data.candles[st.outcome_index ?? Math.min(st.entry_index + 12, lastIdx)].ts), start = toTime(st.entry_ts);
-          z.push({ from: start, to: end, top: Math.max(st.entry, st.stop), bottom: Math.min(st.entry, st.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
-          z.push({ from: start, to: end, top: Math.max(st.entry, st.target), bottom: Math.min(st.entry, st.target), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)",
+          z.push({ from: start, to: end, top: Math.max(st.entry, st.stop), bottom: Math.min(st.entry, st.stop), fill: "rgba(220,38,38,.16)", border: "rgba(220,38,38,.5)" });
+          z.push({ from: start, to: end, top: Math.max(st.entry, st.target), bottom: Math.min(st.entry, st.target), fill: "rgba(22,163,74,.14)", border: "rgba(22,163,74,.5)",
             label: `1:${st.rr.toFixed(1)}${st.meets_rr ? " ✓" : ""}` });
           m.push({ time: toTime(st.sweep_ts), position: bull ? "belowBar" : "aboveBar", shape: "circle", color: "#f59e0b", size: 0.6,
             text: `${st.range_kind === "opening_range" ? "OR" : "PD"}${st.side === "high" ? "H" : "L"} sweep` });
@@ -474,7 +475,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         const bull = b.direction === "bullish";
         const end = toTime(data.candles[b.invalidated_index ?? lastIdx].ts);
         const a = b.status === "depleted" || b.status === "invalidated" || !b.displacement ? 0.45 : 1;
-        const col = bull ? `34,197,94` : `239,68,68`;
+        const col = bull ? `22,163,74` : `220,38,38`;
         z.push({ from: toTime(data.candles[b.break_index].ts), to: end, top: b.top, bottom: b.bottom, fill: `rgba(${col},${0.12 * a})`, border: `rgba(${col},${0.9 * a})`,
           label: `${b.kind === "breaker" ? "BB" : "MB"}${bull ? "+" : "−"}${b.displacement ? "" : " weak"}${b.touches.length ? ` ×${b.touches.length}` : ""}` });
         for (const s of b.setups) {
@@ -502,8 +503,8 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         if (s.state !== "entry" || s.entry_index === null || s.entry === null || s.stop === null) continue;
         const bull = s.direction === "bullish";
         const start = toTime(data.candles[s.entry_index].ts), end = toTime(data.candles[s.outcome_index ?? Math.min(s.entry_index + 15, lastIdx)].ts);
-        z.push({ from: start, to: end, top: Math.max(s.entry, s.stop), bottom: Math.min(s.entry, s.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
-        if (s.target !== null) z.push({ from: start, to: end, top: Math.max(s.entry, s.target), bottom: Math.min(s.entry, s.target), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)", label: `1:${s.rr?.toFixed(1)}${s.meets_rr ? " ✓" : ""}` });
+        z.push({ from: start, to: end, top: Math.max(s.entry, s.stop), bottom: Math.min(s.entry, s.stop), fill: "rgba(220,38,38,.16)", border: "rgba(220,38,38,.5)" });
+        if (s.target !== null) z.push({ from: start, to: end, top: Math.max(s.entry, s.target), bottom: Math.min(s.entry, s.target), fill: "rgba(22,163,74,.14)", border: "rgba(22,163,74,.5)", label: `1:${s.rr?.toFixed(1)}${s.meets_rr ? " ✓" : ""}` });
         m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: "#f472b6", size: 1, text: "IDM entry" });
       }
     }
@@ -521,8 +522,8 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         if (!s || s.state !== "entry" || s.entry_index === null || s.entry === null || s.stop === null) continue;
         const bull = s.direction === "bullish";
         const start = toTime(data.candles[s.entry_index].ts), end = toTime(data.candles[s.outcome_index ?? Math.min(s.entry_index + 15, lastIdx)].ts);
-        z.push({ from: start, to: end, top: Math.max(s.entry, s.stop), bottom: Math.min(s.entry, s.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
-        if (s.target !== null) z.push({ from: start, to: end, top: Math.max(s.entry, s.target), bottom: Math.min(s.entry, s.target), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)", label: `1:${s.rr?.toFixed(1)}${s.meets_rr ? " ✓" : ""}` });
+        z.push({ from: start, to: end, top: Math.max(s.entry, s.stop), bottom: Math.min(s.entry, s.stop), fill: "rgba(220,38,38,.16)", border: "rgba(220,38,38,.5)" });
+        if (s.target !== null) z.push({ from: start, to: end, top: Math.max(s.entry, s.target), bottom: Math.min(s.entry, s.target), fill: "rgba(22,163,74,.14)", border: "rgba(22,163,74,.5)", label: `1:${s.rr?.toFixed(1)}${s.meets_rr ? " ✓" : ""}` });
         m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: col, size: 1, text: s.kind === "retest" ? "Retest entry" : "Reversal entry" });
       }
     }
@@ -541,8 +542,8 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
           m.push({ time: toTime(data.candles[p.manipulation_index].ts), position: bull ? "belowBar" : "aboveBar", shape: "circle", color: "#facc15", size: 0.6, text: "M" });
         if (p.state === "entry" && p.entry_index !== null && p.entry !== null && p.stop !== null) {
           const start = toTime(data.candles[p.entry_index].ts), end = toTime(data.candles[p.outcome_index ?? Math.min(p.entry_index + 10, lastIdx)].ts);
-          z.push({ from: start, to: end, top: Math.max(p.entry, p.stop), bottom: Math.min(p.entry, p.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
-          if (p.target !== null) z.push({ from: start, to: end, top: Math.max(p.entry, p.target), bottom: Math.min(p.entry, p.target), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)", label: `1:${p.rr?.toFixed(1)}${p.meets_rr ? " ✓" : ""}` });
+          z.push({ from: start, to: end, top: Math.max(p.entry, p.stop), bottom: Math.min(p.entry, p.stop), fill: "rgba(220,38,38,.16)", border: "rgba(220,38,38,.5)" });
+          if (p.target !== null) z.push({ from: start, to: end, top: Math.max(p.entry, p.target), bottom: Math.min(p.entry, p.target), fill: "rgba(22,163,74,.14)", border: "rgba(22,163,74,.5)", label: `1:${p.rr?.toFixed(1)}${p.meets_rr ? " ✓" : ""}` });
           m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: "#facc15", size: 1, text: "AMD entry (D)" });
         }
       }
@@ -561,8 +562,8 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         if (s.state === "entry" && s.entry_index !== null && s.entry !== null) {
           const start = toTime(data.candles[s.entry_index].ts), end = toTime(data.candles[s.outcome_index ?? Math.min(s.entry_index + 15, lastIdx)].ts);
           const goal = s.final ?? s.t1;
-          z.push({ from: start, to: end, top: Math.max(s.entry, s.stop), bottom: Math.min(s.entry, s.stop), fill: "rgba(239,68,68,.16)", border: "rgba(239,68,68,.5)" });
-          z.push({ from: start, to: end, top: Math.max(s.entry, goal), bottom: Math.min(s.entry, goal), fill: "rgba(34,197,94,.14)", border: "rgba(34,197,94,.5)", label: `T1 ${s.r_t1?.toFixed(1)}R${s.r_final !== null ? ` · final ${s.r_final.toFixed(1)}R` : ""}` });
+          z.push({ from: start, to: end, top: Math.max(s.entry, s.stop), bottom: Math.min(s.entry, s.stop), fill: "rgba(220,38,38,.16)", border: "rgba(220,38,38,.5)" });
+          z.push({ from: start, to: end, top: Math.max(s.entry, goal), bottom: Math.min(s.entry, goal), fill: "rgba(22,163,74,.14)", border: "rgba(22,163,74,.5)", label: `T1 ${s.r_t1?.toFixed(1)}R${s.r_final !== null ? ` · final ${s.r_final.toFixed(1)}R` : ""}` });
           m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: "#38bdf8", size: 1, text: "OTE entry" });
         }
       }
@@ -575,8 +576,8 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         const endI = Math.min(lastIdx, (r.replaced_index ?? r.broken_index ?? lastIdx));
         const from = toTime(data.candles[r.start_index].ts), to = toTime(data.candles[endI].ts);
         const a = isCur ? 1 : 0.5;
-        z.push({ from, to, top: r.high, bottom: r.equilibrium, fill: `rgba(239,68,68,${0.1 * a})`, border: `rgba(239,68,68,${0.35 * a})`, label: isCur ? "Premium" : undefined });
-        z.push({ from, to, top: r.equilibrium, bottom: r.low, fill: `rgba(34,197,94,${0.1 * a})`, border: `rgba(34,197,94,${0.35 * a})`, label: isCur ? "Discount" : undefined });
+        z.push({ from, to, top: r.high, bottom: r.equilibrium, fill: `rgba(220,38,38,${0.1 * a})`, border: `rgba(220,38,38,${0.35 * a})`, label: isCur ? "Premium" : undefined });
+        z.push({ from, to, top: r.equilibrium, bottom: r.low, fill: `rgba(22,163,74,${0.1 * a})`, border: `rgba(22,163,74,${0.35 * a})`, label: isCur ? "Discount" : undefined });
         z.push({ from, to, top: r.equilibrium, bottom: r.equilibrium, fill: "transparent", border: `rgba(226,232,240,${0.7 * a})`, label: isCur ? `EQ 50% ${r.equilibrium.toFixed(2)}` : undefined });
       }
     }
