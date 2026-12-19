@@ -7,7 +7,7 @@ from app.analysis import CandleParams, StructureParams
 from app.analysis.fvg import FvgParams
 from app.analysis.liquidity import LiquidityParams
 from app.analysis.orderblocks import OrderBlockParams
-from app.analysis.resample import HTF_FOR, htf_candles
+from app.analysis.resample import HTF_FOR, htf_candles, weekly
 from app.analysis.sessions import SessionParams
 from app.analysis.structure import BosParams, ChochParams
 from app.analysis.volume import VolumeParams
@@ -176,6 +176,10 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
             raise HTTPException(400, "On 4H the higher timeframe must be 1d, 1w or off")
         hdata = (htf, resample(base, htf).candles, ALIGN_STEP[htf]) if htf else None
         return build_analysis(sym, "4h", candles, req, hdata)
+    if req.interval == "1w":
+        # Weekly (the swing HTF) is built from daily bars, Monday-based IST weeks. Nothing above it yet, so no HTF.
+        candles = weekly(d.history(sym, "1d", 5000))[-req.bars:]
+        return build_analysis(sym, "1w", candles, req, None)
     try:
         candles = d.history(sym, req.interval, req.bars)
     except ValueError as e:

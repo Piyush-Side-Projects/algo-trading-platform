@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "frontend-design": {
+      "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "no-slop-ui": {
+      "commit": "2f72bec34ecff4cdafceffb3a7e1f2c0295313d7",
+      "computedHash": "169bddd95a4c4afe4d7ce968bc673a1ae7e3b60e89bd22e42aa9c9286fe2bd5d",
+      "skillPath": "SKILL.md",
+      "source": "LeoStehlik/no-slop-ui",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
