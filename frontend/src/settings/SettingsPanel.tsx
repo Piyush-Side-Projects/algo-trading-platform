@@ -82,7 +82,7 @@ function Notifications() {
         {push === "on" || push === "off" ? (
           <button type="button" onClick={togglePush} disabled={busy}
             className={cn("h-7 rounded-sm px-2.5 text-[12px] transition-colors disabled:opacity-60",
-              push === "on" ? "border border-hairline text-fg-2 hover:text-fg" : "bg-cta text-[var(--on-accent)] hover:bg-cta/90")}>
+              push === "on" ? "border border-hairline text-fg-2 hover:text-fg" : "bg-cta-fill text-[var(--on-accent)] hover:bg-cta-fill/90")}>
             {push === "on" ? "Turn off here" : "Allow notifications"}
           </button>
         ) : <span className="text-[12px] text-fg-3">{push === null ? "…" : "Not available"}</span>}
@@ -124,7 +124,7 @@ function Risk() {
       <div className="flex items-center justify-end gap-3 px-4 pb-3">
         {state !== "idle" && state !== "saving" && <span className={cn("text-[12px]", state === "saved" ? "text-bull" : "text-bear")}>{state === "saved" ? "Saved" : state}</span>}
         <button type="button" onClick={save} disabled={!dirty || state === "saving"}
-          className="h-7 rounded-sm bg-cta px-3 text-[12px] text-[var(--on-accent)] transition-colors hover:bg-cta/90 disabled:opacity-40">Save risk limits</button>
+          className="h-7 rounded-sm bg-cta-fill px-3 text-[12px] text-[var(--on-accent)] transition-colors hover:bg-cta-fill/90 disabled:opacity-40">Save risk limits</button>
       </div>
     </Section>
   );

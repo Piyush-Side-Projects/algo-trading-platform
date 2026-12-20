@@ -11,7 +11,7 @@ The app exists so Piyush does not have to watch it: the scanner finds setups and
 Signature element: the **gate verdict bar** at the foot of the right panel. One solid line that is either green (`Gate clear`) or red (`Blocked: <the exact rule>`). Everything else stays quiet so this reads first.
 
 ## Brand
-The app is **Sutra** (a thread; also a short rule). The mark is one thread that enters from the left edge of a 7/32-radius tile, turns into an S and ends in a knot in the CTA blue: the call at the end of the analysis. Tile = text-primary colour, thread = panel colour, so it inverts with the theme (`frontend/src/brand/SutraMark.tsx`). It sits at the far left of the top bar with the word "Sutra" (IBM Plex Sans 600, 15px). Favicon `public/sutra.svg`; Home Screen / PWA icons in `public/icons/` are the same mark. Start-up loader (inline in `index.html`, so it shows before the JS loads): the thread draws itself from the tail to the knot, then the knot lands, on a 1.4s loop; static under reduced motion; held at least 0.7s so it never flashes.
+The app is **Sutra** (a thread; also a short rule). The mark is one thread that enters from the left edge of a 7/32-radius tile, turns into an S and ends in a knot in the CTA blue: the call at the end of the analysis. Tile = text-primary colour (`#0F172A` / `#F1F5F9`), thread = panel colour, so it inverts with the theme (`frontend/src/brand/SutraMark.tsx`). It sits at the far left of the top bar with the word "Sutra" (IBM Plex Sans 600, 15px). Favicon `public/sutra.svg`; Home Screen / PWA icons in `public/icons/` are the same mark. Start-up loader (inline in `index.html`, so it shows before the JS loads): the thread draws itself from the tail to the knot, then the knot lands, on a 1.4s loop; static under reduced motion; held at least 0.7s so it never flashes.
 
 ## Hard Bans (Never Use)
 - No purple/indigo/cyan "AI" gradients or glowing drop shadows
@@ -27,19 +27,23 @@ Defined once as CSS variables in `frontend/src/styles.css` and exposed to Tailwi
 
 | Token | Light (default) | Dark | Use |
 | --- | --- | --- | --- |
-| Canvas background | `#ECEEF2` | `#0B0D11` | root canvas only |
-| Primary panel surface | `#F8F9FB` | `#12151C` | rails, panels, top bar |
-| Elevated / hover | `#E4E7ED` | `#181C25` | hover rows, popovers, inputs |
-| Hairline borders | `rgba(20, 27, 40, 0.10)` | `rgba(255, 255, 255, 0.07)` | every separator (1px solid) |
-| Text primary | `#161A22` | `#E6E9EF` | values, headings |
-| Text secondary | `#4B5366` | `#8B92A5` | labels, body copy |
-| Text muted | `#626A7E` | `#6B7285` | hints, disabled, axis text |
-| Bullish / Pass | `#15803D` (tint 10%) | `#16A34A` (tint 12%) | up moves, passed checks, gate clear |
-| Bearish / Risk Block | `#B91C1C` (tint 9%) | `#DC2626` (tint 12%) | down moves, failed checks, gate blocked, exit calls |
-| Warning / Inducement | `#B45309` (tint 10%) | `#D97706` (tint 12%) | waiting, inducement, provisional, book-partial calls |
-| Neutral Accent (CTA) | `#2563EB` | `#3B82F6` | active focus and the one primary action per view, used sparingly |
+| Canvas | `#F8FAFC` | `#0B0E14` | root canvas, chart area |
+| Panel | `#FFFFFF` | `#131722` | rails, panels, top bar, cards |
+| Elevated | `#F1F5F9` | `#1E222D` | hover rows, popovers, inputs, segmented controls |
+| Hairline | `#E2E8F0` | `#2A2E39` | every separator, table borders, inputs (strong: `#CBD5E1` / `#363A45`) |
+| Text primary | `#0F172A` | `#F1F5F9` | tickers, prices, values, headings |
+| Text secondary | `#475569` | `#94A3B8` | labels, column headers, timestamps |
+| Text muted | `#64748B` | `#828CA0` | hints, disabled, axis text |
+| Brand / CTA | `#2563EB` | `#3B82F6` | active tab, focus ring, selection, chart portfolio line; buttons fill `#2563EB` in both themes so white text keeps 5.2:1 |
+| CTA tint | `#EFF6FF` | `#172645` | selected rows, active toggles |
+| Bullish text / mark | `#047857` / `#059669` | `#10B981` | + P&L, passed checks, gate clear / up candles, bars, dots |
+| Bullish tint | `#ECFDF5` | `#0D302D` | positive badges, market open |
+| Bearish text / mark | `#DC2626` | `#F87171` / `#EF4444` | − P&L, failed checks, gate blocked, exit calls / down candles |
+| Bearish tint | `#FEF2F2` | `#441A20` | negative badges, market closed, blocked bar |
+| Warning text / mark | `#B45309` / `#D97706` | `#F59E0B` | waiting, pending, book-partial calls, Kite login |
+| Warning tint | `#FFFBEB` | `#3A2A1A` | warning badges, pre-open |
 
-Contrast (light, on the panel): text 16.5:1, secondary 7.3:1, muted 5.2:1, bull 4.8:1, bear 6.1:1, warn 4.8:1. The light signal colours are one step darker than the dark ones so they keep at least 4.5:1 on a light surface. Neither theme uses pure `#000000` or `#FFFFFF`.
+Palette chosen by Piyush (2026-12-20). The light "mark" colours (`#059669`, `#D97706`) are too light for small text on white, so text uses one step darker; marks (candles, bars, dots, lines) use the palette value. Dark tints are the palette's deep green / red / amber (`#064E3B`, `#7F1D1D`, `#78350F`) laid at 45% over the panel. Contrast on the panel, light: fg 17.9:1, secondary 7.6, muted 4.8, bull 5.5, bear 4.8, warn 5.0, CTA 5.2. Dark: fg 16.3, secondary 7.0, muted 5.3, bull 7.1, bear 6.4 (5.4 on its tint), warn 8.3, CTA 4.9. Neither theme uses pure `#000000`; white is a surface colour only, never text on white.
 
 Chart colours are read from the same tokens (`components/chartTheme.ts`, `chartColors()`), and the chart is rebuilt when the theme changes; zone fills use the tint values. The gate verdict bar uses the bull / bear tint with the solid signal colour for its text in both themes.
 

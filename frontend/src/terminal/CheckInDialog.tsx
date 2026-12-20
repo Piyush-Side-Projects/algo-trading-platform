@@ -71,7 +71,7 @@ function Form({ c, onSave, onLater }: { c: CheckIn; onSave: (emotion: string, no
       <div className="flex justify-end gap-2">
         <button type="button" onClick={onLater} className="h-8 rounded-sm px-3 text-[12px] text-fg-2 transition-colors hover:bg-elevated hover:text-fg">Later</button>
         <button type="submit" disabled={!emotion || saving}
-          className="h-8 rounded-sm bg-cta px-3 text-[12px] font-medium text-[var(--on-accent)] transition-opacity hover:opacity-90 disabled:bg-elevated disabled:text-fg-3">
+          className="h-8 rounded-sm bg-cta-fill px-3 text-[12px] font-medium text-[var(--on-accent)] transition-opacity hover:opacity-90 disabled:bg-elevated disabled:text-fg-3">
           {saving ? "Saving…" : "Save to journal"}
         </button>
       </div>

@@ -206,8 +206,8 @@ function Scorecard({ r }: { r: Report | null }) {
         <div className="col-span-2 flex flex-col justify-center gap-2 border-t border-hairline px-4 py-3 min-[900px]:col-span-1 min-[900px]:border-t-0 min-[900px]:border-l">
           <div className="flex h-2 gap-0.5" aria-hidden>
             {done ? <>
-              <div className="rounded-full bg-bull" style={{ width: `${(s!.hits / done) * 100}%` }} />
-              <div className="rounded-full bg-bear" style={{ width: `${(s!.misses / done) * 100}%` }} />
+              <div className="rounded-full bg-bull-mark" style={{ width: `${(s!.hits / done) * 100}%` }} />
+              <div className="rounded-full bg-bear-mark" style={{ width: `${(s!.misses / done) * 100}%` }} />
             </> : <div className="w-full rounded-full bg-elevated" />}
           </div>
           <div className="num flex flex-wrap gap-x-4 text-[11px] text-fg-2">
