@@ -225,34 +225,53 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
   const why = s ? reasons(s) : [];
   const failed = call.rules.filter((r) => r.key !== "setup" && r.ok === false);
   const order = p.buy != null && p.stop != null;
+  const ltp = row?.ltp ?? 0;
+  // With no order (wait / no trade) the setup's own levels still show, at its planned 70.5% buy, without shares.
+  const ref = order ? p.buy : s?.direction === "bullish" ? (s.entry ?? s.limit_entry) : null;
+  const stop = order ? p.stop : s?.stop ?? null;
+  const lv = !order && ref != null && stop != null && ref > stop;
+  const t1 = order ? p.t1 : s?.final != null ? s.t1 : null;
+  const fin = order ? p.target : s ? (s.final ?? s.t1) : null;
+  const rrText = (t: number) => `1 : ${((t - ref!) / (ref! - stop!)).toFixed(1)}`;
 
   return (
     <section className="flex flex-col gap-4 p-3" aria-label="Entry call">
       <div>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[14px] font-semibold">{symbol}</span>
-          <span className={cn("inline-flex h-5 items-center rounded-sm border px-1.5 text-[11px] font-medium", tag.tone)}>{tag.label}</span>
+          <span className="text-[14px] font-semibold">{symbol} <span className="text-[12px] font-normal text-fg-2">Daily</span></span>
+          <span className="flex items-center gap-2 text-[11px]">
+            {row && <Readiness score={row.score} />}
+            <span className={cn("inline-flex h-5 items-center rounded-sm border px-1.5 font-medium", tag.tone)}>{tag.label}</span>
+          </span>
         </div>
         <p className="mt-1.5 text-[13px] leading-snug text-fg">
           {order && z && z.shares > 0 ? <>{p.action === "limit" ? "Place a limit buy for" : "Buy"} <b className="num font-semibold">{z.shares}</b> shares at <span className="num">{fmt(p.buy!)}</span>. <span className="text-fg-2">{p.say}</span></> : p.say}
         </p>
       </div>
 
-      {order && (
+      {(order || lv) && (
         <dl className="flex flex-col gap-1.5 text-[12px]" aria-label="Order">
-          <Row k={p.action === "limit" ? "Limit price" : "Buy at"} v={fmt(p.buy!)} note={p.action === "buy" ? "today" : undefined} strong />
-          <Row k="Stop-loss" v={fmt(p.stop!)} note={fromBuy(p.stop!, p.buy!)} tone="text-bear" />
-          {p.t1 != null && <Row k="Target 1" v={fmt(p.t1)} note={`${fromBuy(p.t1, p.buy!)}, sell half`} tone="text-bull" />}
-          {p.target != null && <Row k={p.t1 != null ? "Final target" : "Target"} v={fmt(p.target)} note={fromBuy(p.target, p.buy!)} tone="text-bull" />}
-          <Row k="Shares" v={z ? String(z.shares) : "–"} strong />
+          {ltp > 0 && <Row k="Price now" v={fmt(ltp)} />}
+          {order ? <Row k={p.action === "limit" ? "Limit price" : "Buy at"} v={fmt(ref!)} note={p.action === "buy" ? "today" : undefined} strong />
+            : <Row k="Planned buy" v={fmt(ref!)} />}
+          {s?.zone && <Row k="Buy zone" v={`${fmt(s.zone[0])}–${fmt(s.zone[1])}`} />}
+          <Row k="Stop-loss" v={fmt(stop!)} note={fromBuy(stop!, ref!)} tone="text-bear" />
+          <Row k="Risk per share" v={`₹${fmt(ref! - stop!)}`} />
+          {t1 != null && <Row k="Target 1" v={fmt(t1)} note={`${fromBuy(t1, ref!)}, sell half`} tone="text-bull" />}
+          {fin != null && <Row k={t1 != null ? "Final target" : "Target"} v={fmt(fin)} note={fromBuy(fin, ref!)} tone="text-bull" />}
+          {t1 != null && <Row k="Risk : Reward, T1" v={rrText(t1)} />}
+          {fin != null && <Row k={t1 != null ? "Risk : Reward, final" : "Risk : Reward"} v={rrText(fin)} strong />}
+          {!order && fin != null && ltp > stop! && ltp > ref! && <Row k="Risk : Reward, buying today" v={`1 : ${((fin - ltp) / (ltp - stop!)).toFixed(1)}`} />}
+          {order && <Row k="Shares" v={z ? String(z.shares) : "–"} strong />}
         </dl>
       )}
 
       {order && z && z.shares > 0 && (
         <dl className="flex flex-col gap-1.5 border-t border-hairline pt-3 text-[12px]" aria-label="Money">
           <Row k="Money needed" v={rs(z.capital)} note={`${((z.capital * 100) / z.equity).toFixed(0)}% of account`} />
-          <Row k="Loss at stop" v={rs(z.loss)} note={`${((z.loss * 100) / z.equity).toFixed(2)}%`} tone="text-bear" />
-          {z.profit != null && <Row k="Profit at target" v={rs(z.profit)} note={p.rr != null ? `${p.rr.toFixed(1)}x risk` : undefined} tone="text-bull" />}
+          <Row k="Risk (loss at stop)" v={rs(z.loss)} note={`1R, ${((z.loss * 100) / z.equity).toFixed(2)}% of account`} tone="text-bear" />
+          {t1 != null && <Row k="Profit at T1" v={rs(z.shares * (t1 - ref!))} note={`+${((t1 - ref!) / (ref! - stop!)).toFixed(1)}R`} tone="text-bull" />}
+          {fin != null && <Row k={t1 != null ? "Profit at final" : "Profit at target"} v={rs(z.shares * (fin - ref!))} note={`+${((fin - ref!) / (ref! - stop!)).toFixed(1)}R`} tone="text-bull" />}
         </dl>
       )}
 
