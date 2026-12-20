@@ -132,12 +132,13 @@ function PositionCallCard({ c }: { c: PositionCall }) {
         {c.target != null && <Row k="Target" v={fmt(c.target)} tone="text-bull" />}
         <Row k="P&L" v={`₹${showMoney ? fmt((c.ltp - c.avg_price) * c.quantity) : mask(fmt((c.ltp - c.avg_price) * c.quantity))}`} />
       </dl>
-      <p className="mt-2 text-[11px] text-fg-3">Read from the {c.as_of ? "latest close" : "chart"}. The app does not change orders on Kite: do this there.</p>
     </section>
   );
 }
 
 function EntryCall({ g, row, symbol }: { g: ReturnType<typeof useGate>; row: ScanRow | undefined; symbol: string }) {
+  const [showMoney] = useShowMoney();
+  const rs = (n: number) => { const t = Math.round(n).toLocaleString("en-IN"); return `₹${showMoney ? t : mask(t)}`; };
   const s = g.sizing;
   const ready = g.failed.length === 0;
   return (
@@ -157,16 +158,11 @@ function EntryCall({ g, row, symbol }: { g: ReturnType<typeof useGate>; row: Sca
           <Row k="Target" v={s.target != null ? fmt(s.target) : "–"} tone="text-bull" />
           <Row k="Size" v={`${s.shares} sh`} />
           <Row k="R:R" v={s.rr != null ? `1:${s.rr.toFixed(1)}` : "–"} />
-          <Row k="Risk" v={`₹${Math.round(s.riskAmount).toLocaleString("en-IN")} (${s.riskPct.toFixed(2)}%)`} />
-          <Row k="Capital" v={`₹${Math.round(s.capital).toLocaleString("en-IN")}`} />
+          <Row k="Risk" v={`${rs(s.riskAmount)} (${s.riskPct.toFixed(2)}%)`} />
+          <Row k="Capital" v={rs(s.capital)} />
         </dl>
-      ) : <p className="mt-2 text-[12px] text-fg-3">The 7-stage setup on 1D has no entry and stop yet.</p>}
-      {s && (
-        <p className="mt-1.5 text-[11px] text-fg-3">
-          Sized at <span className="num">{g.riskCap}%</span> of <span className="num">₹{g.equity.toLocaleString("en-IN")}</span>, whole shares, capped at the position limit.
-          {g.model && !g.model.full_risk && <> {g.model.note}</>}
-        </p>
-      )}
+      ) : null}
+      {s && g.model && !g.model.full_risk && <p className="mt-1.5 text-[11px] text-warn">{g.model.note}</p>}
 
       <div className="mt-4 mb-1 text-[12px] font-medium text-fg-2">Gate rules</div>
       <ul>
@@ -217,7 +213,7 @@ function Stages({ row }: { row: ScanRow | undefined }) {
             </li>
           ))}
         </ol>
-      ) : <p className="text-[12px] text-fg-3">No liquidity sweep on this chart yet, so there is nothing to run through the stages.</p>}
+      ) : <p className="text-[12px] text-fg-3">No sweep yet</p>}
       {row.blocker && row.score < 7 && <p className="mt-2 rounded-sm bg-warn-tint px-2 py-1.5 text-[11px] text-warn">{row.blocker}</p>}
     </div>
   );

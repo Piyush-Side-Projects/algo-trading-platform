@@ -1,5 +1,5 @@
 // 44px single-row top bar: symbol, NSE market status, day/week R-loss meter, alert bell, Kite status, account value (hideable), theme, settings.
-import { Eye, EyeOff, ListFilter, Moon, PanelRight, PlugZap, Settings, Sun, Unplug } from "lucide-react";
+import { Eye, EyeOff, Moon, PanelRight, PlugZap, Settings, Sun, Unplug } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { mask, money, useShowMoney } from "../format";
@@ -11,9 +11,7 @@ import { openSettings } from "../settings/store";
 
 const ICON = { size: 15, strokeWidth: 1.5 } as const;
 
-export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpen, leftDocked, rightDocked }: {
-  onToggleLeft: () => void; onToggleRight: () => void; leftOpen: boolean; rightOpen: boolean; leftDocked: boolean; rightDocked: boolean;
-}) {
+export default function TopBar({ onToggleRight, rightOpen, rightDocked }: { onToggleRight: () => void; rightOpen: boolean; rightDocked: boolean }) {
   const { quotes, symbol, setSymbol, gate, health, offline, funds, kite } = useDesk();
   const [showMoney, setShowMoney] = useShowMoney();
   const [theme, setTheme] = useTheme();
@@ -26,10 +24,6 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
 
   return (
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-hairline bg-panel px-3">
-      {!leftDocked && <button type="button" onClick={onToggleLeft} aria-label="Toggle scanner" aria-pressed={leftOpen}
-        className={cn("grid size-7 place-items-center rounded-sm text-fg-2 transition-colors hover:bg-elevated hover:text-fg", leftOpen && "bg-elevated text-fg")}>
-        <ListFilter {...ICON} />
-      </button>}
 
       <label className="flex items-center gap-2">
         <span className="sr-only">Symbol</span>
@@ -47,7 +41,7 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
       </label>
 
 
-      <div className="ml-auto flex items-center gap-4">
+      <div className="ml-auto flex items-center gap-2 min-[1100px]:gap-4">
         <MarketBadge />
 
         {gate && <LossMeters day={gate.status.day_r} dayLimit={gate.status.daily_limit_r} week={gate.status.week_r} weekLimit={gate.status.weekly_limit_r} />}
@@ -82,7 +76,7 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
             <button type="button" onClick={() => setShowMoney(!showMoney)} aria-pressed={showMoney}
               className="flex h-7 items-center gap-1.5 rounded-sm px-2 text-[12px] text-fg-2 transition-colors hover:bg-elevated hover:text-fg">
               {showMoney ? <Eye {...ICON} /> : <EyeOff {...ICON} />}
-              <span className="num">₹{equity != null ? (showMoney ? equity : mask(equity)) : ""}</span>
+              <span className="num hidden min-[900px]:inline">₹{showMoney ? (equity ?? "–") : mask(equity ?? "00,00,000.00")}</span>
             </button>
           </TooltipTrigger>
           <TooltipContent side="bottom">Account value. Amounts are {showMoney ? "shown" : "hidden"}: think in R, not money.</TooltipContent>
@@ -126,7 +120,7 @@ function MarketBadge() {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span className={cn("flex h-7 items-center gap-1.5 rounded-sm px-2 text-[12px] font-medium", tone)} aria-label={`${m.label}: ${m.reason}`}>
+        <span className={cn("flex h-7 shrink-0 items-center gap-1.5 rounded-sm px-2 text-[12px] font-medium whitespace-nowrap", tone)} aria-label={`${m.label}: ${m.reason}`}>
           <span className={cn("size-1.5 rounded-full", dot)} aria-hidden />
           {m.label}
           <span className="hidden items-center gap-1.5 font-normal opacity-80 min-[1280px]:flex">
@@ -145,7 +139,7 @@ function MarketBadge() {
 // Losses only: how much of the daily / weekly R-loss limit is used. A full bar means the gate blocks new trades.
 function LossMeters({ day, dayLimit, week, weekLimit }: { day: number; dayLimit: number; week: number; weekLimit: number }) {
   return (
-    <div className="hidden items-center gap-3 min-[760px]:flex">
+    <div className="hidden items-center gap-3 min-[1024px]:flex">
       <Meter label="Day" r={day} limit={dayLimit} />
       <Meter label="Week" r={week} limit={weekLimit} />
     </div>

@@ -1,6 +1,6 @@
 // Trading cockpit: 44px top bar, positions + scanner rail (260px), center workspace, call panel (320px). See DESIGN.md.
 import { useEffect, useState } from "react";
-import { CandlestickChart, NotebookPen, Wallet } from "lucide-react";
+import { CandlestickChart, NotebookPen, PanelLeftClose, PanelLeftOpen, Wallet } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { DeskProvider, useDesk } from "./terminal/desk";
@@ -48,43 +48,53 @@ function Cockpit() {
   const [view, setView] = useState<View>("chart");
   const wide = useMinWidth(1280);
   const mid = useMinWidth(900);
-  const [leftDrawer, setLeftDrawer] = useState(false);
+  // Left panel (positions + scanner): opened and closed from the button at the start of the workspace tabs; the
+  // choice is kept in this browser. From 900px it sits beside the view, below the tabs; narrower, it slides over.
+  const [leftOpen, setLeftOpenState] = useState(() => localStorage.getItem("leftPanel") !== "0");
+  const setLeftOpen = (v: boolean) => { setLeftOpenState(v); localStorage.setItem("leftPanel", v ? "1" : "0"); };
   const [rightDrawer, setRightDrawer] = useState(false);
-  // The rail stays put whichever view is open, so the workspace tabs never move.
   const leftDocked = mid, rightDocked = wide;
+  const showLeft = leftDocked ? leftOpen : leftOpen && !rightDrawer;
 
   // Gate, tilt, positions and calls: refresh whenever the view changes.
   useEffect(() => { refreshAccount(); }, [view, refreshAccount]);
+  useEffect(() => { if (!mid) setLeftOpenState(false); }, [mid]);
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setLeftDrawer(false); setRightDrawer(false); } };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setRightDrawer(false); if (!leftDocked) setLeftOpenState(false); } };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
-  }, []);
+  }, [leftDocked]);
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <TopBar leftOpen={leftDrawer} rightOpen={rightDrawer} leftDocked={leftDocked} rightDocked={rightDocked}
-        onToggleLeft={() => { setLeftDrawer((o) => !o); setRightDrawer(false); }}
-        onToggleRight={() => { setRightDrawer((o) => !o); setLeftDrawer(false); }} />
+      <TopBar rightOpen={rightDrawer} rightDocked={rightDocked} onToggleRight={() => setRightDrawer((o) => !o)} />
+
+      <nav aria-label="Workspace" className="flex h-9 shrink-0 items-stretch border-b border-hairline bg-panel">
+        <button type="button" onClick={() => setLeftOpen(!leftOpen)} aria-label={leftOpen ? "Hide positions and scanner" : "Show positions and scanner"}
+          aria-pressed={leftOpen} title={leftOpen ? "Hide positions and scanner" : "Show positions and scanner"}
+          className={cn("grid w-10 shrink-0 place-items-center border-r border-hairline text-fg-2 transition-colors hover:bg-elevated hover:text-fg", leftOpen && "text-fg")}>
+          {leftOpen ? <PanelLeftClose size={15} strokeWidth={1.5} /> : <PanelLeftOpen size={15} strokeWidth={1.5} />}
+        </button>
+        <div className="flex min-w-0 items-stretch overflow-x-auto">
+          {VIEWS.map(({ key, label, icon: Icon }) => (
+            <button key={key} type="button" onClick={() => { setView(key); if (!leftDocked) setLeftOpenState(false); }} aria-current={view === key ? "page" : undefined}
+              className={cn("relative flex shrink-0 items-center gap-1.5 px-2.5 text-[12px] min-[1100px]:px-3 text-fg-2 transition-colors hover:text-fg",
+                view === key && "text-fg after:absolute after:inset-x-2 after:bottom-0 after:h-px after:bg-cta")}>
+              <Icon size={14} strokeWidth={1.5} className="hidden min-[1100px]:block" />
+              {label}
+            </button>
+          ))}
+        </div>
+      </nav>
 
       <div className="relative flex min-h-0 flex-1">
-        {(leftDocked || leftDrawer) && (
-          <div className={cn("w-[260px] shrink-0 border-r border-hairline", !leftDocked && "absolute inset-y-0 left-0 z-30")}>
-            <ScannerRail onPick={() => !leftDocked && setLeftDrawer(false)} />
+        {showLeft && (
+          <div className={cn("flex w-[260px] shrink-0 flex-col overflow-hidden border-r border-hairline bg-panel", !leftDocked && "absolute inset-y-0 left-0 z-30")}>
+            <ScannerRail onPick={() => !leftDocked && setLeftOpenState(false)} />
           </div>
         )}
 
         <main className="flex min-w-0 flex-1 flex-col">
-          <nav aria-label="Workspace" className="flex h-9 shrink-0 items-stretch overflow-x-auto border-b border-hairline bg-panel">
-            {VIEWS.map(({ key, label, icon: Icon }) => (
-              <button key={key} type="button" onClick={() => { setView(key); setLeftDrawer(false); }} aria-current={view === key ? "page" : undefined}
-                className={cn("relative flex shrink-0 items-center gap-1.5 px-2.5 text-[12px] min-[1100px]:px-3 text-fg-2 transition-colors hover:text-fg",
-                  view === key && "text-fg after:absolute after:inset-x-2 after:bottom-0 after:h-px after:bg-cta")}>
-                <Icon size={14} strokeWidth={1.5} className="hidden min-[1100px]:block" />
-                {label}
-              </button>
-            ))}
-          </nav>
           <div className="min-h-0 flex-1">
             {view === "chart" ? <ChartWorkspace /> : view === "kite" ? <KiteView /> : <JournalView />}
           </div>
@@ -96,9 +106,9 @@ function Cockpit() {
           </div>
         )}
 
-        {((!leftDocked && leftDrawer) || (!rightDocked && rightDrawer)) && (
+        {((!leftDocked && showLeft) || (!rightDocked && rightDrawer)) && (
           <button type="button" aria-label="Close panel" className="absolute inset-0 z-20 bg-canvas/60"
-            onClick={() => { setLeftDrawer(false); setRightDrawer(false); }} />
+            onClick={() => { setRightDrawer(false); if (!leftDocked) setLeftOpenState(false); }} />
         )}
       </div>
       <CheckInDialog />
