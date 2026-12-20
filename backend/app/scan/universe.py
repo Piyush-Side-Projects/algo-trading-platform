@@ -6,7 +6,9 @@ Hard filters (re-run every `universe_refresh_days`, default 7):
   2. Not under NSE ASM or GSM surveillance.
   3. 20-day average daily turnover >= `min_turnover_cr` crore (default 25; the suggested range is 25-50).
   4. Last close >= `min_price` (default ₹100).
-  5. At least `min_history_days` (200) daily bars, so the Weekly structure is real (excludes recent IPOs).
+  5. At least `min_history_days` (60, about 3 months) daily bars: the least the Daily structure and 7-stage read need.
+     New listings are kept; until about 6 months of Weekly candles exist their Weekly trend can't form, so they stay
+     in Universe with a "new listing" reason instead of a made-up bias.
 When a check's source can't be reached (NSE often refuses cloud servers), that filter is reported as "not checked"
 instead of silently passing or failing everyone.
 
@@ -34,7 +36,7 @@ CRORE = 1e7
 class FilterRules:
     min_turnover_cr: float = 25.0
     min_price: float = 100.0
-    min_history_days: int = 200
+    min_history_days: int = 60
     turnover_days: int = 20
 
 
