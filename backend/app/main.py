@@ -2,8 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.cloud_routes import router as cloud_router
-from app.api.execution_routes import router as execution_router
-from app.api.risk_routes import router as risk_router
+from app.api.desk_routes import router as desk_router
 from app.api.routes import router
 from app.cloud.auth import AccessAuthMiddleware
 from app.config import settings
@@ -14,6 +13,5 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
                    allow_methods=["*"], allow_headers=["*"])
 app.add_middleware(AccessAuthMiddleware, settings=settings)
 app.include_router(router)
-app.include_router(risk_router)
-app.include_router(execution_router)
+app.include_router(desk_router)
 app.include_router(cloud_router)

@@ -1,4 +1,4 @@
-"""Multi-timeframe analysis (video 16): three tiers, one job each.
+"""Multi-timeframe analysis: three tiers, one job each.
 
 * Higher (context): bias only (bullish / bearish / ranging) plus key levels: recent swings, BOS levels,
   order blocks and fair value gaps. Never an entry.
@@ -34,7 +34,7 @@ PROVIDER = ["5m", "15m", "1h"]  # intervals the data provider serves on NSE hour
 ALIGN_STEP = {"5m": timedelta(minutes=5), "15m": timedelta(minutes=15), "1h": timedelta(hours=1),
               "4h": timedelta(hours=4), "1d": timedelta(days=1), "1w": timedelta(days=7)}
 
-PRESETS = {  # video 16's table; the lower tier has two choices where the video gives two
+PRESETS = {  # the lower tier has two choices where two are common
     "swing": (("1w", "1d", "4h"), ["4h"]),
     "intraday": (("1d", "4h", "1h"), ["1h", "15m"]),
     "scalp": (("4h", "1h", "15m"), ["15m", "5m"]),
@@ -44,8 +44,8 @@ PRESETS = {  # video 16's table; the lower tier has two choices where the video 
 class MtfParams(BaseModel):
     four_hour_split: int = Field(1315, ge=1000, le=1500, description=(
         "NSE 4H candles = two session blocks: 9:15 to this time and this time to 15:30 (24h HHMM, IST)."))
-    ratio_min: float = Field(4.0, ge=1, le=20, description="Lowest healthy ratio between tiers (video: 4x).")
-    ratio_max: float = Field(6.0, ge=1, le=50, description="Highest healthy ratio between tiers (video: 6x).")
+    ratio_min: float = Field(4.0, ge=1, le=20, description="Lowest healthy ratio between tiers (typical: 4x).")
+    ratio_max: float = Field(6.0, ge=1, le=50, description="Highest healthy ratio between tiers (typical: 6x).")
     use_order_blocks: int = Field(1, ge=0, le=1, description="1 = valid order blocks are zones of interest.")
     use_fvgs: int = Field(1, ge=0, le=1, description="1 = fair value gaps are zones of interest.")
     use_higher_zones: int = Field(1, ge=0, le=1, description="1 = higher-tier zones count too, not only medium-tier ones.")
@@ -54,7 +54,7 @@ class MtfParams(BaseModel):
     rejection_close: float = Field(0.67, ge=0.5, le=1, description=(
         "Rejection candle: closes in the trade direction with its close at least this far up (long) its range."))
     stop_buffer_pct: float = Field(0.05, ge=0, le=2, description="Stop this % beyond the zone / sweep wick.")
-    min_rr: float = Field(3.0, ge=0.5, le=20, description="Risk:reward at or above this is flagged (video: 1:3).")
+    min_rr: float = Field(3.0, ge=0.5, le=20, description="Risk:reward at or above this is flagged (typical: 1:3).")
     require_alignment: int = Field(1, ge=0, le=1, description=(
         "1 = only setups where the higher and medium tiers agree with the trade are taken; others are listed as skipped."))
     target_min_strength: int = Field(3, ge=1, le=20, description=(
@@ -215,7 +215,7 @@ def ratio_check(upper: TierCandles, lower: TierCandles, p: MtfParams) -> Ratio:
     r = float(statistics.median(full))
     ok = p.ratio_min <= r <= p.ratio_max
     note = (f"{upper.interval} = about {r:g} x {lower.interval} on NSE hours"
-            + ("." if ok else f", outside the video's {p.ratio_min:g}x to {p.ratio_max:g}x."))
+            + ("." if ok else f", outside the {p.ratio_min:g}x to {p.ratio_max:g}x."))
     return Ratio(upper=upper.interval, lower=lower.interval, ratio=r, ok=ok, note=note)
 
 

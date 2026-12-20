@@ -1,4 +1,4 @@
-// Scanner lists for the left rail, from the 7-stage model (video 31) in each symbol's /analysis result:
+// Scanner lists for the left rail, from the 7-stage model in each symbol's /analysis result:
 // Opportunity = trap and confirmation passed (price is at, or heading into, the entry zone),
 // Radar = bias is clear and the model is waiting for levels / the trap / confirmation,
 // Universe = everything watched. Readiness = stages passed (each stage is a hard filter, so it counts in order).

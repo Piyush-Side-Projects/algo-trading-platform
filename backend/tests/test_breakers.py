@@ -1,17 +1,17 @@
-"""Video 26: breaker and mitigation blocks."""
+"""Breaker and mitigation blocks."""
 from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
-from app.analysis.breakers import BreakerParams, analyze_breakers, breaker_example
+from app.analysis.breakers import BreakerParams, analyze_breakers
 from app.analysis.liquidity import LiquidityResult, Pool
 from app.analysis.structure import analyze_structure
-from app.broker.demo import DemoBroker
 from app.core.models import Candle, OrderRequest, Side
 from app.data.simulated import SimulatedDataProvider
 from app.main import app
 from app.risk.gate import RiskGate
 from app.risk.management import TargetLeg, TradePlan
+from tests.helpers import submit
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 NOLIQ = LiquidityResult(pools=[], sweeps=[], round_step=1, round_levels=[])
@@ -95,27 +95,18 @@ def test_depleted_after_three_touches():
     assert len(b.touches) >= 3 and b.status == "depleted"
 
 
-def test_example_in_inr():
-    e = breaker_example()
-    brk, mit = e["rows"]
-    assert brk["r_multiple"] == 4.0 and brk["shares"] == 166
-    assert mit["risk_pct"] == 0.5 and mit["result_r"] == 2.0
-    assert e["equilibrium"] == 1470.0 and e["zone"][1] <= e["equilibrium"]  # breaker in discount
-    assert brk["capped_shares"] == brk["shares"] and e["original"]["market"].startswith("Bitcoin")  # fits the 50% cap
-
-
 def test_gate_caps_mitigation_plan():
     d = SimulatedDataProvider()
-    g = RiskGate(DemoBroker(d, 1_000_000), d)
+    g = RiskGate(d)
     ltp = d.quote("SBIN").ltp
     stop = round(ltp * 0.97, 2)
     full = int(10_000 // (ltp - stop))
     base = dict(symbol="SBIN", entry=ltp, stop=stop, targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)],
                 setup_grade="B", checklist_done=True)
     m = g.create_plan(TradePlan(zone_kind="mitigation", **base))
-    o = g.place_order(OrderRequest(symbol="SBIN", side=Side.BUY, quantity=full, plan_id=m.id))
+    o = submit(g, OrderRequest(symbol="SBIN", side=Side.BUY, quantity=full, plan_id=m.id))
     assert o.status.value == "REJECTED" and "mitigation" in o.message
-    assert g.place_order(OrderRequest(symbol="SBIN", side=Side.BUY, quantity=full // 2, plan_id=m.id)).status.value == "FILLED"
+    assert submit(g, OrderRequest(symbol="SBIN", side=Side.BUY, quantity=full // 2, plan_id=m.id)).status.value == "FILLED"
 
 
 def test_api():
@@ -132,5 +123,4 @@ def test_api():
     for s in j["confluence"]["setups"]:
         if s["zone_kind"] == "MB":
             assert any("Mitigation block" in r for r in s["reducers"])
-    assert c.get("/api/risk/location").json()["breaker"]["rows"][0]["r_multiple"] == 4.0
     assert c.post("/api/analysis", json={"symbol": "SBIN", "interval": "4h", "breakers": {"depleted_touches": 4}}).status_code == 200

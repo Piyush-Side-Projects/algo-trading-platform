@@ -1,24 +1,24 @@
-"""The 7-stage entry model (video 31): one strict order of operations, each stage a hard filter.
+"""The 7-stage entry model: one strict order of operations, each stage a hard filter.
 
 Stages, evaluated for every liquidity sweep in order; the first failure stops the evaluation and is reported:
 1. Bias: structure direction, premium / discount and the untouched draw on liquidity must all agree
    (`bias_votes` 3 of 3; higher timeframe = Weekly for a Daily chart, Daily for 4H). Unclear = no trade.
 2. Levels: the few levels that matter (previous period high / low, period open, accumulation range, nearby FVG / OB).
    Pass with at least `min_levels`; never more than `max_levels` shown (keep it minimal).
-3. Time: the video's London / New York rule does not exist on NSE. Daily / 4H candles span the session, so the stage
+3. Time: the London / New York rule does not exist on NSE. Daily / 4H candles span the session, so the stage
    passes with a note; on 1H and below the trigger candle must avoid the first / last `edge_minutes` of the session.
-   Event days (results, RBI, budget) are checked by the risk gate (execution settings, video 27).
+   Event days (results, RBI, budget) are checked by the risk gate.
 4. Trap: the sweep is against the bias (sell-side sweep for a bullish bias), wicks through a marked level and closes
    back inside (not broken through). A sweep is a reason to pay attention, not to enter.
 5. Confirmation: displacement in the bias direction, a CHoCH / BOS of the last minor swing and an FVG left behind
-   (the video 30 qualifying leg plus an FVG inside the leg). Internal structure stands in for 15m / 5m (4H on Daily).
+   (the OTE qualifying leg plus an FVG inside the leg). Internal structure stands in for 15m / 5m (4H on Daily).
 6. Entry: the OTE (62–79%, 70.5%) of that leg overlaps an FVG or order block and sits on the right side of the period
    open; price must actually reach it (no chase).
 7. Risk & management: stop beyond the sweep extreme + buffer, T1 at the leg's extreme (half off, stop to breakeven),
    final at the draw on liquidity; at least `min_rr` to the final target.
 
 The rollout plan (backtest 50 passing setups in R, freeze the rules, start live at reduced risk) is supported by
-`rollout_backtest` and `rules_version`; there is no demo-trading step (trades go live on Kite later).
+`rollout_backtest` and `rules_version`. Trades are made by hand on Kite.
 """
 from __future__ import annotations
 
@@ -48,12 +48,12 @@ BLOCKER = {
 
 
 class StageParams(BaseModel):
-    bias_votes: int = Field(3, ge=2, le=3, description="Stage 1: reads that must agree (structure, premium / discount, draw on liquidity). Video: all three.")
+    bias_votes: int = Field(3, ge=2, le=3, description="Stage 1: reads that must agree (structure, premium / discount, draw on liquidity). Typical: all three.")
     min_levels: int = Field(2, ge=1, le=6, description="Stage 2: marked levels needed before trading.")
     max_levels: int = Field(6, ge=2, le=20, description="Stage 2: most levels kept (keep it minimal, not 20 lines).")
     edge_minutes: int = Field(15, ge=0, le=120, description="Stage 3 (1H and below only): skip triggers this close to the NSE open or close.")
     require_open_side: int = Field(1, ge=0, le=1, description="Stage 6: 1 = the OTE must be on the right side of the period open when one is known.")
-    min_rr: float = Field(2.0, ge=0.5, le=20, description="Stage 7: reward to the final target, at least (video: 1:2).")
+    min_rr: float = Field(2.0, ge=0.5, le=20, description="Stage 7: reward to the final target, at least (typical: 1:2).")
     backtest_setups: int = Field(50, ge=5, le=500, description="Rollout: setups passing all 7 stages to collect before judging the model.")
 
 
@@ -107,21 +107,8 @@ class StageModelResult(BaseModel):
     stage_counts: dict[str, int]  # how many setups stopped at each stage
     rollout: RolloutStats
     rules_version: str
-    mistakes: list[str]
-    rollout_plan: list[str]
 
 
-MISTAKES = [
-    "Skipping stages: trading an FVG or an OTE without a bias and a trap first.",
-    "Tweaking the rules after 3 losses: judge the model over 50 setups, not 3.",
-    "Forcing setups on slow days: no sweep, no displacement, no trade.",
-    "Not journaling each stage checked: you can't tell which stage fails you.",
-]
-ROLLOUT = [
-    "Backtest: collect 50 setups that pass all 7 stages and log each result in R.",
-    "Freeze the rules: the rules version is stamped on every plan; the risk gate refuses a changed version until 50 trades have run on the current one.",
-    "Go live at 0.5% risk; scale to 1% only once live results match the backtest (no demo step: trades go to Kite).",
-]
 
 
 def stage_bias(k: int, candles: list[Candle], external, trend_at, pd_ranges, eq_pct: float, pools, votes_needed: int) -> tuple[str, list[str]]:
@@ -283,46 +270,6 @@ def analyze_stages(candles: list[Candle], interval_minutes: int, external, liqui
     results = [x.result_r for x in out if x.first_failed is None and x.result_r is not None]
     cur = out[-1] if out else None
     return StageModelResult(setups=out, current=cur, stage_counts=counts, rollout=rollout_backtest(results, p.backtest_setups),
-                            rules_version=version, mistakes=MISTAKES, rollout_plan=ROLLOUT)
+                            rules_version=version)
 
 
-def seven_stage_example(equity: float = 1_000_000, risk_pct: float = 1.0, max_position_pct: float = 50) -> dict:
-    """The video's gold sell, then the same lesson mirrored as an NSE long (delivery can't short), Daily chart, INR.
-    Mirror: ₹ = 1,500 + (4,110 − gold) × 4, so a high in gold becomes a low on the stock and the R is unchanged."""
-    one_r = equity * risk_pct / 100
-
-    def m(g: float) -> float:
-        return round(1500 + (4110 - g) * 4, 2)
-    entry, stop, t1, final = m(4117), m(4127), m(4100), m(4070)
-    risk = entry - stop
-    shares = min(int(one_r // risk), int(equity * max_position_pct / 100 // entry))
-    r1, rf = round((t1 - entry) / risk, 2), round((final - entry) / risk, 2)
-    both = round(0.5 * r1 + 0.5 * rf, 2)
-    return {
-        "original": {"market": "Gold (XAUUSD) sell, 15m, $10,000 account, 1% = $100",
-                     "stages": [["1. Bias", "Daily bearish (LH/LL + BOS down), price in Daily premium, previous day's low 4,070 untouched: sells only."],
-                                ["2. Levels", "PDL 4,070, daily open 4,110, Asian range 4,104–4,118."],
-                                ["3. Time", "London open, no major news ahead."],
-                                ["4. Trap", "Sweep above the Asian high 4,118 to 4,124 (above the open, in premium); the 15m closes back inside at 4,115 with a long upper wick."],
-                                ["5. Confirmation", "Bearish displacement breaks the minor low 4,108 (CHoCH) to 4,100; FVG 4,112–4,116."],
-                                ["6. Entry", "Fib 4,124 → 4,100: OTE 4,115–4,119, 70.5% = 4,117 overlaps the FVG above the open: sell limit 4,117."],
-                                ["7. Risk", "Stop 4,127 (10 points), 0.10 lots = $100. T1 4,100 (+17): close half, stop to breakeven. Final 4,070 (+47) ≈ 4.7R."]],
-                     "entry": 4117, "stop": 4127, "t1": 4100, "final": 4070, "r_t1": 1.7, "r_final": 4.7},
-        "nse": {"market": "NSE stock, Daily chart with 4H for confirmation, cash delivery: the sell mirrored as a long",
-                "why_changed": ("Delivery can't short, so the setup is mirrored: the gold high sweep becomes a low sweep on a stock in an uptrend "
-                                "(₹ = 1,500 + (4,110 − gold) × 4, so 1R fits inside the position cap). London / New York don't exist on NSE; on a Daily swing chart the time stage "
-                                "means no entry just before results or other event days."),
-                "stages": [["1. Bias", f"Weekly and Daily bullish (HH/HL + BOS up), the stock has pulled back into Daily discount, last week's high ₹{final:,.2f} is untouched: buys only."],
-                           ["2. Levels", f"Last week's high ₹{final:,.0f}, this week's open ₹1,500, Monday–Tuesday range ₹{m(4118):,.0f}–{m(4104):,.0f}."],
-                           ["3. Time", "No results, RBI policy or budget in the next sessions (event dates in the execution settings)."],
-                           ["4. Trap", f"Wednesday dips under the range low ₹{m(4118):,.0f} to ₹{m(4124):,.2f} (below the open, in discount) and closes back inside at ₹{m(4115):,.2f} with a long lower wick."],
-                           ["5. Confirmation", f"On 4H a strong green push breaks the minor high ₹{m(4108):,.2f} (CHoCH) to ₹{t1:,.2f} and leaves an FVG ₹{m(4116):,.2f}–{m(4112):,.2f}."],
-                           ["6. Entry", f"Fib ₹{m(4124):,.2f} → ₹{t1:,.2f}: OTE ₹{m(4119):,.2f}–{m(4115):,.2f}, 70.5% ≈ ₹{entry:,.2f} overlaps the FVG below the open: buy limit ₹{entry:,.2f}."],
-                           ["7. Risk", f"Stop ₹{stop:,.2f} (₹{risk:,.2f} a share), {shares} shares = 1R ₹{shares * risk:,.0f}. T1 ₹{t1:,.2f} = {r1}R: sell half, stop to breakeven. Final ₹{final:,.2f} = {rf}R."]],
-                "entry": entry, "stop": stop, "t1": t1, "final": final, "r_t1": r1, "r_final": rf, "both_r": both, "shares": shares,
-                "position": round(shares * entry, 2), "risk_rupees": round(shares * risk, 2)},
-        "skip": ["Unclear higher-timeframe bias (stage 1).", "Event day or thin window (stage 3).", "Sweep with no displacement / CHoCH (stage 5).",
-                 "Price never comes back to the OTE (stage 6): accept the missed move.", "Reward to the final target under 1:2 (stage 7).",
-                 "Daily loss limit or 2 losses in a row already hit (the risk gate)."],
-        "one_r": one_r,
-    }
