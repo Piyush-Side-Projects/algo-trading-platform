@@ -8,26 +8,32 @@
 @import "@fontsource/jetbrains-mono/latin-500.css";
 
 :root {
-  /* Light desk (default). Contrast on --panel: fg 16.5:1, fg-2 7.3:1, fg-3 5.2:1, bull 4.8:1, bear 6.1:1, warn 4.8:1. */
-  --canvas: #eceef2;
-  --panel: #f8f9fb;
-  --elevated: #e4e7ed;
-  --hairline: rgba(20, 27, 40, 0.1);
-  --hairline-strong: rgba(20, 27, 40, 0.18);
-  --fg: #161a22;
-  --fg-2: #4b5366;
-  --fg-3: #626a7e;
-  --bull: #15803d;
-  --bull-tint: rgba(21, 128, 61, 0.1);
-  --bear: #b91c1c;
-  --bear-tint: rgba(185, 28, 28, 0.09);
+  /* Light desk (default). Slate surfaces, white panels. Text tokens pass WCAG AA on every surface (panel / canvas /
+     elevated): fg 17.9 / 17.1 / 16.3, fg-2 7.6 / 7.2 / 6.9, fg-3 4.8 / 4.6 / 4.3 (hints only), bull 5.5, bear 4.8, warn 5.0,
+     cta 5.2. The brighter -mark colours are for candles, bars, dots and lines, never for small text. */
+  --canvas: #f8fafc;
+  --panel: #ffffff;
+  --elevated: #f1f5f9;
+  --hairline: #e2e8f0;
+  --hairline-strong: #cbd5e1;
+  --fg: #0f172a;
+  --fg-2: #475569;
+  --fg-3: #64748b;
+  --bull: #047857;
+  --bull-mark: #059669;
+  --bull-tint: #ecfdf5;
+  --bear: #dc2626;
+  --bear-mark: #dc2626;
+  --bear-tint: #fef2f2;
   --warn: #b45309;
-  --warn-tint: rgba(180, 83, 9, 0.1);
+  --warn-mark: #d97706;
+  --warn-tint: #fffbeb;
   --accent-cta: #2563eb;
-  --accent-tint: rgba(37, 99, 235, 0.1);
-  --on-accent: #f8f9fb;
-  --chart-grid: rgba(20, 27, 40, 0.06);
-  --scrollbar: rgba(20, 27, 40, 0.18);
+  --cta-fill: #2563eb;
+  --accent-tint: #eff6ff;
+  --on-accent: #f8fafc;
+  --chart-grid: #eef2f6;
+  --scrollbar: #cbd5e1;
   --grain-opacity: 0.025;
   --ease: cubic-bezier(0.2, 0, 0, 1);
 
@@ -57,25 +63,32 @@
 
 /* Dark desk: the alternative, switched in the top bar and kept in this browser. */
 :root[data-theme="dark"] {
-  --canvas: #0b0d11;
-  --panel: #12151c;
-  --elevated: #181c25;
-  --hairline: rgba(255, 255, 255, 0.07);
-  --hairline-strong: rgba(255, 255, 255, 0.12);
-  --fg: #e6e9ef;
-  --fg-2: #8b92a5;
-  --fg-3: #6b7285;
-  --bull: #16a34a;
-  --bull-tint: rgba(22, 163, 74, 0.12);
-  --bear: #dc2626;
-  --bear-tint: rgba(220, 38, 38, 0.12);
-  --warn: #d97706;
-  --warn-tint: rgba(217, 119, 6, 0.12);
+  /* Contrast on the panel (#131722): fg 16.3, fg-2 7.0, fg-3 5.3, bull 7.1, bear 6.4 (5.4 on its tint), warn 8.3,
+     cta 4.9. Tints are the palette's deep green / red / amber laid at 45% over the panel, so badges glow
+     instead of shouting. Buttons fill with the deeper blue so white text keeps 5.2:1. */
+  --canvas: #0b0e14;
+  --panel: #131722;
+  --elevated: #1e222d;
+  --hairline: #2a2e39;
+  --hairline-strong: #363a45;
+  --fg: #f1f5f9;
+  --fg-2: #94a3b8;
+  --fg-3: #828ca0;
+  --bull: #10b981;
+  --bull-mark: #10b981;
+  --bull-tint: #0d302d;
+  --bear: #f87171;
+  --bear-mark: #ef4444;
+  --bear-tint: #441a20;
+  --warn: #f59e0b;
+  --warn-mark: #f59e0b;
+  --warn-tint: #3a2a1a;
   --accent-cta: #3b82f6;
-  --accent-tint: rgba(59, 130, 246, 0.14);
-  --on-accent: #f4f6fa;
-  --chart-grid: rgba(255, 255, 255, 0.05);
-  --scrollbar: rgba(255, 255, 255, 0.12);
+  --cta-fill: #2563eb;
+  --accent-tint: #172645;
+  --on-accent: #f8fafc;
+  --chart-grid: #1b1f2a;
+  --scrollbar: #363a45;
   --grain-opacity: 0.02;
   color-scheme: dark;
 }
@@ -96,6 +109,11 @@
   --color-warn-tint: var(--warn-tint);
   --color-cta: var(--accent-cta);
   --color-cta-tint: var(--accent-tint);
+  --color-cta-fill: var(--cta-fill);
+  --color-bull-mark: var(--bull-mark);
+  --color-bear-mark: var(--bear-mark);
+  --color-warn-mark: var(--warn-mark);
+  --color-hairline-strong: var(--hairline-strong);
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);

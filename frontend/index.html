@@ -9,7 +9,7 @@
          behind Cloudflare Access, so the manifest request must carry the login cookie. -->
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-    <meta name="theme-color" content="#F8F9FB" />
+    <meta name="theme-color" content="#FFFFFF" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Sutra" />
@@ -20,16 +20,16 @@
     </script>
     <style>
       /* Start-up loader: the Sutra thread draws itself and the knot lands, until the app has mounted. */
-      #boot { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: #ECEEF2; transition: opacity .25s ease; }
-      [data-theme="dark"] #boot { background: #0B0D11; }
+      #boot { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: #F8FAFC; transition: opacity .25s ease; }
+      [data-theme="dark"] #boot { background: #0B0E14; }
       #boot.done { opacity: 0; pointer-events: none; }
       #boot .wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
-      #boot .tile { fill: #161A22; } #boot .thread { stroke: #F8F9FB; }
-      [data-theme="dark"] #boot .tile { fill: #E6E9EF; } [data-theme="dark"] #boot .thread { stroke: #12151C; }
+      #boot .tile { fill: #0F172A; } #boot .thread { stroke: #FFFFFF; }
+      [data-theme="dark"] #boot .tile { fill: #F1F5F9; } [data-theme="dark"] #boot .thread { stroke: #131722; }
       #boot .thread { stroke-dasharray: 64; stroke-dashoffset: 64; animation: sutra-draw 1.4s cubic-bezier(.65,0,.35,1) infinite; }
       #boot .knot { fill: #3B82F6; opacity: 0; animation: sutra-knot 1.4s ease infinite; }
-      #boot .name { font: 600 15px/1 "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif; letter-spacing: .02em; color: #4B5366; }
-      [data-theme="dark"] #boot .name { color: #8B92A5; }
+      #boot .name { font: 600 15px/1 "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif; letter-spacing: .02em; color: #475569; }
+      [data-theme="dark"] #boot .name { color: #94A3B8; }
       @keyframes sutra-draw { 0% { stroke-dashoffset: -64; } 55%, 80% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 0; } }
       @keyframes sutra-knot { 0%, 50% { opacity: 0; } 60%, 85% { opacity: 1; } 100% { opacity: 0; } }
       @media (prefers-reduced-motion: reduce) { #boot .thread { animation: none; stroke-dashoffset: 0; } #boot .knot { animation: none; opacity: 1; } }

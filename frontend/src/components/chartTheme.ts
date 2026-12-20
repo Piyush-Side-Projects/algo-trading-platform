@@ -5,15 +5,15 @@ const css = (name: string, fallback: string) =>
 
 export function chartColors() {
   return {
-    bull: css("--bull", "#15803D"),
-    bear: css("--bear", "#B91C1C"),
-    warn: css("--warn", "#B45309"),
+    bull: css("--bull-mark", "#059669"),
+    bear: css("--bear-mark", "#DC2626"),
+    warn: css("--warn-mark", "#D97706"),
     accent: css("--accent-cta", "#2563EB"),
-    fg: css("--fg", "#161A22"),
-    text: css("--fg-2", "#4B5366"),
-    muted: css("--fg-3", "#626A7E"),
-    grid: css("--chart-grid", "rgba(20,27,40,0.06)"),
-    border: css("--hairline", "rgba(20,27,40,0.10)"),
+    fg: css("--fg", "#0F172A"),
+    text: css("--fg-2", "#475569"),
+    muted: css("--fg-3", "#64748B"),
+    grid: css("--chart-grid", "#EEF2F6"),
+    border: css("--hairline", "#E2E8F0"),
     font: "'JetBrains Mono', ui-monospace, monospace",
   };
 }
