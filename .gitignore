@@ -9,6 +9,8 @@ dist/
 .wrangler/
 .dev.vars
 
-# AWS SAM build output
-.aws-sam/
+# Lambda package (infra/build-lambda.sh) and Terraform working files
+/build/
+.terraform/
+*.tfplan
 samconfig.toml

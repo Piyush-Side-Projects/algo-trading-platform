@@ -1,4 +1,4 @@
-"""AWS Lambda entry points (see infra/template.yaml).
+"""AWS Lambda entry points (see infra/terraform/lambda.tf).
 
 api      the FastAPI app behind the Lambda function URL (the Pages Function forwards /api/* here)
 evening  the 6:30 PM IST scan; invoke by hand with {"refresh_universe": true} to re-run the weekly filters now.

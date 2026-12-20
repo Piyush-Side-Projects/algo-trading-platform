@@ -20,7 +20,8 @@ EventBridge Scheduler, weekdays 6:30 PM IST ─▶ evening Lambda
 | State | DynamoDB, on-demand, 1 table | Keys in `backend/app/cloud/store.py`; conditional writes so retries never alert twice |
 | Candles | S3, Parquet (DuckDB) | `candles/1d/<ISIN>.parquet`, `candles/1h/<ISIN>.parquet` |
 | Secrets (Kite, Telegram, push keys; next PRs) | SSM Parameter Store SecureString under `/algo-trading/` | Free. Never in the repo, GitHub or the UI bundle. |
-| Deploys | GitHub Actions, `.github/workflows/deploy-aws.yml` | Logs in with GitHub OIDC: no AWS keys stored anywhere |
+| Infra | Terraform, `infra/terraform/` | State in a private versioned S3 bucket the workflow creates itself |
+| Deploys | GitHub Actions, `.github/workflows/deploy-aws.yml` | `terraform apply` on every merge to `main` that touches `backend/` or `infra/` |
 
 ## Monthly cost
 
@@ -39,44 +40,55 @@ Deliberately **not** used because they cost money: NAT gateway (~$32/month + dat
 needed), Secrets Manager ($0.40 per secret a month), API Gateway after its first-year free tier, static IPs
 (no automated orders, so Kite doesn't need one). A **$2 monthly budget alarm** emails you if anything changes.
 
-## One-time setup (about 15 minutes, all in the browser)
+## One-time setup (about 10 minutes, then everything is automatic)
 
 ### 1. AWS account
 1. Go to https://aws.amazon.com and click **Create an AWS account**. Use your email, choose the **Free** plan if asked,
    and add a card (AWS needs one even for free use).
 2. Sign in to the console as the root user once, then turn on MFA: top-right account menu > **Security credentials** >
    **Assign MFA device**.
-3. In the top-right region menu choose **Asia Pacific (Mumbai) ap-south-1**.
 
-### 2. Create the deploy role (one CloudFormation stack)
-1. Download `infra/bootstrap.yaml` from GitHub (open the file > **Download raw file**).
-2. Console > search **CloudFormation** > **Create stack** > **With new resources (standard)**.
-3. **Upload a template file** > choose `bootstrap.yaml` > **Next**.
-4. Stack name: `algo-trading-bootstrap`. Parameters: keep the defaults, type your email in **BudgetEmail**
-   (leave **CreateOidcProvider** = `yes` unless you've connected GitHub to this AWS account before) > **Next**.
-5. On the next page tick **I acknowledge that AWS CloudFormation might create IAM resources with custom names** >
-   **Next** > **Submit**. Wait for `CREATE_COMPLETE` (about a minute).
-6. Open the **Outputs** tab. You'll see `DeployRoleArn` and `ArtifactsBucketName`. Neither is a secret.
+### 2. A deploy user for GitHub
+1. Console > search **IAM** > **Users** > **Create user**. Name: `algo-trading-deployer`. Don't give it console access.
+   **Next**.
+2. **Attach policies directly** > tick **AdministratorAccess** > **Next** > **Create user**. (Terraform has to create
+   IAM roles for the Lambdas, which needs broad rights. Step 5 swaps this user for a narrow role.)
+3. Open the user > **Security credentials** > **Create access key** > **Third-party service** > tick the confirmation >
+   **Next** > **Create access key**. Keep the page open for the next step.
 
-What it creates: GitHub's OIDC login, a role that only GitHub Actions on `main` of this repo can use and that may only
-manage resources named `algo-trading-*`, a private bucket for deploy packages (old ones deleted after 30 days), and the
-budget alarm. AWS sends a "confirm subscription" email for the budget: confirm it.
+### 3. GitHub secrets
+GitHub repo > **Settings** > **Secrets and variables** > **Actions** > **New repository secret**, one each:
 
-### 3. Tell GitHub (variables, not secrets)
-GitHub repo > **Settings** > **Secrets and variables** > **Actions** > **Variables** tab > **New repository variable**:
-- `AWS_DEPLOY_ROLE_ARN` = the `DeployRoleArn` output
-- `AWS_ARTIFACTS_BUCKET` = the `ArtifactsBucketName` output
+| Secret | Value | Needed |
+| --- | --- | --- |
+| `AWS_ACCESS_KEY_ID` | the access key from step 2 | yes |
+| `AWS_SECRET_ACCESS_KEY` | the secret access key from step 2 | yes |
+| `KITE_API_KEY`, `KITE_API_SECRET` | from your Kite Connect app (see Kite below) | when you want Kite |
+| `TELEGRAM_BOT_TOKEN` | from @BotFather (see Telegram below) | when you want Telegram |
+| `BUDGET_EMAIL` | email for the $2 budget alarm | no: defaults to the first of `ACCESS_ALLOWED_EMAILS` |
 
-The deploy reuses the Cloudflare secrets already there (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`,
-`ACCESS_ALLOWED_EMAILS`) to find the Access app's audience tag and to point the UI's `/api` at the Lambda.
+The Cloudflare secrets already there (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `ACCESS_ALLOWED_EMAILS`) are
+reused to find the Access app's audience tag and to point the UI's `/api` at the Lambda.
 
 ### 4. Deploy
-GitHub > **Actions** > **Deploy backend to AWS** > **Run workflow** (`main`). After that it runs on every merge to
-`main` that touches `backend/` or `infra/`. The job fails if the API answers without a login.
+GitHub > **Actions** > **Deploy backend to AWS** > **Run workflow** (`main`). After that it runs by itself on every
+merge to `main` that touches `backend/` or `infra/`. Each run:
+1. creates the Terraform state bucket `algo-trading-tfstate-<account id>` if it doesn't exist (private, versioned);
+2. copies the Kite and Telegram secrets into SSM Parameter Store (only the ones you set; GitHub never prints them);
+3. builds the Lambda package and runs `terraform apply` (DynamoDB table, candles bucket, 4 Lambdas, schedules, IAM
+   roles, log groups, budget alarm, and the GitHub deploy role for step 5);
+4. fails if the API answers without a Cloudflare login, then points the UI's `/api` at the Lambda.
 
-The first scan runs at 6:30 PM IST on the next weekday. To run it now: AWS console > **Lambda** > the
-`algo-trading-EveningFunction-…` function > **Test** > event `{"refresh_universe": true}` > **Test**. The first run
-backfills history for ~200 stocks and takes several minutes.
+AWS sends a "confirm subscription" email for the budget alarm: confirm it.
+
+The first scan runs at 6:30 PM IST on the next weekday. To run it now: AWS console (Mumbai) > **Lambda** >
+`algo-trading-evening` > **Test** > event `{"refresh_universe": true}` > **Test**. The first run backfills history for
+~200 stocks and takes several minutes.
+
+### 5. Optional: drop the stored keys
+The run summary shows a role ARN (`algo-trading-github-deploy`) that only GitHub Actions on `main` of this repo can use,
+limited to resources named `algo-trading-*`. Add it as the secret `AWS_ROLE_ARN`, then delete the two `AWS_*_KEY*`
+secrets and, in IAM, the deploy user's access key. Later runs log in with GitHub's OIDC token instead.
 
 ## Kite (read-only + price alerts)
 
@@ -94,10 +106,9 @@ or cancels an order (no order or GTT method exists in `backend/app/kite/client.p
 1. Go to https://developers.kite.trade, log in, and create an app of type **Personal** (free).
 2. **Redirect URL**: `https://algo-trading-ui.pages.dev/api/kite/callback`. Postback URL: leave empty.
 3. Copy the **API key** and **API secret** from the app page.
-4. AWS console (Mumbai) > **Systems Manager** > **Parameter Store** > **Create parameter**, twice:
-   - Name `/algo-trading/kite/api_key`, Tier **Standard**, Type **SecureString**, Value = the API key
-   - Name `/algo-trading/kite/api_secret`, Tier **Standard**, Type **SecureString**, Value = the API secret
-   Keep the default KMS key (`alias/aws/ssm`, free). Don't paste these anywhere else.
+4. Add them as the GitHub secrets `KITE_API_KEY` and `KITE_API_SECRET`, then run **Deploy backend to AWS** (or wait
+   for the next merge). The deploy copies them into SSM (`/algo-trading/kite/*`, SecureString). Don't paste them
+   anywhere else.
 5. Open `https://algo-trading-ui.pages.dev/api/kite/login` once to test: after the Zerodha login you land back on the
    app with `?kite=connected`, and `/api/kite/session` shows your user id.
 
@@ -110,8 +121,8 @@ new alerts go to Telegram and to every phone / iPad / desktop that allowed notif
 ### Telegram (once, about 3 minutes)
 1. In Telegram, open **@BotFather** > send `/newbot` > give it a name and a username ending in `bot`.
    BotFather replies with a token like `123456:ABC...`.
-2. AWS console (Mumbai) > **Systems Manager** > **Parameter Store** > **Create parameter**: name
-   `/algo-trading/telegram/bot_token`, Tier **Standard**, Type **SecureString**, value = the token.
+2. Add it as the GitHub secret `TELEGRAM_BOT_TOKEN` and run **Deploy backend to AWS**. The deploy copies it into SSM
+   (`/algo-trading/telegram/bot_token`).
 3. Open `https://algo-trading-ui.pages.dev/api/telegram/link`. It opens your bot in Telegram: press **Start**.
 4. Open `https://algo-trading-ui.pages.dev/api/telegram/status`: it shows `"linked": true` and the bot says "Linked".
    Only the chat that pressed Start with that one-time code is linked; a stranger who finds the bot gets nothing.
@@ -139,5 +150,7 @@ new alerts go to Telegram and to every phone / iPad / desktop that allowed notif
 
 ## Removing it
 
-Delete the `algo-trading` stack, then `algo-trading-bootstrap`, in CloudFormation. The state table and candles bucket
-are kept on purpose (DeletionPolicy Retain); delete them by hand in DynamoDB and S3 if you want them gone.
+The state table has deletion protection and `prevent_destroy` (it holds the journal). To remove everything: turn off
+deletion protection on `algo-trading-state` in DynamoDB, remove the `prevent_destroy` line in
+`infra/terraform/storage.tf`, run `terraform destroy` with the same backend settings as the workflow, then empty and
+delete the candles and `algo-trading-tfstate-*` buckets in S3.

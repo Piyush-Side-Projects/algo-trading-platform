@@ -1,6 +1,6 @@
 """Secrets from AWS SSM Parameter Store (SecureString, standard tier: free). Never in the repo, GitHub or the UI.
 
-Parameters live under ALGO_SSM_PREFIX (the template sets "/algo-trading/"), e.g.
+Parameters live under ALGO_SSM_PREFIX (Terraform sets "/algo-trading/"), e.g.
   /algo-trading/kite/api_key       Kite Connect app API key
   /algo-trading/kite/api_secret    Kite Connect app API secret
   /algo-trading/telegram/bot_token (next PR)

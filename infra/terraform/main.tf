@@ -1,0 +1,51 @@
+# Algo trading backend (NSE cash, INR): FastAPI on Lambda behind a function URL that only answers requests carrying a
+# valid Cloudflare Access login, one DynamoDB table for state, Parquet candles on S3, and EventBridge schedules for the
+# evening scan, the morning Kite login link and the market-hours fill check. No VPC and no NAT gateway, so no fixed
+# hourly costs. Nothing here places or changes orders. Applied by .github/workflows/deploy-aws.yml.
+
+data "aws_caller_identity" "me" {}
+
+locals {
+  account_id = data.aws_caller_identity.me.account_id
+  ssm_prefix = "/${var.name}/"
+  ssm_arn    = "arn:aws:ssm:${var.region}:${local.account_id}:parameter/${var.name}"
+
+  common_env = {
+    ALGO_DATA_PROVIDER  = "stored"
+    ALGO_STATE_TABLE    = aws_dynamodb_table.state.name
+    ALGO_CANDLES_BUCKET = aws_s3_bucket.candles.bucket
+    ALGO_UNIVERSE       = var.universe
+    ALGO_SSM_PREFIX     = local.ssm_prefix
+  }
+
+  # Scheduled jobs. Times are IST (the schedules run in Asia/Kolkata).
+  jobs = {
+    evening = {
+      handler     = "app.lambda_handler.evening"
+      description = "NSE EOD + Yahoo 1h -> analysis and 7-stage model -> Universe / Radar / Opportunity."
+      memory      = 1024
+      timeout     = 900
+      schedule    = "cron(30 18 ? * MON-FRI *)" # 6:30 PM, after NSE publishes the bhavcopy (about 6 PM)
+      retries     = 1
+      writes_s3   = true
+    }
+    morning = {
+      handler     = "app.lambda_handler.morning"
+      description = "8:30 AM IST: alert with the link to the day's manual Kite login."
+      memory      = 512
+      timeout     = 30
+      schedule    = "cron(30 8 ? * MON-FRI *)"
+      retries     = 0
+      writes_s3   = false
+    }
+    market = {
+      handler     = "app.lambda_handler.market"
+      description = "Every 5 min in market hours: new Kite fills (journal + check-in alert) and management alerts."
+      memory      = 512
+      timeout     = 60
+      schedule    = "cron(*/5 9-15 ? * MON-FRI *)"
+      retries     = 0
+      writes_s3   = false
+    }
+  }
+}
