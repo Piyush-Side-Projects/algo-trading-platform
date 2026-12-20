@@ -1,17 +1,17 @@
-// 44px single-row top bar: symbol, HTF/MTF/LTF switcher, day/week R-loss meter, Kite status, rupee P&L toggle, theme.
+// 44px single-row top bar: symbol, day/week R-loss meter, Kite status, rupee P&L toggle, theme.
 import { Eye, EyeOff, ListFilter, Moon, PanelRight, PlugZap, Sun, Unplug } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useShowMoney } from "../format";
 import { useTheme } from "../theme";
-import { TIMEFRAMES, useDesk } from "./desk";
+import { useDesk } from "./desk";
 
 const ICON = { size: 15, strokeWidth: 1.5 } as const;
 
 export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpen, leftDocked, rightDocked }: {
   onToggleLeft: () => void; onToggleRight: () => void; leftOpen: boolean; rightOpen: boolean; leftDocked: boolean; rightDocked: boolean;
 }) {
-  const { quotes, symbol, setSymbol, interval, setInterval, gate, health, offline } = useDesk();
+  const { quotes, symbol, setSymbol, gate, health, offline } = useDesk();
   const [showMoney, setShowMoney] = useShowMoney();
   const [theme, setTheme] = useTheme();
   const q = quotes.find((x) => x.symbol === symbol);
@@ -39,16 +39,6 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
         )}
       </label>
 
-      <div role="radiogroup" aria-label="Chart timeframe" className="flex h-7 items-center rounded-sm border border-hairline">
-        {TIMEFRAMES.map((t, i) => (
-          <button key={t.interval} type="button" role="radio" aria-checked={interval === t.interval} onClick={() => setInterval(t.interval)}
-            className={cn("flex h-full items-center gap-1.5 px-2.5 text-[12px] text-fg-2 transition-colors hover:text-fg", i > 0 && "border-l border-hairline",
-              interval === t.interval && "bg-cta-tint text-fg")}>
-            <span className="label hidden text-[10px] text-inherit min-[1100px]:inline">{t.role}</span>
-            <span className="num">{t.label}</span>
-          </button>
-        ))}
-      </div>
 
       <div className="ml-auto flex items-center gap-4">
         {gate && <LossMeters day={gate.status.day_r} dayLimit={gate.status.daily_limit_r} week={gate.status.week_r} weekLimit={gate.status.weekly_limit_r} />}

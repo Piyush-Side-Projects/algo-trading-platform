@@ -8,10 +8,10 @@ import { useDesk } from "./desk";
 import { ActionTag, Readiness } from "./bits";
 import type { List, ScanRow } from "./scanner";
 
-const LISTS: { key: List; label: string; hint: string }[] = [
-  { key: "opportunity", label: "Opportunity", hint: "Trap and confirmation passed: price is at or coming into the OTE entry zone." },
-  { key: "radar", label: "Radar", hint: "Higher-timeframe bias is clear: waiting for levels, the sweep or confirmation." },
-  { key: "universe", label: "Universe", hint: "Every watched NSE symbol." },
+const LISTS: { key: List; label: string }[] = [
+  { key: "opportunity", label: "Opportunity" },
+  { key: "radar", label: "Radar" },
+  { key: "universe", label: "Universe" },
 ];
 
 const col = columnHelper<ScanRow>();
@@ -51,7 +51,6 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
     universe: scanner.length,
   }), [scanner]);
   const rows = useMemo(() => (list === "universe" ? scanner : scanner.filter((r) => r.list === list)), [scanner, list]);
-  const active = LISTS.find((l) => l.key === list)!;
 
   return (
     <aside className="flex h-full min-h-0 flex-col bg-panel" aria-label="Positions and scanner">
@@ -72,16 +71,12 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
           </button>
         ))}
       </div>
-      <p className="shrink-0 border-b border-hairline px-3 py-2 text-[11px] leading-snug text-fg-3">{active.hint}</p>
       <div className="min-h-0 flex-1 overflow-auto">
         <DataTable className="table-fixed" dense data={rows} columns={columns} rowKey={(r) => r.symbol} selectedKey={symbol}
           initialSort={[{ id: "score", desc: true }]}
           onRowClick={(r) => { setSymbol(r.symbol); onPick?.(); }}
           empty={scanning ? "Scanning…" : list === "opportunity" ? "Nothing has reached the entry zone." : list === "radar" ? "No symbol has a clear bias yet." : "No symbols watched."} />
       </div>
-      <p className="shrink-0 border-t border-hairline px-3 py-2 text-[11px] leading-snug text-fg-3">
-        Readiness = stages passed in the 7-stage model (1D), each a hard filter. Prices are simulated until the data feed is wired.
-      </p>
     </aside>
   );
 }
