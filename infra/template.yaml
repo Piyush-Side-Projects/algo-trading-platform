@@ -1,0 +1,140 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Algo trading backend (NSE cash, INR): FastAPI on Lambda behind a function URL that only answers requests carrying a
+  valid Cloudflare Access login, DynamoDB tables, and the 6:30 PM IST evening scan. No VPC and no NAT gateway, so no
+  fixed hourly costs. Nothing here places or changes orders. Deployed by .github/workflows/deploy-aws.yml.
+
+Parameters:
+  AccessTeamDomain:
+    Type: String
+    Default: piyush-trading.cloudflareaccess.com
+    Description: Cloudflare Zero Trust team domain that signs the Access login tokens.
+  AccessAud:
+    Type: String
+    Description: Audience tag of the Cloudflare Access application protecting the UI (looked up by the deploy workflow).
+  AccessEmails:
+    Type: String
+    NoEcho: true
+    Description: Comma-separated emails allowed to use the API (same list as Cloudflare Access).
+  Universe:
+    Type: String
+    Default: ""
+    Description: Comma-separated NSE symbols for the evening scan instead of the Nifty 200 (leave empty).
+  LogRetentionDays:
+    Type: Number
+    Default: 30
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures: [x86_64]
+    CodeUri: ../backend
+    MemorySize: 512
+    Timeout: 30
+    Environment:
+      Variables:
+        ALGO_DATA_PROVIDER: stored
+        ALGO_STATE_TABLE: !Ref StateTable
+        ALGO_CANDLES_BUCKET: !Ref CandlesBucket
+        ALGO_UNIVERSE: !Ref Universe
+        ALGO_SSM_PREFIX: !Sub "/${AWS::StackName}/"
+
+Resources:
+  # ---------- API ----------
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: "FastAPI app; every request must carry a valid Cloudflare Access login (app/cloud/auth.py)."
+      Handler: app.lambda_handler.api
+      Environment:
+        Variables:
+          ALGO_REQUIRE_AUTH: "true"
+          ALGO_ACCESS_TEAM_DOMAIN: !Ref AccessTeamDomain
+          ALGO_ACCESS_AUD: !Ref AccessAud
+          ALGO_ACCESS_EMAILS: !Ref AccessEmails
+      FunctionUrlConfig:
+        AuthType: NONE  # reachable over HTTPS, but the app refuses anything without an Access login token
+        InvokeMode: BUFFERED
+      LoggingConfig:
+        LogGroup: !Ref ApiLogs
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref StateTable}
+        - S3ReadPolicy: {BucketName: !Ref CandlesBucket}
+        - SSMParameterReadPolicy: {ParameterName: !Sub "${AWS::StackName}/*"}
+
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-api"
+      RetentionInDays: !Ref LogRetentionDays
+
+  # ---------- Evening scan ----------
+  EveningFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: "NSE EOD + Yahoo 1h -> analysis and 7-stage model -> Universe / Radar / Opportunity."
+      Handler: app.lambda_handler.evening
+      MemorySize: 1024
+      Timeout: 900
+      LoggingConfig:
+        LogGroup: !Ref EveningLogs
+      Events:
+        Weekdays:
+          Type: ScheduleV2
+          Properties:
+            Description: "6:30 PM IST, after NSE publishes the bhavcopy (about 6 PM)."
+            ScheduleExpression: cron(30 18 ? * MON-FRI *)
+            ScheduleExpressionTimezone: Asia/Kolkata
+            RetryPolicy:
+              MaximumRetryAttempts: 1
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref StateTable}
+        - S3CrudPolicy: {BucketName: !Ref CandlesBucket}
+        - SSMParameterReadPolicy: {ParameterName: !Sub "${AWS::StackName}/*"}
+
+  EveningLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-evening"
+      RetentionInDays: !Ref LogRetentionDays
+
+  # ---------- Data ----------
+  # App state (scans, calls, alerts, journal, plans, tilt, daily R counters, instruments): one on-demand table,
+  # keys documented in backend/app/cloud/store.py. On-demand = pay per request, nothing when idle.
+  StateTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      KeySchema: [{AttributeName: pk, KeyType: HASH}, {AttributeName: sk, KeyType: RANGE}]
+      AttributeDefinitions: [{AttributeName: pk, AttributeType: S}, {AttributeName: sk, AttributeType: S}]
+      TimeToLiveSpecification: {AttributeName: ttl, Enabled: true}
+
+  # OHLCV candles: one Parquet file per stock (ISIN) and interval, candles/<interval>/<ISIN>.parquet. Private.
+  CandlesBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-candles-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+
+Outputs:
+  CandlesBucketName:
+    Value: !Ref CandlesBucket
+  ApiUrl:
+    Description: "Lambda function URL; the Cloudflare Pages Function forwards /api/* here (API_ORIGIN)."
+    Value: !GetAtt ApiFunctionUrl.FunctionUrl
+  EveningFunctionName:
+    Description: "Invoke by hand to run the scan now; payload {\"refresh_universe\": true} re-runs the weekly filters."
+    Value: !Ref EveningFunction

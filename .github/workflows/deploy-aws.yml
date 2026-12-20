@@ -1,0 +1,133 @@
+name: Deploy backend to AWS
+
+# Deploys infra/template.yaml (Lambda API + evening scan + DynamoDB) to ap-south-1 on every push to main that touches
+# the backend or infra, and points the UI's /api proxy at the new Lambda function URL.
+#
+# No AWS keys are stored in GitHub: the job logs in with GitHub's OIDC token and assumes a role that only this
+# repo's main branch may use (created once by hand from infra/bootstrap.yaml, see docs/AWS.md).
+#
+# Repository variables (Settings > Secrets and variables > Actions > Variables; not secret):
+#   AWS_DEPLOY_ROLE_ARN    output DeployRoleArn of the bootstrap stack
+#   AWS_ARTIFACTS_BUCKET   output ArtifactsBucketName of the bootstrap stack
+#   ACCESS_TEAM_DOMAIN     optional, defaults to piyush-trading.cloudflareaccess.com
+# Existing secrets reused: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, ACCESS_ALLOWED_EMAILS.
+# Until the variables exist the job is skipped (not failed), so CI stays green.
+on:
+  push:
+    branches: [main]
+    paths: ["backend/**", "infra/**", "scripts/cloudflare/api-wiring.mjs", ".github/workflows/deploy-aws.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-aws
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write   # GitHub OIDC token for the AWS role
+  actions: write    # re-run the Pages deploy when API_ORIGIN changes
+
+env:
+  AWS_REGION: ap-south-1
+  STACK: algo-trading
+
+jobs:
+  deploy:
+    name: Build and deploy (SAM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check setup
+        id: setup
+        env:
+          ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          BUCKET: ${{ vars.AWS_ARTIFACTS_BUCKET }}
+          CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          EMAILS: ${{ secrets.ACCESS_ALLOWED_EMAILS }}
+        run: |
+          if [ -n "$ROLE" ] && [ -n "$BUCKET" ] && [ -n "$CF" ] && [ -n "$EMAILS" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::AWS not set up yet (AWS_DEPLOY_ROLE_ARN / AWS_ARTIFACTS_BUCKET variables); skipping. See docs/AWS.md."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.setup.outputs.ok == 'true'
+
+      - uses: actions/setup-python@v5
+        if: steps.setup.outputs.ok == 'true'
+        with:
+          python-version: "3.13"
+
+      - uses: aws-actions/setup-sam@v2
+        if: steps.setup.outputs.ok == 'true'
+        with:
+          use-installer: true
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        if: steps.setup.outputs.ok == 'true'
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Look up the Access app audience
+        if: steps.setup.outputs.ok == 'true'
+        id: aud
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          aud=$(node scripts/cloudflare/api-wiring.mjs aud)
+          echo "aud=$aud" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        if: steps.setup.outputs.ok == 'true'
+        run: sam build --template-file infra/template.yaml
+
+      - name: Deploy
+        if: steps.setup.outputs.ok == 'true'
+        env:
+          BUCKET: ${{ vars.AWS_ARTIFACTS_BUCKET }}
+          AUD: ${{ steps.aud.outputs.aud }}
+          EMAILS: ${{ secrets.ACCESS_ALLOWED_EMAILS }}
+          TEAM: ${{ vars.ACCESS_TEAM_DOMAIN || 'piyush-trading.cloudflareaccess.com' }}
+        run: |
+          sam deploy --stack-name "$STACK" --region "$AWS_REGION" --s3-bucket "$BUCKET" --s3-prefix "$STACK" \
+            --capabilities CAPABILITY_IAM --no-confirm-changeset --no-fail-on-empty-changeset \
+            --parameter-overrides "AccessAud=$AUD" "AccessEmails=$EMAILS" "AccessTeamDomain=$TEAM"
+
+      - name: Check the API refuses requests without a login
+        if: steps.setup.outputs.ok == 'true'
+        id: api
+        run: |
+          url=$(aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)
+          url=${url%/}
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$url/api/health")
+          echo "$url/api/health without a login answered $code"
+          if [ "$code" != "401" ]; then
+            echo "::error::The API answered $code without a Cloudflare Access login (expected 401)."
+            exit 1
+          fi
+
+      - name: Point the UI's /api at the Lambda
+        if: steps.setup.outputs.ok == 'true'
+        id: origin
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/cloudflare/api-wiring.mjs origin "${{ steps.api.outputs.url }}"
+
+      - name: Redeploy the UI so it picks up API_ORIGIN
+        if: steps.setup.outputs.ok == 'true' && steps.origin.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy-pages.yml --ref main -f ref=main
+
+      - name: Summary
+        if: steps.setup.outputs.ok == 'true'
+        run: |
+          echo "### Backend deployed to AWS ($AWS_REGION)" >> "$GITHUB_STEP_SUMMARY"
+          echo "API: ${{ steps.api.outputs.url }} (refuses requests without a Cloudflare Access login)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Evening scan: weekdays 6:30 PM IST" >> "$GITHUB_STEP_SUMMARY"

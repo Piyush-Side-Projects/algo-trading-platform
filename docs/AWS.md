@@ -1,0 +1,96 @@
+# Backend on AWS (Lambda + DynamoDB + S3)
+
+The backend runs serverless in Mumbai (`ap-south-1`). Nothing here places or changes orders: the app reads data, scans,
+and sends calls; trades are placed by hand on Kite.
+
+```
+Browser ─▶ algo-trading-ui.pages.dev (Cloudflare Access login)
+              └─ /api/* Pages Function ─▶ Lambda function URL (FastAPI)
+                   passes the Access login token     └─ checks token signature, audience and email on every request
+                                                     ├─ DynamoDB: one state table (scans, calls, alerts, journal, ...)
+                                                     └─ S3: candles as Parquet, one file per stock (ISIN) and interval
+EventBridge Scheduler, weekdays 6:30 PM IST ─▶ evening Lambda
+   NSE bhavcopy (daily) + Yahoo 1h (4H) ─▶ analysis + 7-stage ─▶ Universe / Radar / Opportunity, calls, alerts
+```
+
+| Piece | Where | Notes |
+| --- | --- | --- |
+| API | Lambda function URL | Refuses any request without a valid Cloudflare Access token (401/403), so the URL is useless on its own. No CORS: the browser only talks to the UI's own address. |
+| Evening scan | Lambda, 15 min max | Nifty 200, weekly hard filters, badges; see `backend/app/jobs/evening.py` |
+| State | DynamoDB, on-demand, 1 table | Keys in `backend/app/cloud/store.py`; conditional writes so retries never alert twice |
+| Candles | S3, Parquet (DuckDB) | `candles/1d/<ISIN>.parquet`, `candles/1h/<ISIN>.parquet` |
+| Secrets (Kite, Telegram, push keys; next PRs) | SSM Parameter Store SecureString under `/algo-trading/` | Free. Never in the repo, GitHub or the UI bundle. |
+| Deploys | GitHub Actions, `.github/workflows/deploy-aws.yml` | Logs in with GitHub OIDC: no AWS keys stored anywhere |
+
+## Monthly cost
+
+Expected: **₹0 to about ₹10**.
+
+| Service | Our use | Free allowance | Cost |
+| --- | --- | --- | --- |
+| Lambda | ~2,000 API calls + 22 scans a month | 1M requests + 400,000 GB-s, always free | ₹0 |
+| DynamoDB on-demand | a few thousand reads/writes a day, < 50 MB | 25 GB storage always free; requests $0.125 (read) to $0.625 (write) per million | under ₹5 |
+| S3 | ~30-60 MB of Parquet, ~10,000 requests | not free after the first year | under ₹2 |
+| EventBridge Scheduler | 22 runs | 14M a month free | ₹0 |
+| CloudWatch Logs | small, kept 30 days | 5 GB free | ₹0 |
+| SSM Parameter Store (standard) | a few secrets | free | ₹0 |
+
+Deliberately **not** used because they cost money: NAT gateway (~$32/month + data; Lambda isn't in a VPC so it's not
+needed), Secrets Manager ($0.40 per secret a month), API Gateway after its first-year free tier, static IPs
+(no automated orders, so Kite doesn't need one). A **$2 monthly budget alarm** emails you if anything changes.
+
+## One-time setup (about 15 minutes, all in the browser)
+
+### 1. AWS account
+1. Go to https://aws.amazon.com and click **Create an AWS account**. Use your email, choose the **Free** plan if asked,
+   and add a card (AWS needs one even for free use).
+2. Sign in to the console as the root user once, then turn on MFA: top-right account menu > **Security credentials** >
+   **Assign MFA device**.
+3. In the top-right region menu choose **Asia Pacific (Mumbai) ap-south-1**.
+
+### 2. Create the deploy role (one CloudFormation stack)
+1. Download `infra/bootstrap.yaml` from GitHub (open the file > **Download raw file**).
+2. Console > search **CloudFormation** > **Create stack** > **With new resources (standard)**.
+3. **Upload a template file** > choose `bootstrap.yaml` > **Next**.
+4. Stack name: `algo-trading-bootstrap`. Parameters: keep the defaults, type your email in **BudgetEmail**
+   (leave **CreateOidcProvider** = `yes` unless you've connected GitHub to this AWS account before) > **Next**.
+5. On the next page tick **I acknowledge that AWS CloudFormation might create IAM resources with custom names** >
+   **Next** > **Submit**. Wait for `CREATE_COMPLETE` (about a minute).
+6. Open the **Outputs** tab. You'll see `DeployRoleArn` and `ArtifactsBucketName`. Neither is a secret.
+
+What it creates: GitHub's OIDC login, a role that only GitHub Actions on `main` of this repo can use and that may only
+manage resources named `algo-trading-*`, a private bucket for deploy packages (old ones deleted after 30 days), and the
+budget alarm. AWS sends a "confirm subscription" email for the budget: confirm it.
+
+### 3. Tell GitHub (variables, not secrets)
+GitHub repo > **Settings** > **Secrets and variables** > **Actions** > **Variables** tab > **New repository variable**:
+- `AWS_DEPLOY_ROLE_ARN` = the `DeployRoleArn` output
+- `AWS_ARTIFACTS_BUCKET` = the `ArtifactsBucketName` output
+
+The deploy reuses the Cloudflare secrets already there (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`,
+`ACCESS_ALLOWED_EMAILS`) to find the Access app's audience tag and to point the UI's `/api` at the Lambda.
+
+### 4. Deploy
+GitHub > **Actions** > **Deploy backend to AWS** > **Run workflow** (`main`). After that it runs on every merge to
+`main` that touches `backend/` or `infra/`. The job fails if the API answers without a login.
+
+The first scan runs at 6:30 PM IST on the next weekday. To run it now: AWS console > **Lambda** > the
+`algo-trading-EveningFunction-…` function > **Test** > event `{"refresh_universe": true}` > **Test**. The first run
+backfills history for ~200 stocks and takes several minutes.
+
+## Data sources and their limits
+
+- **NSE bhavcopy** (`nsearchives.nseindia.com`), daily at about 6 PM IST: official daily OHLCV with ISIN, series and
+  turnover. Not split-adjusted, so a >35% overnight gap triggers a refetch of adjusted history from Yahoo.
+- **Yahoo Finance** (unofficial): 1h bars for 4H (about 730 days back) and the first daily backfill. It can
+  rate-limit or block cloud servers; every series then carries `status: stale | missing` and calls say "Daily-only".
+- **NSE lists**: Nifty 200 constituents (symbol, ISIN, sector), F&O ban (archive CSV), ASM/GSM and results calendar
+  (nseindia.com APIs, which often refuse cloud servers). A list that can't be fetched shows as "not checked" in the
+  universe checks and badges; it never silently passes or fails stocks.
+- **Instrument masters**: Upstox (`NSE.json.gz`, has ISIN) and Kite (`instruments/NSE`, no ISIN: matched through the
+  NSE symbol from the bhavcopy). Everything is keyed by ISIN.
+
+## Removing it
+
+Delete the `algo-trading` stack, then `algo-trading-bootstrap`, in CloudFormation. The state table and candles bucket
+are kept on purpose (DeletionPolicy Retain); delete them by hand in DynamoDB and S3 if you want them gone.

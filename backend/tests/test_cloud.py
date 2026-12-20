@@ -1,0 +1,392 @@
+"""Cloud backend: store (memory + DynamoDB via moto), data parsers, evening job, Access login check, API."""
+import io
+import time
+import zipfile
+from datetime import date, datetime, timedelta, timezone
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api.cloud_routes import router as cloud_router
+from app.cloud.auth import AccessAuthMiddleware
+from app.cloud.candles import MemoryCandleStore, S3CandleStore
+from app.cloud.store import DynamoStore, MemoryStore, get_store
+from app.config import Settings
+from app.core.models import Candle
+from app.data import nse_eod, yahoo
+from app.data.simulated import SimulatedDataProvider
+from app.jobs.evening import EveningJob, Sources
+from app.scan import universe as uni
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def bar(day: date, close: float, hour: int = 9, minute: int = 15) -> Candle:
+    ts = datetime(day.year, day.month, day.day, hour, minute, tzinfo=IST).astimezone(timezone.utc)
+    return Candle(ts=ts, open=close, high=close + 1, low=close - 1, close=close, volume=100)
+
+
+# ---------- state store ----------
+
+@pytest.fixture(params=["memory", "dynamo"])
+def store(request):
+    if request.param == "memory":
+        yield MemoryStore()
+        return
+    moto = pytest.importorskip("moto")
+    import boto3
+    with moto.mock_aws():
+        boto3.client("dynamodb", region_name="ap-south-1").create_table(
+            TableName="state", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}, {"AttributeName": "sk", "AttributeType": "S"}])
+        yield DynamoStore("state", region="ap-south-1")
+
+
+def test_alerts_unread_dedupe_and_mark_read(store):
+    a = store.add_alert("digest", "Scan", "body")
+    assert store.add_alert("opportunity", "TCS in zone", "x", symbol="TCS", price=1.5, dedupe="tcs#1") is not None
+    assert store.add_alert("opportunity", "TCS in zone", "x", symbol="TCS", dedupe="tcs#1") is None  # retry: no repeat
+    assert sum(1 for x in store.alerts() if not x["read"]) == 2
+    assert store.mark_alerts_read({a["id"]}) == 1
+    assert store.mark_alerts_read() == 1
+    assert store.mark_alerts_read() == 0
+    assert all(x["read"] for x in store.alerts())
+    assert store.alerts()[0]["title"] == "TCS in zone"  # newest first
+
+
+def test_atomic_counters_and_transitions(store):
+    d = date(2026, 12, 18)
+    store.add_day(d, r_lost=1.0, trades=1)
+    assert store.add_day(d, r_lost=0.5, trades=1) == {"r_lost": 1.5, "trades": 2}
+    store.put({"pk": "PLAN#INE1", "sk": "ACTIVE", "status": "LOCKED"})
+    assert store.update_if("PLAN#INE1", "ACTIVE", "status", "LOCKED", "TAKEN")
+    assert not store.update_if("PLAN#INE1", "ACTIVE", "status", "LOCKED", "TAKEN")  # a double tap loses
+
+
+def test_scan_calls_instruments_roundtrip(store):
+    store.save_scan("2026-12-18", [{"symbol": "TCS", "list": "radar", "close": 4100.5}], {"counts": {"radar": 1}})
+    head, rows = store.latest_scan()
+    assert head["as_of"] == "2026-12-18" and rows[0]["close"] == 4100.5 and "pk" not in rows[0]
+    store.add_call({"symbol": "TCS", "entry": 4000.0})
+    assert store.calls()[0]["entry"] == 4000.0
+    store.save_instrument("INE467B01029", symbol="TCS", sector="IT")
+    store.save_instrument("INE467B01029", kite_token=2953217)
+    assert store.isin_for("tcs") == "INE467B01029"
+    assert store.instrument("INE467B01029") | {} == {"isin": "INE467B01029", "symbol": "TCS", "sector": "IT", "kite_token": 2953217}
+
+
+# ---------- candle store (Parquet) ----------
+
+@pytest.fixture(params=["memory", "s3"])
+def candles(request):
+    if request.param == "memory":
+        yield MemoryCandleStore()
+        return
+    moto = pytest.importorskip("moto")
+    import boto3
+    with moto.mock_aws():
+        boto3.client("s3", region_name="ap-south-1").create_bucket(
+            Bucket="candles", CreateBucketConfiguration={"LocationConstraint": "ap-south-1"})
+        yield S3CandleStore("candles", client=boto3.client("s3", region_name="ap-south-1"))
+
+
+def test_candles_merge_and_replace(candles):
+    d0 = date(2025, 12, 30)
+    assert candles.load("INE002A01018", "1d") == []
+    candles.save("INE002A01018", "1d", [bar(d0, 100), bar(d0 + timedelta(days=1), 101)])
+    candles.save("INE002A01018", "1d", [bar(d0 + timedelta(days=1), 102), bar(date(2026, 1, 2), 103)])
+    got = candles.load("INE002A01018", "1d")
+    assert [c.close for c in got] == [100, 102, 103] and got[0].volume == 100  # same-day bar replaced
+    candles.save("INE002A01018", "1d", [bar(d0, 50)], replace=True)
+    assert [c.close for c in candles.load("INE002A01018", "1d")] == [50]
+    if isinstance(candles, S3CandleStore):
+        candles._cache.clear()  # read back from the Parquet file itself
+        assert [c.close for c in candles.load("INE002A01018", "1d")] == [50]
+
+
+# ---------- parsers ----------
+
+def test_parse_yahoo_chart_skips_empty_rows():
+    t0 = int(datetime(2026, 12, 18, 9, 15, tzinfo=IST).timestamp())
+    payload = {"chart": {"result": [{"timestamp": [t0, t0 + 3600, t0 + 7200], "indicators": {"quote": [{
+        "open": [10.0, None, 11.0], "high": [10.5, None, 11.5], "low": [9.5, None, 10.5], "close": [10.2, None, 11.2],
+        "volume": [100, None, 200]}]}}], "error": None}}
+    got = yahoo.parse_chart(payload)
+    assert [c.close for c in got] == [10.2, 11.2]
+    with pytest.raises(yahoo.YahooError):
+        yahoo.parse_chart({"chart": {"result": None, "error": {"description": "No data found"}}})
+    assert yahoo.yahoo_symbol("M&M") == "M&M.NS" and yahoo.yahoo_symbol("^NSEI") == "^NSEI"
+
+
+BHAV = """TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,XpryDt,FininstrmActlXpryDt,StrkPric,OptnTp,FinInstrmNm,OpnPric,HghPric,LwPric,ClsPric,LastPric,PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,TtlNbOfTxsExctd,SsnId,NewBrdLotQty,Rmks,Rsvd1,Rsvd2,Rsvd3,Rsvd4
+2026-12-18,2026-12-18,CM,NSE,STK,2885,INE002A01018,RELIANCE,EQ,,,,,RELIANCE INDUSTRIES LTD,1500.00,1520.50,1495.10,1510.25,1511.00,1498.00,,1510.25,,,1234567,1.8E9,50000,F1,1,,,,,
+2026-12-18,2026-12-18,CM,NSE,STK,999,INE000000000,SOMEBOND,GS,,,,,BOND,100,100,100,100,100,100,,100,,,10,1000,1,F1,1,,,,,
+"""
+
+
+def test_parse_bhavcopy_keeps_equity_rows():
+    got = nse_eod.parse_bhavcopy(BHAV)
+    assert list(got) == ["RELIANCE"]
+    r = got["RELIANCE"]
+    c = r.candle
+    assert (c.open, c.high, c.low, c.close, c.volume) == (1500.0, 1520.5, 1495.1, 1510.25, 1234567)
+    assert c.ts.astimezone(IST).date() == date(2026, 12, 18)
+    assert (r.isin, r.series, r.turnover) == ("INE002A01018", "EQ", 1.8e9)
+
+
+def test_bhavcopy_zip_shape():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("BhavCopy_NSE_CM_0_0_0_20261218_F_0000.csv", BHAV)
+    with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as z:
+        assert nse_eod.parse_bhavcopy(z.read(z.namelist()[0]).decode()).keys() == {"RELIANCE"}
+
+
+def test_parse_index_list_and_instrument_join():
+    from app.data import instruments
+    raw = "Company Name,Industry,Symbol,Series,ISIN Code\nReliance Industries Ltd.,Oil Gas & Consumable Fuels,RELIANCE,EQ,INE002A01018\n"
+    assert nse_eod.parse_index_list(raw) == [{"symbol": "RELIANCE", "isin": "INE002A01018", "name": "Reliance Industries Ltd.",
+                                             "sector": "Oil Gas & Consumable Fuels", "series": "EQ"}]
+    kite = instruments.parse_kite(b"instrument_token,exchange_token,tradingsymbol,name,last_price,expiry,strike,tick_size,lot_size,instrument_type,segment,exchange\n"
+                                  b"738561,2885,RELIANCE,RELIANCE INDUSTRIES,0,,0,0.1,1,EQ,NSE,NSE\n")
+    upstox = instruments.parse_upstox(b'[{"segment":"NSE_EQ","instrument_key":"NSE_EQ|INE002A01018","trading_symbol":"RELIANCE",'
+                                      b'"isin":"INE002A01018","instrument_type":"EQ"}]')
+    joined = instruments.join_on_isin({"RELIANCE": "INE002A01018"}, kite, upstox)
+    assert joined["INE002A01018"] == {"upstox_key": "NSE_EQ|INE002A01018", "upstox_symbol": "RELIANCE",
+                                      "kite_token": 738561, "kite_symbol": "RELIANCE"}
+
+
+# ---------- universe filters and badges ----------
+
+def _daily(n: int, close: float, vol: int) -> list[Candle]:
+    return [bar(date(2026, 1, 1) + timedelta(days=i), close) .model_copy(update={"volume": vol}) for i in range(n)]
+
+
+def test_universe_hard_filters():
+    cands = [{"symbol": s, "isin": f"IN{s}"} for s in ("GOOD", "THIN", "CHEAP", "IPO", "TTOT", "ASM")]
+    big = 300_000  # x ₹1,000 = ₹30 crore a day
+    daily = {"INGOOD": _daily(250, 1000, big), "INTHIN": _daily(250, 1000, 100_000), "INCHEAP": _daily(250, 80, 10_000_000),
+             "INIPO": _daily(120, 1000, big), "INTTOT": _daily(250, 1000, big), "INASM": _daily(250, 1000, big)}
+    inp = uni.FilterInputs(series={"TTOT": "BE"}, surveillance={"ASM"})
+    members, excluded = uni.apply_filters(cands, daily, inp, uni.FilterRules())
+    assert [m["symbol"] for m in members] == ["GOOD"] and members[0]["turnover_cr"] == 30.0
+    why = {e["symbol"]: " ".join(e["reasons"]) for e in excluded}
+    assert "turnover" in why["THIN"] and "price" in why["CHEAP"] and "daily bars" in why["IPO"]
+    assert "trade-to-trade" in why["TTOT"] and "ASM" in why["ASM"]
+    # sources down: those two filters are skipped, not applied to everyone
+    members, _ = uni.apply_filters(cands, daily, uni.FilterInputs(series=None, surveillance=None), uni.FilterRules())
+    assert {m["symbol"] for m in members} == {"GOOD", "TTOT", "ASM"}
+
+
+def test_badges():
+    today = date(2026, 12, 18)  # a Friday
+    b = uni.badges("TCS", "IT", today, {"TCS": "2026-12-22"}, {"TCS"})
+    assert {"kind": "sector", "label": "IT"} in b
+    assert any(x["kind"] == "results" and "2 sessions" in x["label"] for x in b)
+    assert any(x["kind"] == "fo_ban" and x["level"] == "warn" for x in b)
+    assert any("not checked" in x["label"] for x in uni.badges("TCS", None, today, None, None))
+    assert uni.badges("TCS", None, today, {"TCS": "2027-02-01"}, set()) == []
+
+
+# ---------- evening job ----------
+
+SYMS = {"RELIANCE": "INE002A01018", "TCS": "INE467B01029", "INFY": "INE009A01021"}
+
+
+class FakeFeeds:
+    """Simulated history as 'Yahoo', a bar after it as today's NSE bhavcopy, and stub NSE lists."""
+
+    def __init__(self, hourly_ok: bool = True, nse_ok: bool = True, lists_ok: bool = True):
+        self.sim = SimulatedDataProvider()
+        self.hourly_ok, self.nse_ok, self.lists_ok = hourly_ok, nse_ok, lists_ok
+        self.calls: list[tuple] = []
+
+    def today(self, sym="RELIANCE") -> date:
+        """The last simulated 1h session, so daily and 1h data end on the same day like real feeds."""
+        return self.sim.history(sym, "1h", 1)[-1].ts.astimezone(IST).date()
+
+    def daily(self, sym):
+        # volume x1000 so the simulated stocks clear the ₹25 crore turnover filter
+        return [c.model_copy(update={"volume": c.volume * 1000}) for c in self.sim.history(sym, "1d", 1200)
+                if c.ts.astimezone(IST).date() < self.today(sym)]
+
+    def yahoo(self, sym, interval, rng=None):
+        self.calls.append((sym, interval, rng))
+        if interval == "1h" and not self.hourly_ok:
+            raise yahoo.YahooError("429 Too Many Requests")
+        return self.daily(sym) if interval == "1d" else self.sim.history(sym, "1h", 1200)
+
+    def bhav(self, d):
+        if not self.nse_ok:
+            raise nse_eod.NseError("403 Forbidden")
+        return {s: nse_eod.BhavRow(s, isin, "EQ", bar(d, round(self.daily(s)[-1].close * 1.002, 2)), 1e9) for s, isin in SYMS.items()}
+
+    def _lists(self, out):
+        if not self.lists_ok:
+            raise nse_eod.NseError("403 Forbidden")
+        return out
+
+    def sources(self) -> Sources:
+        return Sources(bhavcopy=self.bhav, yahoo=self.yahoo,
+                       index_list=lambda: self._lists([{"symbol": s, "isin": i, "name": s, "sector": "IT"} for s, i in SYMS.items()]),
+                       surveillance=lambda: self._lists(set()), results=lambda: self._lists({}),
+                       fo_ban=lambda d: self._lists(set()), kite_master=lambda: {"TCS": {"kite_token": 1, "kite_symbol": "TCS"}},
+                       upstox_master=lambda: {})
+
+
+def run_job(feeds, store=None, candles=None, today=None):
+    store, candles = store or MemoryStore(), candles or MemoryCandleStore()
+    out = EveningJob(store, candles, today=today or feeds.today(), sources=feeds.sources()).run()
+    return out, store, candles
+
+
+def test_evening_job_scans_and_writes_results():
+    feeds = FakeFeeds()
+    out, store, candles = run_job(feeds)
+    head, rows = store.latest_scan()
+    assert head["as_of"] == out["as_of"] and len(rows) == 3 and out["members"] == 3
+    assert sum(out["counts"].values()) == 3
+    for r in rows:
+        assert r["list"] in ("opportunity", "radar", "universe") and r["reason"]
+        assert r["data"]["1d"]["status"] == "ok" and r["data"]["4h"]["status"] == "ok"
+        assert r["isin"] == SYMS[r["symbol"]] and {"kind": "sector", "label": "IT"} in r["badges"]
+    # candles are stored per ISIN; today's NSE bar was appended to the Yahoo backfill
+    assert candles.load("INE002A01018", "1d")[-1].ts.astimezone(IST).date() == feeds.today()
+    assert store.instrument("INE467B01029")["kite_token"] == 1
+    assert store.universe()["checks"]["asm_gsm"] == "ok"
+    assert any(a["kind"] == "digest" for a in store.alerts())
+    opps = [r["symbol"] for r in rows if r["list"] == "opportunity"]
+    assert {c["symbol"] for c in store.calls()} == set(opps)
+    # a second run (a retry) adds no duplicate calls or alerts, and fetches only the last few 1h days
+    n_alerts = len(store.alerts())
+    run_job(feeds, store, candles)
+    assert len(store.calls()) == len(opps) and len(store.alerts()) == n_alerts
+    assert ("RELIANCE", "1h", "5d") in feeds.calls
+
+
+def test_evening_job_flags_missing_4h_and_source_outages():
+    feeds = FakeFeeds(hourly_ok=False, nse_ok=False, lists_ok=False)
+    out, store, _ = run_job(feeds)
+    _, rows = store.latest_scan()
+    assert rows, "falls back to the starter list when the Nifty 200 list can't be fetched"
+    r = next(x for x in rows if x["symbol"] in SYMS)
+    assert r["data"]["4h"]["status"] == "missing" and "429" in r["data"]["4h"]["note"]
+    assert r["data"]["1d"]["source"] == "yahoo"  # NSE was down, Yahoo filled in
+    if r["list"] != "universe":
+        assert "Daily-only" in r["h4"]["note"]
+    assert any(b["label"] == "F&O ban not checked" for b in r["badges"])
+    assert store.universe()["checks"]["asm_gsm"].startswith("not checked")
+    assert out["sources"]["bhavcopy"].startswith("not checked")
+    assert any(a["kind"] == "data" for a in store.alerts())
+
+
+def test_split_gap_refetches_adjusted_history():
+    feeds = FakeFeeds()
+    _, store, candles = run_job(feeds)
+    today = feeds.today()
+    last = candles.load("INE002A01018", "1d")[-1]
+    nxt = today + timedelta(days=1)
+    job = EveningJob(store, candles, today=nxt, sources=Sources(
+        bhavcopy=lambda d: {"RELIANCE": nse_eod.BhavRow("RELIANCE", "INE002A01018", "EQ", bar(nxt, last.close / 2), 1e9)},
+        yahoo=feeds.yahoo))
+    job.bhav, job.notes["bhavcopy"] = job.src.bhavcopy(nxt), "ok"
+    q = job.update_daily({"symbol": "RELIANCE", "isin": "INE002A01018"})
+    assert "split" in q["note"] and q["source"] == "yahoo"
+
+
+# ---------- Access login check ----------
+
+TEAM = "team.cloudflareaccess.com"
+AUD = "aud-tag-123"
+
+
+def make_app(require=True, **overrides):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    s = Settings(require_auth=require, access_team_domain=overrides.get("team", TEAM), access_aud=overrides.get("aud", AUD),
+                 access_emails=overrides.get("emails", "me@example.com"))
+    app = FastAPI()
+    app.add_middleware(AccessAuthMiddleware, settings=s, key=key.public_key())
+    app.dependency_overrides[get_store] = lambda: STORE
+    app.include_router(cloud_router)
+    return TestClient(app), key
+
+
+STORE = MemoryStore()
+
+
+def token(key, email="me@example.com", aud=AUD, iss=f"https://{TEAM}", exp=300):
+    now = int(time.time())
+    return jwt.encode({"email": email, "aud": [aud], "iss": iss, "iat": now, "exp": now + exp}, key, algorithm="RS256")
+
+
+def test_access_check_allows_only_valid_logins():
+    client, key = make_app()
+    assert client.get("/api/alerts").status_code == 401
+    ok = client.get("/api/alerts", headers={"Cf-Access-Jwt-Assertion": token(key)})
+    assert ok.status_code == 200 and "unread" in ok.json()
+    assert client.get("/api/alerts", cookies={"CF_Authorization": token(key)}).status_code == 200
+    assert client.get("/api/alerts", headers={"Cf-Access-Jwt-Assertion": token(key, email="x@evil.com")}).status_code == 403
+    assert client.get("/api/alerts", headers={"Cf-Access-Jwt-Assertion": token(key, aud="other")}).status_code == 401
+    assert client.get("/api/alerts", headers={"Cf-Access-Jwt-Assertion": token(key, iss="https://evil")}).status_code == 401
+    assert client.get("/api/alerts", headers={"Cf-Access-Jwt-Assertion": token(key, exp=-10)}).status_code == 401
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    assert client.get("/api/alerts", headers={"Cf-Access-Jwt-Assertion": token(other)}).status_code == 401
+
+
+def test_access_check_fails_closed_when_unconfigured():
+    client, key = make_app(aud="")
+    assert client.get("/api/alerts", headers={"Cf-Access-Jwt-Assertion": token(key)}).status_code == 503
+
+
+def test_access_check_off_locally():
+    client, _ = make_app(require=False)
+    assert client.get("/api/alerts").status_code == 200
+
+
+# ---------- API ----------
+
+def test_scan_and_alert_routes():
+    client, _ = make_app(require=False)
+    STORE.save_scan("2026-12-18", [{"symbol": "TCS", "list": "universe", "reason": "x"},
+                                   {"symbol": "INFY", "list": "opportunity", "reason": "y", "passed": 5}], {"counts": {}})
+    STORE.add_alert("digest", "Evening scan", "body")
+    s = client.get("/api/scan").json()
+    assert s["as_of"] == "2026-12-18" and [r["symbol"] for r in s["rows"]] == ["INFY", "TCS"]
+    assert "pk" not in s["rows"][0]
+    assert client.get("/api/scan", params={"list_": "nope"}).status_code == 400
+    a = client.get("/api/alerts").json()
+    assert a["unread"] >= 1
+    client.post("/api/alerts/read", json={})
+    assert client.get("/api/alerts").json()["unread"] == 0
+    assert "TCS" in client.get("/api/data/status").json()["stocks"]
+
+
+# ---------- scanner lists ----------
+
+def _res(close: float, state="waiting", outcome="open", first_failed="entry", direction="bullish", bias_ok=True):
+    from types import SimpleNamespace as NS
+    from app.scan.scanner import classify  # noqa: F401
+    candles = [bar(date(2026, 12, 1) + timedelta(days=i), 100 + i) for i in range(29)] + [bar(date(2026, 12, 30), close)]
+    stages = [NS(stage="bias", status="pass" if bias_ok else "fail")]
+    st = NS(sweep_index=25, direction=direction, stages=stages, passed=5 if first_failed == "entry" else 3,
+            first_failed=first_failed, blocker="blocked", ote_id=1)
+    o = NS(id=1, zone=[110.0, 115.0], limit_entry=112.0, stop=105.0, t1=130.0, final=150.0, r_final=5.4, state=state, outcome=outcome)
+    return NS(symbol="TEST", htf_trend="bullish", candles=candles, seven_stage=NS(current=st), ote=NS(setups=[o]))
+
+
+def test_scanner_lists():
+    from app.scan.scanner import classify
+    assert classify(_res(112.0))["list"] == "opportunity"  # in the zone after confirmation
+    r = classify(_res(125.0))
+    assert r["list"] == "radar" and r["zone_low"] == 110.0  # above the zone: waiting for the pullback
+    assert classify(_res(125.0, first_failed="trap"))["list"] == "radar"  # bias holds, trap not printed yet
+    assert classify(_res(112.0, first_failed="trap"))["list"] == "universe"  # in zone but no confirmation: not a buy
+    assert classify(_res(120.0, state="entry"))["list"] == "opportunity"  # filled and still open
+    assert classify(_res(104.0))["list"] == "universe"  # below the stop
+    assert classify(_res(112.0, direction="bearish"))["reason"].startswith("Bearish")
+    assert classify(_res(112.0, bias_ok=False))["list"] == "universe"
+    assert classify(_res(112.0, first_failed="risk"))["list"] == "universe"

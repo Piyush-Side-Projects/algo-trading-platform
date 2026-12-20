@@ -9,11 +9,11 @@ The React UI is a static site on **Cloudflare Pages** (free plan), behind **Clou
 | UI (React + Vite) | Cloudflare Pages, `https://algo-trading-ui.pages.dev` | deployed by `.github/workflows/deploy-pages.yml` |
 | Login wall | Cloudflare Access over `algo-trading-ui.pages.dev` and `*.algo-trading-ui.pages.dev` (previews) | set up by the same workflow, before every deploy |
 | `/api/*` | Pages Function -> `API_ORIGIN` | answers 503 "Backend not connected yet" until `API_ORIGIN` is set |
-| FastAPI backend | not hosted yet (see below) | |
+| FastAPI backend | AWS Lambda, see [AWS.md](AWS.md) | deployed by `.github/workflows/deploy-aws.yml` |
 
 **Secrets never go in the repo or the JS bundle.** The UI only ever calls same-origin `/api`. Kite keys
-and tokens will live on the backend server only (its `.env`), never in Cloudflare Pages variables
-that the browser can see, and never in git.
+and tokens will live in AWS SSM Parameter Store only, never in Cloudflare Pages variables that the
+browser can see, and never in git.
 
 ## One-time setup (Cloudflare account owner)
 
@@ -35,16 +35,9 @@ The workflow: puts Access in front of the domain (fails if it can't) -> builds -
 project if missing -> deploys -> **fails if the URL opens without a login**. After that it runs on
 every push to `main`.
 
-## Connecting the backend later
+## The backend
 
-Options, cheapest first:
-
-1. **Cloudflare Tunnel from your own PC** (free). Run `uvicorn` + `cloudflared tunnel` locally; the UI works
-   only while the PC is on. Good for trying things out.
-2. **Small VPS in Mumbai with a static IP + Cloudflare Tunnel** (about $4-6/month). Always on, and Kite
-   requires a registered static IP for API order placement, so this is where the backend ends up anyway.
-3. Cloudflare Workers/Containers: no fixed outbound IP, so it can't place Kite orders; not recommended.
-
-Either way, put the tunnel hostname (e.g. `api.<your-domain>`) behind its own Access app with a
-**service token**, then set in Pages -> Settings -> Variables and secrets (Production):
-`API_ORIGIN=https://api.<your-domain>`, `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` (as secrets).
+The backend runs on AWS Lambda (decided 2026-12-19); setup, costs and data sources are in [AWS.md](AWS.md). The AWS
+deploy workflow sets `API_ORIGIN` to the Lambda function URL and redeploys the UI, and the Pages Function passes the
+viewer's Access login token on, which the Lambda checks on every request. No order is ever placed by the app, so no
+static IP is needed.

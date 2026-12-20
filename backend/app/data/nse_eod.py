@@ -1,0 +1,190 @@
+"""NSE end-of-day bhavcopy (UDiFF format), the free official source for daily candles.
+
+The file for a trading day appears on nsearchives.nseindia.com at about 6 PM IST:
+  BhavCopy_NSE_CM_0_0_0_YYYYMMDD_F_0000.csv.zip
+It holds every cash-market instrument that day, with its ISIN, series and turnover. Only EQ-series rows become
+candles (BE / BZ are trade-to-trade and are excluded from the universe).
+Prices are NOT adjusted for splits / bonuses, so the evening job checks each new bar for a gap that looks like a
+corporate action and refetches the stock's adjusted history from Yahoo when it sees one.
+
+NSE sometimes refuses requests from cloud servers (403). fetch_bhavcopy raises NseError and the job falls back to
+Yahoo's daily bar, flagging the series' source.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import time
+from dataclasses import dataclass
+import urllib.error
+import urllib.request
+import zipfile
+from datetime import date, datetime, timedelta, timezone
+
+from app.core.models import Candle
+
+IST = timezone(timedelta(hours=5, minutes=30))
+URL = "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{d:%Y%m%d}_F_0000.csv.zip"
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+NIFTY200_URL = "https://nsearchives.nseindia.com/content/indices/ind_nifty200list.csv"
+FO_BAN_URL = "https://nsearchives.nseindia.com/archives/fo/sec_ban/fo_secban_{d:%d%m%Y}.csv"
+NSE_HOME = "https://www.nseindia.com/"
+
+
+class NseError(RuntimeError):
+    pass
+
+
+class NotPublished(NseError):
+    """No file for that date (holiday, weekend, or not out yet)."""
+
+
+def day_start(d: date) -> datetime:
+    """Daily candles are stamped at the session open (9:15 IST), matching the rest of the app."""
+    return datetime(d.year, d.month, d.day, 9, 15, tzinfo=IST).astimezone(timezone.utc)
+
+
+@dataclass
+class BhavRow:
+    symbol: str
+    isin: str
+    series: str
+    candle: Candle
+    turnover: float  # rupees traded that day
+
+
+def parse_bhavcopy(raw_csv: str) -> dict[str, BhavRow]:
+    """Symbol -> that day's row, for every equity series (EQ preferred when a stock has two)."""
+    out: dict[str, BhavRow] = {}
+    for row in csv.DictReader(io.StringIO(raw_csv)):
+        row = {k.strip(): (v or "").strip() for k, v in row.items() if k}
+        series = row.get("SctySrs", "")
+        if series not in ("EQ", "BE", "BZ", "SM", "ST"):
+            continue
+        try:
+            d = datetime.strptime(row["TradDt"], "%Y-%m-%d").date()
+            c = Candle(ts=day_start(d), open=float(row["OpnPric"]), high=float(row["HghPric"]), low=float(row["LwPric"]),
+                       close=float(row["ClsPric"]), volume=int(float(row.get("TtlTradgVol") or 0)))
+            turnover = float(row.get("TtlTrfVal") or 0)
+        except (KeyError, ValueError):
+            continue
+        sym = row["TckrSymb"]
+        if sym not in out or series == "EQ":
+            out[sym] = BhavRow(symbol=sym, isin=row.get("ISIN", ""), series=series, candle=c, turnover=turnover)
+    return out
+
+
+def _get(url: str, timeout: float = 30, headers: dict | None = None, opener=None) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*", "Referer": NSE_HOME, **(headers or {})})
+    with (opener.open(req, timeout=timeout) if opener else urllib.request.urlopen(req, timeout=timeout)) as res:
+        return res.read()
+
+
+def parse_index_list(raw_csv: str) -> list[dict]:
+    """NSE index constituents CSV: Company Name, Industry, Symbol, Series, ISIN Code."""
+    out = []
+    for row in csv.DictReader(io.StringIO(raw_csv)):
+        row = {k.strip(): (v or "").strip() for k, v in row.items() if k}
+        if row.get("Symbol") and row.get("ISIN Code"):
+            out.append({"symbol": row["Symbol"], "isin": row["ISIN Code"], "name": row.get("Company Name", ""),
+                        "sector": row.get("Industry", ""), "series": row.get("Series", "")})
+    return out
+
+
+def fetch_index_list(url: str = NIFTY200_URL) -> list[dict]:
+    try:
+        rows = parse_index_list(_get(url).decode("utf-8", "replace"))
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise NseError(f"index list: {e}")
+    if len(rows) < 50:
+        raise NseError(f"index list looks wrong ({len(rows)} rows)")
+    return rows
+
+
+def fetch_fo_ban(d: date) -> set[str]:
+    """Stocks in the F&O ban period that day (NSE archive CSV)."""
+    try:
+        raw = _get(FO_BAN_URL.format(d=d)).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise NotPublished(f"No F&O ban file for {d}")
+        raise NseError(f"F&O ban: {e}")
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise NseError(f"F&O ban: {e}")
+    out = set()
+    for line in raw.splitlines()[1:]:
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) >= 2 and parts[1]:
+            out.add(parts[1])
+    return out
+
+
+def nse_api(path: str) -> object:
+    """www.nseindia.com JSON APIs need the cookies the home page sets. They often refuse cloud servers, so callers
+    treat NseError as "not checked" and say so."""
+    import http.cookiejar
+
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    try:
+        _get(NSE_HOME, timeout=15, opener=opener)
+        return json.loads(_get(NSE_HOME + "api/" + path, timeout=20, headers={"Accept": "application/json"}, opener=opener))
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
+        raise NseError(f"nseindia.com/api/{path}: {e}")
+
+
+def _symbols(payload: object) -> set[str]:
+    rows = payload.get("data", payload) if isinstance(payload, dict) else payload
+    out: set[str] = set()
+    if isinstance(rows, dict):  # some reports nest lists by stage
+        for v in rows.values():
+            out |= _symbols(v)
+    elif isinstance(rows, list):
+        for r in rows:
+            if isinstance(r, dict) and r.get("symbol"):
+                out.add(str(r["symbol"]).strip())
+    return out
+
+
+def fetch_surveillance() -> set[str]:
+    """Stocks under ASM (long + short term) or GSM."""
+    return _symbols(nse_api("reportASM")) | _symbols(nse_api("reportGSM"))
+
+
+def fetch_results_calendar() -> dict[str, str]:
+    """Symbol -> next board meeting / results date (YYYY-MM-DD) from NSE's event calendar."""
+    out: dict[str, str] = {}
+    payload = nse_api("event-calendar")
+    for r in payload if isinstance(payload, list) else []:
+        sym, when, purpose = r.get("symbol"), r.get("date"), (r.get("purpose") or "") + (r.get("bm_desc") or "")
+        if not (sym and when and "result" in purpose.lower()):
+            continue
+        try:
+            d = datetime.strptime(when, "%d-%b-%Y").date().isoformat()
+        except ValueError:
+            continue
+        if sym not in out or d < out[sym]:
+            out[sym] = d
+    return out
+
+
+def fetch_bhavcopy(d: date, retries: int = 2, timeout: float = 30) -> dict[str, BhavRow]:
+    url = URL.format(d=d)
+    last: Exception | None = None
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*", "Referer": "https://www.nseindia.com/"})
+            with urllib.request.urlopen(req, timeout=timeout) as res:
+                data = res.read()
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                name = next(n for n in z.namelist() if n.lower().endswith(".csv"))
+                return parse_bhavcopy(z.read(name).decode("utf-8", "replace"))
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise NotPublished(f"No bhavcopy for {d} (holiday or not published yet)")
+            last = e
+        except (urllib.error.URLError, TimeoutError, zipfile.BadZipFile, StopIteration) as e:
+            last = e
+        time.sleep(2 * (attempt + 1))
+    raise NseError(f"Bhavcopy {d}: {last}")
