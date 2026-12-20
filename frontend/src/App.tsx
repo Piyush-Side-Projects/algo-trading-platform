@@ -1,6 +1,6 @@
 // Trading cockpit: 44px top bar, positions + scanner rail (260px), center workspace, call panel (320px). See DESIGN.md.
 import { useEffect, useState } from "react";
-import { CandlestickChart, NotebookPen, PanelLeftClose, PanelLeftOpen, Settings, Wallet } from "lucide-react";
+import { CandlestickChart, ChartNoAxesCombined, NotebookPen, PanelLeftClose, PanelLeftOpen, Settings, Wallet } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { DeskProvider, useDesk } from "./terminal/desk";
@@ -10,15 +10,17 @@ import ChartWorkspace from "./terminal/ChartWorkspace";
 import TradePanel from "./terminal/TradePanel";
 import KiteView from "./terminal/KiteView";
 import JournalView from "./terminal/JournalView";
+import ReportView from "./terminal/ReportView";
 import CheckInDialog from "./terminal/CheckInDialog";
 import SettingsView from "./settings/SettingsPanel";
 import { loadSettings } from "./settings/store";
 
-type View = "chart" | "kite" | "journal" | "settings";
+type View = "chart" | "kite" | "journal" | "report" | "settings";
 const VIEWS: { key: View; label: string; icon: typeof CandlestickChart }[] = [
   { key: "chart", label: "Chart", icon: CandlestickChart },
-  { key: "kite", label: "Kite account", icon: Wallet },
+  { key: "kite", label: "Portfolio", icon: Wallet },
   { key: "journal", label: "Journal", icon: NotebookPen },
+  { key: "report", label: "Report", icon: ChartNoAxesCombined },
   { key: "settings", label: "Settings", icon: Settings },
 ];
 
@@ -105,7 +107,7 @@ function Cockpit() {
 
         <main className="flex min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1">
-            {view === "chart" ? <ChartWorkspace /> : view === "kite" ? <KiteView /> : view === "journal" ? <JournalView /> : <SettingsView />}
+            {view === "chart" ? <ChartWorkspace /> : view === "kite" ? <KiteView /> : view === "journal" ? <JournalView /> : view === "report" ? <ReportView /> : <SettingsView />}
           </div>
         </main>
 
