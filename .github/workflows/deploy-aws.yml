@@ -64,7 +64,7 @@ jobs:
     needs: check
     if: needs.check.outputs.ok == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash

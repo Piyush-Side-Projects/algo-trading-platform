@@ -9,15 +9,22 @@ payload="${2:-}"
 [ -n "$payload" ] || payload="{}"
 fn="${NAME:-algo-trading}-$job"
 out="$(mktemp)"
-echo "Invoking $fn with $payload (can take up to 15 minutes)"
-meta=$(aws lambda invoke --function-name "$fn" --payload "$payload" --cli-binary-format raw-in-base64-out \
-  --cli-read-timeout 960 --log-type None --query FunctionError --output text "$out")
-body=$(head -c 3500 "$out" | tr '\n' ' ')
-echo "$body"
-if [ "$meta" != "None" ] && [ -n "$meta" ]; then
-  echo "::error title=$fn failed::$body"
-  exit 1
-fi
+# The evening job returns "partial": true when it ran out of time mid-download (first load of ~200 stocks); the next
+# run continues where it stopped, so run it again, up to MAX_RUNS times.
+for run in $(seq 1 "${MAX_RUNS:-3}"); do
+  echo "Run $run: invoking $fn with $payload (can take up to 15 minutes)"
+  meta=$(aws lambda invoke --function-name "$fn" --payload "$payload" --cli-binary-format raw-in-base64-out \
+    --cli-read-timeout 960 --log-type None --query FunctionError --output text "$out")
+  body=$(head -c 3500 "$out" | tr '\n' ' ')
+  echo "$body"
+  if [ "$meta" != "None" ] && [ -n "$meta" ]; then
+    echo "::error title=$fn failed::$body"
+    exit 1
+  fi
+  partial=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1])).get("partial", False)).lower())' "$out" 2>/dev/null || echo false)
+  [ "$partial" = "true" ] || break
+  payload="{}"  # the universe refresh is already due/forced; later runs only continue the downloads
+done
 echo "::notice title=$fn result::$body"
 {
   echo "### $fn"
