@@ -1,5 +1,6 @@
 // Center workspace: full-height Lightweight Charts canvas with toggleable SMC overlays.
 import { useMemo, useState } from "react";
+import { Loader2 } from "lucide-react";
 import StructureChart, { type Layers } from "../components/StructureChart";
 import { NO_LAYERS } from "./layers";
 import { useTheme } from "../theme";
@@ -44,7 +45,7 @@ function layersFor(on: Set<Overlay>): Layers {
 const trendTone = (t: Trend | null | undefined) => (t === "bullish" ? "text-bull" : t === "bearish" ? "text-bear" : "text-fg-2");
 
 export default function ChartWorkspace() {
-  const { analysis: data, analysisError, symbol, interval, setInterval, offline } = useDesk();
+  const { analysis: data, analysisError, analysisLoading, symbol, interval, setInterval, offline, scanning } = useDesk();
   const [theme] = useTheme();
   const [on, setOn] = useState<Set<Overlay>>(() => new Set(DEFAULT_ON));
   const [hover, setHover] = useState<number | null>(null);
@@ -58,7 +59,7 @@ export default function ChartWorkspace() {
   const chg = c && prev ? ((c.close - prev.close) / prev.close) * 100 : null;
   const pd = data?.premium_discount.current;
   const fmt = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const stale = data && (data.symbol !== symbol || data.interval !== interval);
+  const stale = !!data && (analysisLoading || data.symbol !== symbol || data.interval !== interval);
 
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label="Chart">
@@ -72,7 +73,7 @@ export default function ChartWorkspace() {
             ))}
             {chg !== null && <dd className={chg >= 0 ? "text-bull" : "text-bear"}>{chg >= 0 ? "+" : ""}{chg.toFixed(2)}%</dd>}
           </dl>
-        ) : <span className="text-[12px] text-fg-3">{offline ? "" : analysisError || "Loading chart…"}</span>}
+        ) : <span className="text-[12px] text-fg-3">{offline ? "" : analysisError || (symbol || scanning ? "Loading chart…" : "")}</span>}
         {data && (
           <div className="ml-auto flex items-center gap-3 text-[11px]">
             <span><span className="label mr-1 text-[10px]">Ext</span><span className={trendTone(data.external.trend)}>{data.external.trend}</span></span>
@@ -110,6 +111,11 @@ export default function ChartWorkspace() {
           <div className="absolute inset-0">
             <StructureChart key={theme} data={data} layers={layers} selected={pinned} onHover={setHover}
               onSelect={(x) => setPinned((p) => (p === x ? null : x))} height="100%" initialBars={interval === "1w" ? 120 : 160} />
+          </div>
+        )}
+        {(analysisLoading || (!data && !analysisError && !offline && (!!symbol || scanning))) && (
+          <div role="status" aria-label="Loading chart" className="absolute inset-0 flex items-center justify-center">
+            <Loader2 size={20} strokeWidth={1.5} className="animate-spin text-fg-3" />
           </div>
         )}
       </div>

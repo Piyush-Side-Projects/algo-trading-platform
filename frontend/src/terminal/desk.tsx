@@ -33,8 +33,11 @@ interface Desk {
   setInterval: (i: string) => void;
   analysis: AnalysisResult | null;
   analysisError: string;
+  analysisLoading: boolean;
   scanner: ScanRow[];
-  scanning: boolean;
+  scanning: boolean; // the scan (stored or local) is still loading
+  scanError: string; // the stored scan could not be read; no fallback rows are shown
+  retryScan: () => void;
   gate: GateRisk | null;
   tilt: TiltInfo | null;
   guard: GuardStatus | null;
@@ -63,6 +66,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [interval, setInterval] = useState<string>("1d");
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [analysisError, setAnalysisError] = useState("");
+  const [analysisLoading, setAnalysisLoading] = useState(false);
   const [scanner, setScanner] = useState<ScanRow[]>([]);
   const [scanning, setScanning] = useState(false);
   const [gate, setGate] = useState<GateRisk | null>(null);
@@ -78,7 +82,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     // Only a failed health check means the backend is unreachable; an empty or failing watchlist just leaves the
     // scanner and symbol list empty.
     api.health().then((h) => { setHealth(h); setOffline(false); }).catch(() => setOffline(true));
-    api.watchlist().then((q) => { setQuotes(q); setSymbol((s) => s || q[0]?.symbol || ""); }).catch(() => setQuotes([]));
+    api.watchlist().then(setQuotes).catch(() => setQuotes([]));
     api.analysisParams().then(setSpecs).catch(() => {});
   }, []);
 
@@ -116,24 +120,40 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!symbol || !body) return;
     let live = true;
+    setAnalysisLoading(true);
     api.analysis({ ...body, symbol, interval, bars: BARS[interval] ?? 250, htf: "auto" })
       .then((d) => { if (live) { setAnalysis(d); setAnalysisError(""); } })
-      .catch((e) => live && setAnalysisError(e.message));
+      .catch((e) => live && setAnalysisError(e.message))
+      .finally(() => live && setAnalysisLoading(false));
     return () => { live = false; };
   }, [symbol, interval, body]);
 
-  // Scanner: the evening job's stored scan of the whole universe (Nifty 200 on AWS). Without one (local runs), one
-  // Daily analysis per watched symbol, sorted into Opportunity / Radar / Universe.
+  // Scanner: the evening job's stored scan of the whole universe (on AWS). Only when the backend has no stored scan
+  // at all (local runs) is the watchlist analysed here instead. While the scan loads, or if it can't be read, the
+  // rail shows a loader or an error, never the watchlist, so nothing appears and then changes under you.
   const [stored, setStored] = useState<ScanRow[] | null>(null);
+  const [scanError, setScanError] = useState("");
+  const [scanTry, setScanTry] = useState(0);
+  const [local, setLocal] = useState(false); // backend has never stored a scan (local run)
+  const retryScan = useCallback(() => setScanTry((n) => n + 1), []);
   useEffect(() => {
+    let live = true;
+    setScanError("");
+    setStored(null);
     api.scan().then((s) => {
+      if (!live) return;
       const rows = s.rows.map(fromStored);
-      setStored(rows.length ? rows : []);
+      setLocal(!s.as_of && !rows.length);
+      setStored(rows);
       if (rows.length) setSymbol((cur) => cur || (rows.find((r) => r.list !== "universe") ?? rows[0]).symbol);
-    }).catch(() => setStored([]));
-  }, []);
+    }).catch((e) => live && setScanError(e.message || "Scan unavailable"));
+    return () => { live = false; };
+  }, [scanTry]);
   useEffect(() => {
-    if (stored === null || stored.length || !quotes.length || !body) return;
+    if (local && quotes.length) setSymbol((s) => s || quotes[0].symbol);
+  }, [local, quotes]);
+  useEffect(() => {
+    if (!local || !quotes.length || !body) return;
     let live = true;
     setScanning(true);
     Promise.all(quotes.map((q) => api.analysis({ ...body, symbol: q.symbol, interval: SCAN_INTERVAL, bars: BARS[SCAN_INTERVAL], htf: "auto" })
@@ -141,7 +161,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       .then((rows) => { if (live) setScanner(rows.filter((r): r is ScanRow => r !== null)); })
       .finally(() => live && setScanning(false));
     return () => { live = false; };
-  }, [stored, quotes, body]);
+  }, [local, quotes, body]);
   // Stored rows carry the list and reason; the selected stock's stages come from its Daily analysis.
   useEffect(() => {
     if (!stored?.length) return;
@@ -155,7 +175,8 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   }, [stored, symbol, body]);
 
   const value: Desk = {
-    health, offline, quotes, symbol, setSymbol, interval, setInterval, analysis, analysisError, scanner, scanning,
+    health, offline, quotes, symbol, setSymbol, interval, setInterval, analysis, analysisError, analysisLoading, scanner,
+    scanning: scanning || (stored === null && !scanError && !offline), scanError, retryScan,
     gate, tilt, guard, funds, model, kite, calls, checkIns, answerCheckIn, refreshAccount,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
