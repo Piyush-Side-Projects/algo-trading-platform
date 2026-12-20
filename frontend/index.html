@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><path d=%22M1 13l4-5 3 3 6-8%22 stroke=%22%233b82f6%22 stroke-width=%222%22 fill=%22none%22/></svg>" />
-    <title>Algo Trading Platform</title>
+    <link rel="icon" type="image/svg+xml" href="/sutra.svg" />
+    <title>Sutra</title>
     <!-- Installable app (Home Screen on iPhone / iPad, install on Android / desktop). use-credentials: the site sits
          behind Cloudflare Access, so the manifest request must carry the login cookie. -->
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
@@ -12,14 +12,41 @@
     <meta name="theme-color" content="#F8F9FB" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="Trading calls" />
+    <meta name="apple-mobile-web-app-title" content="Sutra" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <script>
       // Theme before first paint: light unless dark was chosen in this browser.
       document.documentElement.dataset.theme = localStorage.getItem("theme") === "dark" ? "dark" : "light";
     </script>
+    <style>
+      /* Start-up loader: the Sutra thread draws itself and the knot lands, until the app has mounted. */
+      #boot { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: #ECEEF2; transition: opacity .25s ease; }
+      [data-theme="dark"] #boot { background: #0B0D11; }
+      #boot.done { opacity: 0; pointer-events: none; }
+      #boot .wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+      #boot .tile { fill: #161A22; } #boot .thread { stroke: #F8F9FB; }
+      [data-theme="dark"] #boot .tile { fill: #E6E9EF; } [data-theme="dark"] #boot .thread { stroke: #12151C; }
+      #boot .thread { stroke-dasharray: 64; stroke-dashoffset: 64; animation: sutra-draw 1.4s cubic-bezier(.65,0,.35,1) infinite; }
+      #boot .knot { fill: #3B82F6; opacity: 0; animation: sutra-knot 1.4s ease infinite; }
+      #boot .name { font: 600 15px/1 "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif; letter-spacing: .02em; color: #4B5366; }
+      [data-theme="dark"] #boot .name { color: #8B92A5; }
+      @keyframes sutra-draw { 0% { stroke-dashoffset: -64; } 55%, 80% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 0; } }
+      @keyframes sutra-knot { 0%, 50% { opacity: 0; } 60%, 85% { opacity: 1; } 100% { opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) { #boot .thread { animation: none; stroke-dashoffset: 0; } #boot .knot { animation: none; opacity: 1; } }
+    </style>
   </head>
   <body>
+    <div id="boot" role="status" aria-label="Loading Sutra">
+      <div class="wrap">
+        <svg width="56" height="56" viewBox="0 0 32 32" aria-hidden="true">
+          <clipPath id="boot-clip"><rect width="32" height="32" rx="7" /></clipPath>
+          <rect class="tile" width="32" height="32" rx="7" />
+          <path class="thread" clip-path="url(#boot-clip)" d="M21.5 9.6c-1.4-1.3-3.3-2-5.4-2-3.1 0-5.3 1.6-5.3 4 0 5.3 10.8 3.3 10.8 8.9 0 2.6-2.4 4.4-5.6 4.4c-3.2 0-5.2-1.4-8-1.4S3 24.9 0 24.9" fill="none" stroke-width="2.4" stroke-linecap="round" pathLength="64" />
+          <circle class="knot" cx="21.5" cy="9.6" r="2" />
+        </svg>
+        <span class="name">Sutra</span>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

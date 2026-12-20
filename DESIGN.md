@@ -1,4 +1,4 @@
-# UI Design System — Algo Trading Platform
+# UI Design System — Sutra
 
 Read this before creating or editing any UI. It is the source of truth for the frontend in `frontend/`.
 
@@ -9,6 +9,9 @@ Dense, calm, high-contrast, data-first. Zero decorative fluff.
 The app exists so Piyush does not have to watch it: the scanner finds setups and gives the call, he places the trade by hand on Zerodha Kite, and everything after entry is managed from the chart and shown as calls. When he does open it, the screen answers three questions in order: what do my open positions need and what is ready (left rail), what does the chart say (center), and may I trade it (right panel and its gate verdict). There is no teaching material, demo trading or order entry in the app.
 
 Signature element: the **gate verdict bar** at the foot of the right panel. One solid line that is either green (`Gate clear`) or red (`Blocked: <the exact rule>`). Everything else stays quiet so this reads first.
+
+## Brand
+The app is **Sutra** (a thread; also a short rule). The mark is one thread that enters from the left edge of a 7/32-radius tile, turns into an S and ends in a knot in the CTA blue: the call at the end of the analysis. Tile = text-primary colour, thread = panel colour, so it inverts with the theme (`frontend/src/brand/SutraMark.tsx`). It sits at the far left of the top bar with the word "Sutra" (IBM Plex Sans 600, 15px). Favicon `public/sutra.svg`; Home Screen / PWA icons in `public/icons/` are the same mark. Start-up loader (inline in `index.html`, so it shows before the JS loads): the thread draws itself from the tail to the knot, then the knot lands, on a 1.4s loop; static under reduced motion; held at least 0.7s so it never flashes.
 
 ## Hard Bans (Never Use)
 - No purple/indigo/cyan "AI" gradients or glowing drop shadows
