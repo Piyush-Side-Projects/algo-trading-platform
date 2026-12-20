@@ -42,7 +42,7 @@ variable "universe" {
 variable "universe_index" {
   description = "NSE index whose members the evening job filters: nifty200 or nifty500."
   type        = string
-  default     = "nifty200"
+  default     = "nifty500"
   validation {
     condition     = contains(["nifty200", "nifty500"], var.universe_index)
     error_message = "universe_index must be nifty200 or nifty500."

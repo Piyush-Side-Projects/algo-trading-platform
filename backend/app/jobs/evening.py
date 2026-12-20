@@ -222,7 +222,9 @@ class EveningJob:
         need_index = len(self.candles.load(NIFTY, "1d")) < HISTORY_TARGET
         if not short and not need_index:
             return
-        done = set((self.store.get("BHAV#INGESTED", "STATE") or {}).get("days", []))
+        ingested = self.store.get("BHAV#INGESTED", "STATE") or {}
+        # days already read count only for the stocks they were read for: new stocks (a wider index) start over
+        done = set(ingested.get("days", [])) if set(short) <= set(ingested.get("symbols", [])) else set()
         days = [d for d in (self.today - timedelta(days=i) for i in range(1, HISTORY_DAYS))
                 if d.weekday() < 5 and d.isoformat() not in done]
         if not days:
@@ -271,7 +273,9 @@ class EveningJob:
             cut = _after_last_split(series)
             if cut is not series:
                 self.candles.save(isin, "1d", cut, replace=True)
-        self.store.put({"pk": "BHAV#INGESTED", "sk": "STATE", "days": sorted(done | set(ok_days))[-HISTORY_DAYS:]})
+        syms = set(short) | (set(ingested.get("symbols", [])) if done else set())
+        self.store.put({"pk": "BHAV#INGESTED", "sk": "STATE", "days": sorted(done | set(ok_days))[-HISTORY_DAYS:],
+                        "symbols": sorted(syms)})
 
     def _universe_trustworthy(self, state: dict, cands: list[dict]) -> bool:
         """False when most stocks failed the history rule: that's missing data, not short-listed stocks."""

@@ -10,7 +10,7 @@ name: Deploy backend to AWS
 #   KITE_API_KEY, KITE_API_SECRET               optional: copied to SSM /algo-trading/kite/* on every run
 #   TELEGRAM_BOT_TOKEN                          optional: copied to SSM /algo-trading/telegram/bot_token
 #   BUDGET_EMAIL                                optional: budget alarm email (default: first of ACCESS_ALLOWED_EMAILS)
-# Optional repository variable UNIVERSE_INDEX: nifty200 (default) or nifty500.
+# Optional repository variable UNIVERSE_INDEX: nifty500 (default, chosen by Piyush 2026-12-20) or nifty200.
 # Reused from the UI deploy: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, ACCESS_ALLOWED_EMAILS.
 # Until AWS credentials exist the deploy job is skipped (not failed), so CI stays green.
 on:
@@ -157,7 +157,7 @@ jobs:
           TF_VAR_access_emails: ${{ secrets.ACCESS_ALLOWED_EMAILS }}
           BUDGET_EMAIL: ${{ secrets.BUDGET_EMAIL }}
           TEAM: ${{ vars.ACCESS_TEAM_DOMAIN || 'piyush-trading.cloudflareaccess.com' }}
-          TF_VAR_universe_index: ${{ vars.UNIVERSE_INDEX || 'nifty200' }}
+          TF_VAR_universe_index: ${{ vars.UNIVERSE_INDEX || 'nifty500' }}
         run: |
           email="${BUDGET_EMAIL:-${TF_VAR_access_emails%%,*}}"
           export TF_VAR_budget_email="$(echo "$email" | xargs)"
@@ -210,12 +210,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run deploy-pages.yml --ref main -f ref=main
 
-      - name: First data load (only while no scan with stocks exists yet)
+      - name: First data load (while no scan with stocks exists, or the universe index changed)
         run: |
-          read -r as_of members < <(aws dynamodb get-item --table-name "$NAME-state" \
-            --key '{"pk":{"S":"SCAN#LATEST"},"sk":{"S":"STATE"}}' --query '[Item.as_of.S, Item.members.N]' --output text)
-          if [ -n "$as_of" ] && [ "$as_of" != "None" ] && [ "${members:-0}" != "0" ] && [ "$members" != "None" ]; then
-            echo "Latest scan is from $as_of with $members stocks; the schedule keeps it fresh."
+          read -r as_of members index < <(aws dynamodb get-item --table-name "$NAME-state" \
+            --key '{"pk":{"S":"SCAN#LATEST"},"sk":{"S":"STATE"}}' \
+            --query '[Item.as_of.S, Item.members.N, Item.universe_index.S]' --output text)
+          want="${{ vars.UNIVERSE_INDEX || 'nifty500' }}"
+          if [ -n "$as_of" ] && [ "$as_of" != "None" ] && [ "${members:-0}" != "0" ] && [ "$members" != "None" ] \
+             && [ "$index" = "$want" ]; then
+            echo "Latest scan is from $as_of with $members stocks ($index); the schedule keeps it fresh."
             exit 0
           fi
           infra/run-job.sh evening '{"refresh_universe": true}'
