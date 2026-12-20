@@ -1,12 +1,12 @@
-// Settings, opened from the gear in the top bar: appearance, where alerts reach you and which ones, risk limits,
+// Settings tab beside Journal: appearance, where alerts reach you and which ones, risk limits,
 // and the Kite connection. Everything is saved on the server, so the phone and the desktop share it.
-import { useEffect, useRef, useState } from "react";
-import { LogIn, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { LogIn } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { disablePush, enablePush, pushState, type PushState } from "../notify/push";
 import { useDesk } from "../terminal/desk";
-import { loadSettings, saveSettings, useSettings, type AlertTypes } from "./store";
+import { saveSettings, useSettings, type AlertTypes } from "./store";
 
 const ALERTS: { key: keyof AlertTypes; label: string; hint: string }[] = [
   { key: "entries", label: "Entry calls", hint: "A stock reaches its buy zone" },
@@ -27,42 +27,12 @@ const RISK: { key: string; label: string; unit: string; step: number }[] = [
 
 interface Telegram { linked: boolean; name?: string | null; error?: string }
 
-export default function SettingsPanel() {
-  const ref = useRef<HTMLDialogElement>(null);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    const on = () => setOpen(true);
-    window.addEventListener("open-settings", on);
-    loadSettings();
-    return () => window.removeEventListener("open-settings", on);
-  }, []);
-  useEffect(() => {
-    const d = ref.current;
-    if (!d) return;
-    if (open && !d.open) d.showModal();
-    if (!open && d.open) d.close();
-  }, [open]);
-  return (
-    <dialog ref={ref} aria-labelledby="settings-title" onClose={() => setOpen(false)}
-      onClick={(e) => { if (e.target === ref.current) setOpen(false); }}
-      className="m-0 ml-auto h-full max-h-none w-[min(420px,100vw)] border-l border-hairline bg-panel p-0 text-fg backdrop:bg-canvas/60">
-      {open && <Body onClose={() => setOpen(false)} />}
-    </dialog>
-  );
-}
-
-function Body({ onClose }: { onClose: () => void }) {
+export default function SettingsView() {
   const s = useSettings();
-  const { offline } = useDesk();
   return (
-    <div className="flex h-full flex-col">
-      <header className="flex h-11 shrink-0 items-center justify-between border-b border-hairline px-4">
-        <h2 id="settings-title" className="text-[14px] font-semibold">Settings</h2>
-        <button type="button" onClick={onClose} aria-label="Close settings"
-          className="grid size-7 place-items-center rounded-sm text-fg-2 transition-colors hover:bg-elevated hover:text-fg"><X size={15} strokeWidth={1.5} /></button>
-      </header>
-      <div className="min-h-0 flex-1 overflow-auto">
-        {offline && <p className="border-b border-hairline bg-bear-tint px-4 py-2 text-[12px] text-bear">Backend not connected: changes stay on this device.</p>}
+    <section aria-labelledby="settings-title" className="h-full overflow-auto">
+      <div className="mx-auto max-w-[640px] pb-8">
+        <h2 id="settings-title" className="sr-only">Settings</h2>
         <Section title="Appearance">
           <Line label="Theme">
             <Segmented value={s?.theme ?? (document.documentElement.dataset.theme === "dark" ? "dark" : "light")}
@@ -83,7 +53,7 @@ function Body({ onClose }: { onClose: () => void }) {
         <Risk />
         <Kite />
       </div>
-    </div>
+    </section>
   );
 }
 

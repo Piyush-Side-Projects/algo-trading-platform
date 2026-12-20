@@ -1,6 +1,6 @@
 // Trading cockpit: 44px top bar, positions + scanner rail (260px), center workspace, call panel (320px). See DESIGN.md.
 import { useEffect, useState } from "react";
-import { CandlestickChart, NotebookPen, PanelLeftClose, PanelLeftOpen, Wallet } from "lucide-react";
+import { CandlestickChart, NotebookPen, PanelLeftClose, PanelLeftOpen, Settings, Wallet } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { DeskProvider, useDesk } from "./terminal/desk";
@@ -11,13 +11,15 @@ import TradePanel from "./terminal/TradePanel";
 import KiteView from "./terminal/KiteView";
 import JournalView from "./terminal/JournalView";
 import CheckInDialog from "./terminal/CheckInDialog";
-import SettingsPanel from "./settings/SettingsPanel";
+import SettingsView from "./settings/SettingsPanel";
+import { loadSettings } from "./settings/store";
 
-type View = "chart" | "kite" | "journal";
+type View = "chart" | "kite" | "journal" | "settings";
 const VIEWS: { key: View; label: string; icon: typeof CandlestickChart }[] = [
   { key: "chart", label: "Chart", icon: CandlestickChart },
   { key: "kite", label: "Kite account", icon: Wallet },
   { key: "journal", label: "Journal", icon: NotebookPen },
+  { key: "settings", label: "Settings", icon: Settings },
 ];
 
 // Breakpoints match DESIGN.md: right panel becomes a drawer below 1280px, the scanner below 900px.
@@ -59,6 +61,13 @@ function Cockpit() {
   // Gate, tilt, positions and calls: refresh whenever the view changes.
   useEffect(() => { refreshAccount(); }, [view, refreshAccount]);
   useEffect(() => { if (!mid) setLeftOpenState(false); }, [mid]);
+  // Server settings (theme, hidden amounts) load once; the bell's "Notification settings" link opens the tab.
+  useEffect(() => {
+    loadSettings();
+    const on = () => setView("settings");
+    window.addEventListener("open-settings", on);
+    return () => window.removeEventListener("open-settings", on);
+  }, []);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setRightDrawer(false); if (!leftDocked) setLeftOpenState(false); } };
     window.addEventListener("keydown", esc);
@@ -96,7 +105,7 @@ function Cockpit() {
 
         <main className="flex min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1">
-            {view === "chart" ? <ChartWorkspace /> : view === "kite" ? <KiteView /> : <JournalView />}
+            {view === "chart" ? <ChartWorkspace /> : view === "kite" ? <KiteView /> : view === "journal" ? <JournalView /> : <SettingsView />}
           </div>
         </main>
 
@@ -112,7 +121,6 @@ function Cockpit() {
         )}
       </div>
       <CheckInDialog />
-      <SettingsPanel />
     </div>
   );
 }

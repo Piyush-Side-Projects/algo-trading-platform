@@ -63,6 +63,7 @@ export default function ChartWorkspace() {
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label="Chart">
       <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-hairline px-3 py-1">
+        {symbol && <span className="text-[12px] font-semibold text-fg">{symbol}</span>}
         {c ? (
           <dl className="num flex flex-wrap items-baseline gap-x-3 text-[11px]">
             <dt className="sr-only">Date</dt><dd className="text-fg-2">{new Date(c.ts).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "2-digit" })}</dd>
@@ -71,7 +72,7 @@ export default function ChartWorkspace() {
             ))}
             {chg !== null && <dd className={chg >= 0 ? "text-bull" : "text-bear"}>{chg >= 0 ? "+" : ""}{chg.toFixed(2)}%</dd>}
           </dl>
-        ) : <span className="text-[12px] text-fg-3">{offline ? "Backend not connected" : analysisError || "Loading chart…"}</span>}
+        ) : <span className="text-[12px] text-fg-3">{offline ? "" : analysisError || "Loading chart…"}</span>}
         {data && (
           <div className="ml-auto flex items-center gap-3 text-[11px]">
             <span><span className="label mr-1 text-[10px]">Ext</span><span className={trendTone(data.external.trend)}>{data.external.trend}</span></span>
