@@ -223,7 +223,7 @@ def _to_dynamo(v: Any) -> Any:
 
 
 class DynamoStore(Store):
-    """The single DynamoDB table named by ALGO_STATE_TABLE (set by infra/template.yaml)."""
+    """The single DynamoDB table named by ALGO_STATE_TABLE (set by infra/terraform)."""
 
     def __init__(self, table: str | None = None, region: str | None = None) -> None:
         import boto3  # ships with the Lambda runtime

@@ -1,21 +1,25 @@
 name: Deploy backend to AWS
 
-# Deploys infra/template.yaml (Lambda API + evening scan + DynamoDB) to ap-south-1 on every push to main that touches
-# the backend or infra, and points the UI's /api proxy at the new Lambda function URL.
+# Applies infra/terraform (Lambda API + scheduled jobs + DynamoDB + S3 + budget alarm) to ap-south-1 on every push to
+# main that touches the backend or infra, then points the UI's /api proxy at the Lambda function URL. Fully automatic:
+# the Terraform state bucket is created on the first run, and Kite / Telegram secrets are copied into SSM.
 #
-# No AWS keys are stored in GitHub: the job logs in with GitHub's OIDC token and assumes a role that only this
-# repo's main branch may use (created once by hand from infra/bootstrap.yaml, see docs/AWS.md).
-#
-# Repository variables (Settings > Secrets and variables > Actions > Variables; not secret):
-#   AWS_DEPLOY_ROLE_ARN    output DeployRoleArn of the bootstrap stack
-#   AWS_ARTIFACTS_BUCKET   output ArtifactsBucketName of the bootstrap stack
-#   ACCESS_TEAM_DOMAIN     optional, defaults to piyush-trading.cloudflareaccess.com
-# Existing secrets reused: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, ACCESS_ALLOWED_EMAILS.
-# Until the variables exist the job is skipped (not failed), so CI stays green.
+# GitHub secrets (Settings > Secrets and variables > Actions > Secrets):
+#   AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY   keys of an IAM user that may create these resources, or instead
+#   AWS_ROLE_ARN                                the github_deploy_role_arn output (OIDC, no stored keys; preferred)
+#   KITE_API_KEY, KITE_API_SECRET               optional: copied to SSM /algo-trading/kite/* on every run
+#   TELEGRAM_BOT_TOKEN                          optional: copied to SSM /algo-trading/telegram/bot_token
+#   BUDGET_EMAIL                                optional: budget alarm email (default: first of ACCESS_ALLOWED_EMAILS)
+# Reused from the UI deploy: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, ACCESS_ALLOWED_EMAILS.
+# Until AWS credentials exist the deploy job is skipped (not failed), so CI stays green.
 on:
   push:
     branches: [main]
-    paths: ["backend/**", "infra/**", "scripts/cloudflare/api-wiring.mjs", ".github/workflows/deploy-aws.yml"]
+    paths:
+      - "backend/**"
+      - "infra/**"
+      - "scripts/cloudflare/api-wiring.mjs"
+      - ".github/workflows/deploy-aws.yml"
   workflow_dispatch:
 
 concurrency:
@@ -24,110 +28,198 @@ concurrency:
 
 permissions:
   contents: read
-  id-token: write   # GitHub OIDC token for the AWS role
+  id-token: write   # GitHub OIDC token, used when AWS_ROLE_ARN is set
   actions: write    # re-run the Pages deploy when API_ORIGIN changes
 
 env:
   AWS_REGION: ap-south-1
-  STACK: algo-trading
+  NAME: algo-trading
+  TF_IN_AUTOMATION: "1"
+  TF_INPUT: "0"
 
 jobs:
-  deploy:
-    name: Build and deploy (SAM)
+  check:
+    name: Check AWS setup
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    outputs:
+      ok: ${{ steps.setup.outputs.ok }}
     steps:
-      - name: Check setup
-        id: setup
+      - id: setup
         env:
-          ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          BUCKET: ${{ vars.AWS_ARTIFACTS_BUCKET }}
+          ROLE: ${{ secrets.AWS_ROLE_ARN }}
+          KEY: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          SECRET: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           EMAILS: ${{ secrets.ACCESS_ALLOWED_EMAILS }}
         run: |
-          if [ -n "$ROLE" ] && [ -n "$BUCKET" ] && [ -n "$CF" ] && [ -n "$EMAILS" ]; then
+          if { [ -n "$ROLE" ] || { [ -n "$KEY" ] && [ -n "$SECRET" ]; }; } && [ -n "$CF" ] && [ -n "$EMAILS" ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::AWS not set up yet (AWS_DEPLOY_ROLE_ARN / AWS_ARTIFACTS_BUCKET variables); skipping. See docs/AWS.md."
+            echo "::notice::AWS not set up yet (add AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY secrets); skipping. See docs/AWS.md."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           fi
 
+  deploy:
+    name: Terraform apply
+    needs: check
+    if: needs.check.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      HAS_ROLE: ${{ secrets.AWS_ROLE_ARN != '' }}
+    steps:
       - uses: actions/checkout@v4
-        if: steps.setup.outputs.ok == 'true'
 
       - uses: actions/setup-python@v5
-        if: steps.setup.outputs.ok == 'true'
         with:
           python-version: "3.13"
 
-      - uses: aws-actions/setup-sam@v2
-        if: steps.setup.outputs.ok == 'true'
+      - uses: hashicorp/setup-terraform@v3
         with:
-          use-installer: true
+          terraform_version: 1.17.3
+          terraform_wrapper: false
 
-      - uses: aws-actions/configure-aws-credentials@v4
-        if: steps.setup.outputs.ok == 'true'
+      - name: AWS login (OIDC role)
+        if: env.HAS_ROLE == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
+      - name: AWS login (access keys)
+        if: env.HAS_ROLE != 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform state bucket (created on the first run)
+        id: state
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          bucket="$NAME-tfstate-$account"
+          echo "bucket=$bucket" >> "$GITHUB_OUTPUT"
+          if aws s3api head-bucket --bucket "$bucket" 2>/dev/null; then
+            echo "State bucket $bucket exists."
+            exit 0
+          fi
+          echo "Creating state bucket $bucket"
+          aws s3api create-bucket --bucket "$bucket" --region "$AWS_REGION" \
+            --create-bucket-configuration LocationConstraint="$AWS_REGION"
+          aws s3api put-public-access-block --bucket "$bucket" --public-access-block-configuration \
+            BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+          aws s3api put-bucket-versioning --bucket "$bucket" --versioning-configuration Status=Enabled
+          aws s3api put-bucket-encryption --bucket "$bucket" --server-side-encryption-configuration \
+            '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+
+      - name: Copy Kite and Telegram secrets into SSM
+        env:
+          KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
+          KITE_API_SECRET: ${{ secrets.KITE_API_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          put() {  # name, value; only when the GitHub secret is set and the value changed
+            [ -n "$2" ] || { echo "$1: no GitHub secret, left as is"; return 0; }
+            current=$(aws ssm get-parameter --name "/$NAME/$1" --with-decryption --query Parameter.Value --output text 2>/dev/null || true)
+            if [ "$current" = "$2" ]; then echo "$1: unchanged"; return 0; fi
+            aws ssm put-parameter --name "/$NAME/$1" --type SecureString --overwrite --value "$2" > /dev/null
+            echo "$1: written"
+          }
+          put kite/api_key "$KITE_API_KEY"
+          put kite/api_secret "$KITE_API_SECRET"
+          put telegram/bot_token "$TELEGRAM_BOT_TOKEN"
+
       - name: Look up the Access app audience
-        if: steps.setup.outputs.ok == 'true'
         id: aud
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: echo "aud=$(node scripts/cloudflare/api-wiring.mjs aud)" >> "$GITHUB_OUTPUT"
+
+      - name: Build the Lambda package
+        run: infra/build-lambda.sh
+
+      - name: Terraform init
+        working-directory: infra/terraform
         run: |
-          aud=$(node scripts/cloudflare/api-wiring.mjs aud)
-          echo "aud=$aud" >> "$GITHUB_OUTPUT"
+          terraform init -backend-config="bucket=${{ steps.state.outputs.bucket }}" \
+            -backend-config="key=$NAME/terraform.tfstate" -backend-config="region=$AWS_REGION"
 
-      - name: Build
-        if: steps.setup.outputs.ok == 'true'
-        run: sam build --template-file infra/template.yaml
-
-      - name: Deploy
-        if: steps.setup.outputs.ok == 'true'
+      - name: Terraform apply
+        working-directory: infra/terraform
         env:
-          BUCKET: ${{ vars.AWS_ARTIFACTS_BUCKET }}
-          AUD: ${{ steps.aud.outputs.aud }}
-          EMAILS: ${{ secrets.ACCESS_ALLOWED_EMAILS }}
+          TF_VAR_access_aud: ${{ steps.aud.outputs.aud }}
+          TF_VAR_access_emails: ${{ secrets.ACCESS_ALLOWED_EMAILS }}
+          BUDGET_EMAIL: ${{ secrets.BUDGET_EMAIL }}
           TEAM: ${{ vars.ACCESS_TEAM_DOMAIN || 'piyush-trading.cloudflareaccess.com' }}
         run: |
-          sam deploy --stack-name "$STACK" --region "$AWS_REGION" --s3-bucket "$BUCKET" --s3-prefix "$STACK" \
-            --capabilities CAPABILITY_IAM --no-confirm-changeset --no-fail-on-empty-changeset \
-            --parameter-overrides "AccessAud=$AUD" "AccessEmails=$EMAILS" "AccessTeamDomain=$TEAM"
+          email="${BUDGET_EMAIL:-${TF_VAR_access_emails%%,*}}"
+          export TF_VAR_budget_email="$(echo "$email" | xargs)"
+          export TF_VAR_access_team_domain="$TEAM"
+          # The GitHub OIDC provider exists once per account: create it only if this state doesn't own it and
+          # the account doesn't have one yet.
+          oidc=true
+          if ! terraform state list 2>/dev/null | grep -q 'aws_iam_openid_connect_provider.github'; then
+            if aws iam list-open-id-connect-providers --query 'OpenIDConnectProviderList[].Arn' --output text \
+                 | grep -q 'token.actions.githubusercontent.com'; then
+              oidc=false
+            fi
+          fi
+          terraform apply -auto-approve -var="create_github_oidc_provider=$oidc" -var="lambda_zip=$GITHUB_WORKSPACE/build/lambda.zip"
+
+      - name: Read outputs
+        id: out
+        working-directory: infra/terraform
+        run: |
+          url=$(terraform output -raw api_url)
+          echo "url=${url%/}" >> "$GITHUB_OUTPUT"
+          echo "evening=$(terraform output -raw evening_function)" >> "$GITHUB_OUTPUT"
+          echo "role=$(terraform output -raw github_deploy_role_arn)" >> "$GITHUB_OUTPUT"
 
       - name: Check the API refuses requests without a login
-        if: steps.setup.outputs.ok == 'true'
-        id: api
+        env:
+          URL: ${{ steps.out.outputs.url }}
         run: |
-          url=$(aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)
-          url=${url%/}
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          code=$(curl -s -o /dev/null -w '%{http_code}' "$url/api/health")
-          echo "$url/api/health without a login answered $code"
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/health")
+            [ "$code" = "401" ] && break
+            sleep 10
+          done
+          echo "$URL/api/health without a login answered $code"
           if [ "$code" != "401" ]; then
             echo "::error::The API answered $code without a Cloudflare Access login (expected 401)."
             exit 1
           fi
 
       - name: Point the UI's /api at the Lambda
-        if: steps.setup.outputs.ok == 'true'
         id: origin
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: node scripts/cloudflare/api-wiring.mjs origin "${{ steps.api.outputs.url }}"
+        run: node scripts/cloudflare/api-wiring.mjs origin "${{ steps.out.outputs.url }}"
 
       - name: Redeploy the UI so it picks up API_ORIGIN
-        if: steps.setup.outputs.ok == 'true' && steps.origin.outputs.changed == 'true'
+        if: steps.origin.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run deploy-pages.yml --ref main -f ref=main
 
       - name: Summary
-        if: steps.setup.outputs.ok == 'true'
+        env:
+          URL: ${{ steps.out.outputs.url }}
+          EVENING: ${{ steps.out.outputs.evening }}
+          ROLE: ${{ steps.out.outputs.role }}
         run: |
-          echo "### Backend deployed to AWS ($AWS_REGION)" >> "$GITHUB_STEP_SUMMARY"
-          echo "API: ${{ steps.api.outputs.url }} (refuses requests without a Cloudflare Access login)" >> "$GITHUB_STEP_SUMMARY"
-          echo "Evening scan: weekdays 6:30 PM IST" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Backend deployed to AWS ($AWS_REGION) with Terraform"
+            echo "- API: $URL (refuses requests without a Cloudflare Access login)"
+            echo "- Jobs: evening scan 6:30 PM IST, Kite login link 8:30 AM IST, fill check every 5 min 9:15-3:30 (weekdays)"
+            echo "- Run the scan now: Lambda function \`$EVENING\`, payload \`{\"refresh_universe\": true}\`"
+            if [ "$HAS_ROLE" != "true" ]; then
+              echo "- Optional: set the secret AWS_ROLE_ARN to \`$ROLE\` and delete the AWS key secrets (no stored keys)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
