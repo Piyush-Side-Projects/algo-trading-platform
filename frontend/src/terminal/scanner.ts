@@ -27,7 +27,8 @@ export function scan(q: Quote, d: AnalysisResult): ScanRow {
   const s = m.current;
   const score = s?.passed ?? 0;
   const open = !s?.outcome || !CLOSED.has(s.outcome);
-  const list: List = s && open && score >= OPPORTUNITY_FROM ? "opportunity" : s && score >= 1 ? "radar" : "universe";
+  const long = s?.direction === "bullish"; // cash delivery can't short: bearish setups stay in Universe
+  const list: List = s && long && open && score >= OPPORTUNITY_FROM ? "opportunity" : s && long && score >= 1 ? "radar" : "universe";
   const bias: Trend = s && score >= 1 ? s.direction : d.htf_trend ?? d.external.trend;
   return {
     symbol: q.symbol, ltp: q.ltp, changePct: q.change_pct, bias, score, stages: s?.stages ?? [], setup: s, rulesVersion: m.rules_version,

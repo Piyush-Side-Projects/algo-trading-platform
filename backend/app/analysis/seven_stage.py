@@ -76,6 +76,10 @@ class StageSetup(BaseModel):
     ote_id: int | None = None
     entry_index: int | None = None
     entry: float | None = None
+    limit_entry: float | None = None  # the 70.5% line: where a limit buy waits before the fill
+    zone: list[float] | None = None  # OTE buy zone [bottom, top]
+    ote_state: str | None = None  # "waiting" | "entry" | "missed" | ...
+    plan_ready: bool = False  # stages 1-5 passed, the zone qualifies and R:R holds: a limit order can be placed now
     stop: float | None = None
     t1: float | None = None
     final: float | None = None
@@ -234,6 +238,7 @@ def analyze_stages(candles: list[Candle], interval_minutes: int, external, liqui
                     "No FVG / OB inside the OTE zone." if not zone_ok else "OTE on the wrong side of the period open." if not open_ok
                     else f"Price didn't fill in the zone ({o.state}).")
         else:
+            zone_ok = open_ok = False
             ok6, why6 = False, "No leg, no OTE."
         res["entry"] = (ok6, why6)
         # Stage 7: risk.
@@ -257,6 +262,10 @@ def analyze_stages(candles: list[Candle], interval_minutes: int, external, liqui
         if o is not None:
             st.ote_id = o.id
             st.stop, st.t1, st.final, st.r_t1, st.r_final = o.stop, o.t1, o.final, o.r_t1, o.r_final
+            st.limit_entry, st.zone, st.ote_state = o.limit_entry, list(o.zone), o.state
+            # Waiting for the pullback: everything but the fill is known, so the limit order can go in now.
+            st.plan_ready = (o.state == "waiting" and failed == "entry" and zone_ok and open_ok
+                             and r is not None and r >= p.min_rr)
             if o.state == "entry":
                 st.entry_index, st.entry = o.entry_index, o.entry
         if failed is None and o is not None:
