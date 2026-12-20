@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     watchlist: list[str] = ["RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK", "SBIN"]
     # Evening scan universe (app/scan/universe.py): Nifty 200 by default, or a comma-separated symbol list here.
     universe: str = ""
+    universe_index: str = "nifty200"  # nifty200 | nifty500: the NSE index whose members the evening job filters
     universe_refresh_days: int = 7  # hard filters are re-applied weekly
     min_turnover_cr: float = 25.0  # 20-day average daily turnover, crore (suggested range 25-50)
     min_price: float = 100.0

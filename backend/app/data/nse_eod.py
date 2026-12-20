@@ -28,6 +28,10 @@ IST = timezone(timedelta(hours=5, minutes=30))
 URL = "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{d:%Y%m%d}_F_0000.csv.zip"
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 NIFTY200_URL = "https://nsearchives.nseindia.com/content/indices/ind_nifty200list.csv"
+INDEX_LIST_URLS = {
+    "nifty200": NIFTY200_URL,
+    "nifty500": "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv",
+}
 INDEX_CLOSE_URL = "https://nsearchives.nseindia.com/content/indices/ind_close_all_{d:%d%m%Y}.csv"
 FO_BAN_URL = "https://nsearchives.nseindia.com/archives/fo/sec_ban/fo_secban_{d:%d%m%Y}.csv"
 NSE_HOME = "https://www.nseindia.com/"

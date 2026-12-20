@@ -35,4 +35,12 @@ export const api = {
   positionCalls: () => req<PositionCall[]>("/calls/positions"),
   journal: () => req<Journal>("/journal"),
   report: () => req<Report>("/report"),
+  scan: () => req<StoredScan>("/scan"),
 };
+
+// The evening job's scan (AWS): every universe stock sorted into Opportunity / Radar / Universe.
+export interface StoredScanRow {
+  symbol: string; list: "opportunity" | "radar" | "universe"; close?: number; change_pct?: number; htf_trend?: string | null;
+  passed?: number; first_failed?: string | null; reason?: string; zone_low?: number; zone_high?: number;
+}
+export interface StoredScan { as_of: string | null; rows: StoredScanRow[] }

@@ -2,6 +2,7 @@
 // Opportunity = trap and confirmation passed (price is at, or heading into, the entry zone),
 // Radar = bias is clear and the model is waiting for levels / the trap / confirmation,
 // Universe = everything watched. Readiness = stages passed (each stage is a hard filter, so it counts in order).
+import type { StoredScanRow } from "../api";
 import type { AnalysisResult, Quote, StageResult, StageSetup, Trend } from "../types";
 
 export type List = "opportunity" | "radar" | "universe";
@@ -32,4 +33,19 @@ export function scan(q: Quote, d: AnalysisResult): ScanRow {
     symbol: q.symbol, ltp: q.ltp, changePct: q.change_pct, bias, score, stages: s?.stages ?? [], setup: s, rulesVersion: m.rules_version,
     list, blocker: s ? s.blocker : "No liquidity sweep to evaluate yet.",
   };
+}
+
+// A row of the evening job's stored scan (backend app/scan/scanner.py decides the list). Stage detail comes from the
+// selected stock's own analysis (withDetail).
+export function fromStored(r: StoredScanRow): ScanRow {
+  const trend = (r.htf_trend === "bullish" || r.htf_trend === "bearish" ? r.htf_trend : "ranging") as Trend;
+  return {
+    symbol: r.symbol, ltp: r.close ?? 0, changePct: r.change_pct ?? 0, bias: trend, score: r.passed ?? 0, stages: [], setup: null,
+    rulesVersion: "", list: r.list, blocker: r.reason || null,
+  };
+}
+
+export function withDetail(row: ScanRow, d: AnalysisResult): ScanRow {
+  const local = scan({ symbol: row.symbol, ltp: row.ltp, change_pct: row.changePct } as Quote, d);
+  return { ...local, ltp: row.ltp, changePct: row.changePct, list: row.list, blocker: row.blocker ?? local.blocker };
 }
