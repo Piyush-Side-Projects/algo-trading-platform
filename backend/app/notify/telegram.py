@@ -20,7 +20,8 @@ from app.cloud.store import Store
 API = "https://api.telegram.org/bot{token}/{method}"
 LINK_MINUTES = 30
 ICON = {"opportunity": "🟢", "digest": "📊", "kite_login": "🔑", "fill": "🧾", "manage_stop": "🔴", "manage_t1": "🎯",
-        "manage_final": "🏁", "data": "⚠️"}
+        "manage_final": "🏁", "data": "⚠️", "manage_book_partial": "🎯", "manage_move_stop": "🛡️", "manage_exit": "🔴",
+        "adopted": "📥", "closed_outside": "📤"}
 
 
 class TelegramError(RuntimeError):
