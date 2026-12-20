@@ -35,6 +35,7 @@ interface Desk {
   analysisError: string;
   analysisLoading: boolean;
   scanner: ScanRow[];
+  selectedRow: ScanRow | undefined; // the open stock's scan row; for a stock outside the scan, built from its own Daily analysis
   scanning: boolean; // the scan (stored or local) is still loading
   scanError: string; // the stored scan could not be read; no fallback rows are shown
   retryScan: () => void;
@@ -123,7 +124,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     setAnalysisLoading(true);
     api.analysis({ ...body, symbol, interval, bars: BARS[interval] ?? 250, htf: "auto" })
       .then((d) => { if (live) { setAnalysis(d); setAnalysisError(""); } })
-      .catch((e) => live && setAnalysisError(e.message))
+      .catch((e) => { if (live) { setAnalysis(null); setAnalysisError(e.message); } })
       .finally(() => live && setAnalysisLoading(false));
     return () => { live = false; };
   }, [symbol, interval, body]);
@@ -174,8 +175,26 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     return () => { live = false; };
   }, [stored, symbol, body]);
 
+  // An open position outside the scan (a small cap, under the liquidity filters) gets the same call and 7 stages,
+  // read from its own Daily analysis; the backend loads its bars on demand.
+  const inScan = scanner.some((r) => r.symbol === symbol);
+  const [extra, setExtra] = useState<ScanRow | null>(null);
+  useEffect(() => {
+    if (!symbol || !body || inScan) { setExtra(null); return; }
+    let live = true;
+    api.analysis({ ...body, symbol, interval: SCAN_INTERVAL, bars: BARS[SCAN_INTERVAL], htf: "auto" })
+      .then((d) => {
+        if (!live || !d.candles.length) return;
+        const last = d.candles[d.candles.length - 1], prev = d.candles[d.candles.length - 2];
+        setExtra(scan({ symbol, ltp: last.close, change_pct: prev ? ((last.close - prev.close) / prev.close) * 100 : 0 } as Quote, d));
+      })
+      .catch(() => live && setExtra(null));
+    return () => { live = false; };
+  }, [symbol, body, inScan]);
+  const selectedRow = scanner.find((r) => r.symbol === symbol) ?? (extra?.symbol === symbol ? extra : undefined);
+
   const value: Desk = {
-    health, offline, quotes, symbol, setSymbol, interval, setInterval, analysis, analysisError, analysisLoading, scanner,
+    health, offline, quotes, symbol, setSymbol, interval, setInterval, analysis, analysisError, analysisLoading, scanner, selectedRow,
     scanning: scanning || (stored === null && !scanError && !offline), scanError, retryScan,
     gate, tilt, guard, funds, model, kite, calls, checkIns, answerCheckIn, refreshAccount,
   };

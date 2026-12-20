@@ -1,11 +1,12 @@
 // Right panel on the Chart tab: the call for the open stock in plain words (what to do, the order, how many shares
 // and why), the risk checks, and the gate verdict bar at the foot.
 import { useMemo } from "react";
-import { Check, ChevronRight, CircleDashed, ExternalLink, Loader2, OctagonX, ShieldCheck, X } from "lucide-react";
+import { Check, ChevronRight, CircleDashed, ExternalLink, OctagonX, ShieldCheck, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { PositionCall, StageSetup } from "../types";
 import { mask, useShowMoney } from "../format";
 import { useDesk } from "./desk";
+import { SutraLoader } from "../brand/SutraMark";
 import { ActionTag, Readiness } from "./bits";
 import type { ScanRow } from "./scanner";
 
@@ -155,8 +156,7 @@ function useCall(row: ScanRow | undefined, held: boolean) {
 }
 
 export default function TradePanel() {
-  const { scanner, scanning, symbol, calls } = useDesk();
-  const row = scanner.find((r) => r.symbol === symbol);
+  const { selectedRow: row, scanning, symbol, calls } = useDesk();
   const pos = calls.find((c) => c.symbol === symbol);
   const call = useCall(row, !!pos);
   const blocked = call.failed.length > 0;
@@ -166,7 +166,7 @@ export default function TradePanel() {
   if (!pos && (!symbol || (!row && scanning))) {
     return (
       <aside className="flex h-full min-h-0 items-center justify-center bg-panel" aria-label="Call panel">
-        {scanning ? <Loader2 size={16} strokeWidth={1.5} className="animate-spin text-fg-3" aria-label="Loading call" />
+        {scanning ? <SutraLoader label="Loading call" />
           : <p className="px-6 text-center text-[12px] text-fg-3">Pick a stock to see its call.</p>}
       </aside>
     );

@@ -25,3 +25,19 @@ export function SutraLogo() {
     </span>
   );
 }
+
+// The start-up loader's animation (index.html), for panels while their data loads: the thread draws itself from the
+// tail to the knot, then the knot lands. Static under reduced motion (styles.css).
+export function SutraLoader({ size = 28, label = "Loading", className }: { size?: number; label?: string; className?: string }) {
+  const clip = useId();
+  return (
+    <span role="status" aria-label={label} className={cn("inline-flex", className)}>
+      <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className="sutra-loader shrink-0">
+        <clipPath id={clip}><rect width="32" height="32" rx="7" /></clipPath>
+        <rect width="32" height="32" rx="7" className="fill-fg" />
+        <path d={THREAD} clipPath={`url(#${clip})`} pathLength={64} fill="none" strokeWidth="2.4" strokeLinecap="round" className="sutra-thread stroke-panel" />
+        <circle cx="21.5" cy="9.6" r="2" className="sutra-knot fill-cta" />
+      </svg>
+    </span>
+  );
+}

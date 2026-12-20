@@ -508,3 +508,34 @@ def test_nifty50_history_comes_from_nse_index_files():
     out = EveningJob(MemoryStore(), candles, today=feeds.today(), sources=src).run()
     assert out["sources"]["nifty50"] == "ok"
     assert len(candles.load(NIFTY, "1d")) >= 200
+
+
+
+def test_stock_outside_the_universe_is_remembered_and_loaded_from_nse():
+    # An open position outside the index (here INFY, left out of the list) has no bars. Opening it records it,
+    # and the evening job then loads its history from NSE's daily files, never scanning it.
+    import dataclasses
+    from app.data.stored import StoredDataProvider
+
+    feeds = FakeFeeds(nse_history=True)
+    store, candles = MemoryStore(), MemoryCandleStore()
+    with pytest.raises(ValueError, match="tonight's evening run"):
+        StoredDataProvider(store, candles).history("INFY", "1d")
+    assert store.extras() == ["INFY"]
+    src = dataclasses.replace(feeds.sources(), index_list=lambda: [{"symbol": s, "isin": SYMS[s], "name": s, "sector": "IT"}
+                                                                   for s in ("RELIANCE", "TCS")])
+    EveningJob(store, candles, today=feeds.today(), sources=src).run()
+    _, rows = store.latest_scan()
+    assert "INFY" not in {r["symbol"] for r in rows}
+    bars = StoredDataProvider(store, candles).history("INFY", "1d", 250)
+    assert len(bars) >= 200 and bars[-1].ts.astimezone(IST).date() == feeds.today()
+    assert not any(c[0] == "INFY" and c[1] == "1d" for c in feeds.calls)  # NSE, not Yahoo
+
+
+def test_evening_job_provider_does_not_remember_missing_stocks():
+    from app.data.stored import StoredDataProvider
+
+    store = MemoryStore()
+    with pytest.raises(ValueError):
+        StoredDataProvider(store, MemoryCandleStore(), remember_missing=False).history("NOPE", "1d")
+    assert store.extras() == []
