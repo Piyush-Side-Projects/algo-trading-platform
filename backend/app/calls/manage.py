@@ -47,6 +47,8 @@ class PositionCall(BaseModel):
     book_quantity: int | None = None  # shares to sell for this call (partial or exit)
     exit_reason: str | None = None  # stop | target | opposing_choch, for the journal
     as_of: datetime | None = None  # close of the candle the call was read on
+    adopted: bool = False  # a holding from before the app, managed from the day it was taken over
+    kite_avg_price: float | None = None  # Kite's average buy price of an adopted holding
 
 
 def _fmt(x: float) -> str:
@@ -127,7 +129,8 @@ def manage_position(plan: TradePlan, candles: Sequence[Candle], k0: int, held: i
 
 
 def untracked_call(symbol: str, held: int, avg_price: float, ltp: float) -> PositionCall:
-    """A position on Kite with no system plan (bought before the app tracked it, or without a call)."""
+    """A position on Kite with no system plan (bought without a call, or a holding the app could not adopt)."""
     return PositionCall(symbol=symbol, quantity=held, entry_quantity=held, avg_price=avg_price, ltp=ltp, open_r=None,
                         action="no_plan", headline="No system call for this position",
-                        detail="It was not bought on a call, so there is no plan to manage it by. Set your own stop on Kite.")
+                        detail="It was not bought on a call, or the chart has no swing low under the price to put a stop below, "
+                               "so there is no plan to manage it by. Keep your own stop on Kite.")

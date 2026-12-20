@@ -106,7 +106,7 @@ class TiltStatus(BaseModel):
 
 def tilt_status(records: list[TradeRecord], now: datetime, p, rules: list[TriggerRule], tilt_days: set) -> TiltStatus:
     today = _day(now)
-    todays = [r for r in records if r.opened_at and _day(r.opened_at) == today]
+    todays = [r for r in records if r.opened_at and not r.adopted and _day(r.opened_at) == today]
     signs = sorted({s for r in todays for s in record_signs(r)})
     done = _closed(records)
     last = done[-1] if done else None

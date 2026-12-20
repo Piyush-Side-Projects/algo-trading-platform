@@ -146,21 +146,53 @@ def test_alert_limit_leaves_room():
     assert out["active"] == 5 and out["skipped_for_limit"] == 15  # 500 - 50 kept free - 445 of Piyush's own
 
 
-def test_fills_and_management_alerts_once():
+class _Feed:
+    """Last prices for the gate's ledger."""
+    def history(self, symbol, interval="1d", bars=250):
+        return []
+
+    def quote(self, symbol):
+        from app.core.models import Quote
+        return Quote(symbol=symbol, ltp=4120.0, change=0, change_pct=0, ts=datetime(2026, 12, 18, tzinfo=IST))
+
+
+def _tcs_chart(symbol):
+    """Daily TCS chart with a complete 7-stage long setup; T1 (4,100) trades on the 17th."""
+    from types import SimpleNamespace as NS
+
+    from app.core.models import Candle
+    d0 = datetime(2026, 12, 15, 9, 15, tzinfo=IST)
+    rows = [(3890, 3920, 3880, 3900), (3900, 3950, 3890, 3940), (3940, 4130, 3930, 4110), (4110, 4140, 4090, 4120)]
+    cs = [Candle(ts=d0 + timedelta(days=i), open=o, high=h, low=lo, close=c, volume=1000) for i, (o, h, lo, c) in enumerate(rows)]
+    setup = NS(direction="bullish", entry=3900.0, stop=3800.0, t1=4100.0, final=4400.0, passed=7, first_failed=None)
+    return NS(interval="1d", candles=cs, external=NS(swings=[], events=[]), seven_stage=NS(current=setup, rules_version="v1"))
+
+
+def _desk(store, fake):
+    from app.broker.kite import KiteAccount
+    from app.calls.desk import TradeDesk
+    from app.risk.gate import RiskGate
+    return TradeDesk(KiteAccount(store, transport=fake), RiskGate(_Feed()), _tcs_chart, store)
+
+
+def test_fills_are_saved_and_management_alerts_say_what_to_change_on_kite():
     store, fake = MemoryStore(), FakeKite()
     logged_in(store, fake)
-    store.add_call({"symbol": "TCS", "kind": "entry", "entry": 3900.0, "stop": 3800.0, "t1": 4100.0, "final": 4400.0})
     fake.trades = [{"trade_id": "T1", "order_id": "O1", "tradingsymbol": "TCS", "transaction_type": "BUY", "quantity": 10,
-                    "average_price": 3901.5, "product": "CNC", "fill_timestamp": "2026-12-18 10:15:03"}]
-    fake.positions = {"net": [{"tradingsymbol": "TCS", "quantity": 10, "last_price": 4120.0}]}
+                    "average_price": 3901.5, "product": "CNC", "fill_timestamp": "2026-12-16 10:15:03"}]
+    fake.positions = {"net": [{"tradingsymbol": "TCS", "product": "CNC", "quantity": 10, "average_price": 3901.5, "last_price": 4120.0}]}
     now = datetime(2026, 12, 18, 11, 0, tzinfo=IST)
-    out = session.guarded(store, lambda k: watch.poll(store, k, now), transport=fake)
-    assert out == {"new_fills": 1, "management_alerts": 1, "held": 1}
-    kinds = [a["kind"] for a in store.alerts()]
-    assert "fill" in kinds and "manage_t1" in kinds and "manage_stop" not in kinds
-    journal = store.query("JOURNAL#2026-12")
-    assert journal[0]["check_in"] == "pending" and journal[0]["price"] == 3901.5
-    again = session.guarded(store, lambda k: watch.poll(store, k, now), transport=fake)
+    out = watch.poll(store, _desk(store, fake), now)
+    assert out == {"new_fills": 1, "adopted": 0, "closed_outside": 0, "management_alerts": 1}
+    by = {a["kind"]: a for a in store.alerts()}
+    assert "stop-loss (SL or GTT) at ₹3,800.00" in by["fill"]["body"]
+    assert "manage_book_partial" in by and "change the stop-loss to ₹3,900.00" in by["manage_book_partial"]["body"]
+    assert not any(m == "POST" and p.startswith(("/orders", "/gtt")) for m, p, _ in fake.calls)  # nothing changed on Kite
+
+    # a fresh process (another Lambda) replays the saved trade: same plan, nothing booked or alerted twice
+    d2 = _desk(store, fake)
+    assert d2.gate.held("TCS") == 10 and d2.gate.open_plan_for("TCS").stop == 3800.0 and len(d2.pending) == 1
+    again = watch.poll(store, d2, now)
     assert again["new_fills"] == 0 and again["management_alerts"] == 0
 
 
@@ -168,6 +200,19 @@ def test_market_hours():
     assert watch.in_market_hours(datetime(2026, 12, 18, 9, 15, tzinfo=IST))
     assert not watch.in_market_hours(datetime(2026, 12, 18, 9, 10, tzinfo=IST))
     assert not watch.in_market_hours(datetime(2026, 12, 19, 11, 0, tzinfo=IST))  # Saturday
+    assert not watch.in_market_hours(datetime(2026, 12, 25, 11, 0, tzinfo=IST))  # Christmas, an NSE holiday
+
+
+def test_market_calendar_matches_the_ui_copy_and_knows_2026():
+    import json
+    from pathlib import Path
+
+    from app import market_calendar as mc
+    root = Path(__file__).resolve().parents[2]
+    assert json.loads((root / "frontend/src/nse-holidays.json").read_text()) == json.loads((root / "backend/app/data/nse_holidays.json").read_text())
+    assert mc.known_year(2026) and len(mc._years()["2026"]) == 15
+    assert mc.holiday(datetime(2026, 11, 10).date()) == "Diwali Balipratipada" and not mc.is_trading_day(datetime(2026, 11, 10).date())
+    assert mc.is_open(datetime(2026, 12, 18, 15, 29, tzinfo=IST)) and not mc.is_open(datetime(2026, 12, 18, 15, 30, tzinfo=IST))
 
 
 def test_morning_link_once_a_day():

@@ -182,3 +182,72 @@ def test_a_buy_against_the_gate_is_still_booked_with_the_broken_rule():
     ci = d.sync().check_ins[0]
     assert "taken against the gate" in ci.message and g.records[ci.plan_id].refusals
     assert g.held("X") == 5000
+
+
+# ---------- holdings from before the app, saved state ----------
+
+def _swing_chart(rows=()):
+    """A chart whose structure has a swing low at 48 and swing highs at 60 and 70, last close 55."""
+    cs = [_c(0, 50, 56, 48, 55)] + [_c(i + 1, *r) for i, r in enumerate(rows)]
+    swings = [NS(kind="low", index=0, price=48.0, confirmed_index=0), NS(kind="high", index=0, price=60.0, confirmed_index=0),
+              NS(kind="high", index=0, price=70.0, confirmed_index=0)]
+    return NS(interval="1d", candles=cs, external=NS(swings=swings, events=[]), seven_stage=NS(current=None, rules_version="v1"))
+
+
+def test_holdings_from_before_the_app_are_adopted_and_managed():
+    from app.cloud.store import MemoryStore
+    feed, kite = _Feed(), _Kite()
+    feed.px = 55.0
+    store = MemoryStore()
+    g = RiskGate(feed, clock=lambda: D0)
+    d = TradeDesk(kite, g, lambda s: _swing_chart(), store)
+    s = d.sync()
+    assert s.adopted == ["OLD"] and not s.booked and not d.pending  # no feelings dialog for an old holding
+    plan = g.open_plan_for("OLD")
+    assert plan.entry == 55.0 and plan.stop == round(48 * 0.9995, 2) and [t.price for t in plan.targets] == [60, 70]
+    rec = g.records[plan.id]
+    assert rec.adopted and rec.kite_avg_price == 50 and g.held("OLD") == 4
+    assert g.guard().new_trades_today == 0  # not counted as a new trade
+    call = d.calls()[0]
+    assert call.adopted and call.action == "hold" and call.stop == plan.stop
+    assert d.sync().adopted == []  # once
+    # a fresh process gets the same state from the store
+    g2 = RiskGate(feed, clock=lambda: D0)
+    TradeDesk(kite, g2, lambda s: _swing_chart(), store)
+    assert g2.held("OLD") == 4 and g2.open_plan_for("OLD").stop == plan.stop
+
+
+def test_no_swing_low_under_the_price_means_no_adoption():
+    feed, kite = _Feed(), _Kite()
+    d = TradeDesk(kite, RiskGate(feed), lambda s: _chart([]))
+    assert d.sync().adopted == [] and d.calls()[0].action == "no_plan"
+
+
+def test_a_tracked_position_gone_from_kite_is_booked_out():
+    feed, kite = _Feed(), _Kite()
+    feed.px = 55.0
+    g = RiskGate(feed, clock=lambda: D0)
+    d = TradeDesk(kite, g, lambda s: _swing_chart())
+    d.sync()
+    kite.holdings = lambda: []  # sold on a day the app did not read
+    s = d.sync()
+    assert s.closed_outside == ["OLD"] and g.held("OLD") == 0 and g.journal[-1].exit_reason == "closed_outside"
+
+
+def test_answers_and_gate_settings_survive_a_restart():
+    from app.cloud.store import MemoryStore
+    feed, kite, store = _Feed(), _Kite(), MemoryStore()
+    params = RiskParams(pause_after_losses=0, max_new_trades_day=0, cooldown_minutes=0)
+    d = TradeDesk(kite, RiskGate(feed, params, clock=lambda: D0 + timedelta(hours=1)), lambda s: _chart([]), store)
+    kite.fills.append(Fill(trade_id="t1", order_id="o1", symbol="X", side=Side.BUY, quantity=100, price=100, filled_at=D0 + timedelta(hours=1)))
+    ci = d.sync().booked[0]
+    d.answer(ci.id, CheckInAnswer(emotion="anxious", note="Late entry."))
+    d.set_params(params.model_copy(update={"risk_pct": 0.5}))
+    g2 = RiskGate(feed, params, clock=lambda: D0 + timedelta(hours=1))
+    d2 = TradeDesk(kite, g2, lambda s: _chart([]), store)
+    assert g2.params.risk_pct == 0.5 and not d2.pending and g2.records[ci.plan_id].emotions.before == "anxious"
+    assert d2.sync().new_fills == 0  # the fill is not booked again
+    # an event another process saved is picked up on the next read
+    d2.set_params(params.model_copy(update={"risk_pct": 2.0}))
+    d.refresh()
+    assert d.gate.params.risk_pct == 2.0

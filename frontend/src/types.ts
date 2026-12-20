@@ -226,7 +226,7 @@ export interface GateRisk { params: Record<string, number>; status: LossStatus }
 export interface JournalEntry {
   plan_id: string; symbol: string; style: string; status: "open" | "closed"; opened_at: string; closed_at: string | null; result_r: number | null;
   exit_reason: string | null; warnings: string[]; gate_breaches: string[]; emotions: Emotions; flags: Flag[]; tilt_signs: string[];
-  stages_passed: number | null; rules_version: string | null;
+  stages_passed: number | null; rules_version: string | null; adopted: boolean; kite_avg_price: number | null;
 }
 export interface Journal { entries: JournalEntry[]; emotions: string[] }
 
@@ -303,7 +303,10 @@ export interface PositionCall {
   symbol: string; quantity: number; entry_quantity: number; avg_price: number; ltp: number; open_r: number | null; plan_id: string | null;
   entry: number | null; stop: number | null; initial_stop: number | null; t1: number | null; target: number | null; t1_hit: boolean;
   action: CallAction; headline: string; detail: string; book_quantity: number | null; exit_reason: string | null; as_of: string | null;
+  adopted: boolean; kite_avg_price: number | null;
 }
 export type Phase = "before" | "during" | "after";
 export interface CheckIn { id: string; plan_id: string | null; symbol: string; phase: Phase; side: Side; quantity: number; price: number; ts: string | null; message: string }
-export interface SyncResult { connected: boolean; message: string; new_fills: number; check_ins: CheckIn[] }
+export interface SyncResult {
+  connected: boolean; message: string; new_fills: number; check_ins: CheckIn[]; booked: CheckIn[]; adopted: string[]; closed_outside: string[];
+}

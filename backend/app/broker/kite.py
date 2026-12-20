@@ -52,7 +52,8 @@ def position_from_kite(d: dict) -> BrokerPosition:
 def holding_from_kite(d: dict) -> Holding:
     return Holding(symbol=d["tradingsymbol"], exchange=d.get("exchange", "NSE"),
                    quantity=int(d.get("quantity") or 0) + int(d.get("t1_quantity") or 0),
-                   average_price=float(d["average_price"]), last_price=float(d["last_price"]), pnl=float(d.get("pnl") or 0))
+                   average_price=float(d["average_price"]), last_price=float(d["last_price"]), pnl=float(d.get("pnl") or 0),
+                   sold_today=int(d.get("used_quantity") or 0))
 
 
 def funds_from_kite(d: dict) -> AccountFunds:

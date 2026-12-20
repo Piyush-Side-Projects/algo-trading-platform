@@ -4,25 +4,36 @@ check-in, and gives the management call for every open position.
 Kite is read-only here. A new BUY fill is matched to the symbol's current entry call (the 7-stage setup on the
 Daily chart), which becomes the trade's plan; a SELL fill is booked as an exit, with the reason taken from the
 management call it followed (or none, which the journal flags).
+
+Holdings bought before the app are adopted on the first sync that sees them: booked at that day's price, with a
+stop below the latest swing low and the next swing highs as targets, and managed like any other trade from then on.
+
+With a store (DynamoDB on AWS), every change is saved as an event under pk DESK and replayed on start, so trades,
+plans, feelings and gate settings survive restarts and are shared by the API and the 5-minute market job. Events
+are applied in sort-key order on every read, so two Lambda instances end up with the same state.
 """
 from __future__ import annotations
 
 import threading
 import uuid
-from datetime import datetime
-from typing import Callable, Literal
+from datetime import datetime, timezone
+from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, Field
 
 from app.analysis.pipeline import AnalysisResult
 from app.broker.base import BrokerAccount, BrokerNotConnected, Fill
 from app.calls.manage import PositionCall, entry_index, manage_position, untracked_call
+from app.cloud.store import Store, sort_key
 from app.core.models import OrderRequest, Side
 from app.risk.gate import RiskGate
 from app.risk.management import ManagementRules, TargetLeg, TradePlan
+from app.risk.rules import RiskParams
 
 Phase = Literal["before", "during", "after"]
 PARTIAL_PCT = 50
+DESK = "DESK"
+ADOPT_STOP_BUFFER_PCT = 0.05
 
 
 class CheckIn(BaseModel):
@@ -47,7 +58,10 @@ class SyncResult(BaseModel):
     connected: bool
     message: str
     new_fills: int = 0
-    check_ins: list[CheckIn] = []
+    check_ins: list[CheckIn] = []  # every check-in still waiting for an answer
+    booked: list[CheckIn] = []  # check-ins of the fills booked by this sync
+    adopted: list[str] = []  # holdings taken over by this sync
+    closed_outside: list[str] = []  # tracked positions no longer on Kite (sold on a day the app did not see)
 
 
 def plan_from_call(symbol: str, a: AnalysisResult, rules_version: str | None = None) -> TradePlan | None:
@@ -69,66 +83,234 @@ def plan_from_call(symbol: str, a: AnalysisResult, rules_version: str | None = N
                      rules_version=rules_version or a.seven_stage.rules_version)
 
 
+def plan_for_holding(symbol: str, a: AnalysisResult, price: float) -> TradePlan | None:
+    """The plan for adopting a holding at `price`: stop just below the latest swing low under the price, T1 at the
+    nearest swing high above it (half off) and the final target at the next one. Without a swing high above, the
+    final target is 2R. None when the chart has no swing low below the price to put a stop under."""
+    swings = a.external.swings
+    lows = [s for s in swings if s.kind == "low" and s.price < price]
+    if not lows:
+        return None
+    stop = round(max(lows, key=lambda s: s.index).price * (1 - ADOPT_STOP_BUFFER_PCT / 100), 2)
+    if stop >= price:
+        return None
+    highs = sorted({round(s.price, 2) for s in swings if s.kind == "high" and s.price > price})
+    if len(highs) >= 2:
+        legs = [TargetLeg(price=highs[0], close_pct=PARTIAL_PCT, label="T1"), TargetLeg(price=highs[1], close_pct=100, label="final target")]
+    elif highs:
+        legs = [TargetLeg(price=highs[0], close_pct=100, label="final target")]
+    else:
+        legs = [TargetLeg(price=round(price + 2 * (price - stop), 2), close_pct=100, label="2R (no swing high above)")]
+    return TradePlan(symbol=symbol, direction="bullish", entry=round(price, 2), stop=stop, targets=legs,
+                     rules=ManagementRules(timeframe=a.interval, stop_mode="trail_structure"), checklist_done=True)
+
+
+def _iso(t: datetime | None) -> str | None:
+    return t.isoformat() if t else None
+
+
+def _dt(v: str | None) -> datetime | None:
+    return datetime.fromisoformat(v) if v else None
+
+
 class TradeDesk:
-    def __init__(self, account: BrokerAccount, gate: RiskGate, chart: Callable[[str], AnalysisResult]) -> None:
-        self.account, self.gate, self.chart = account, gate, chart
-        self._lock = threading.Lock()
+    def __init__(self, account: BrokerAccount, gate: RiskGate, chart: Callable[[str], AnalysisResult],
+                 store: Store | None = None) -> None:
+        self.account, self.gate, self.chart, self.store = account, gate, chart, store
+        self._params0 = gate.params.model_copy()
+        self._lock = threading.RLock()
         self._seen: set[str] = set()
         self._entry_qty: dict[str, int] = {}  # plan id -> shares bought
         self.pending: dict[str, CheckIn] = {}
+        self._applied: list[str] = []  # sort keys of the stored events applied so far, in order
+        self.refresh()
 
+    # ---------- stored events ----------
+    def _reset(self) -> None:
+        self.gate.reset()
+        self.gate.params = self._params0.model_copy()
+        self._seen, self._entry_qty, self.pending, self._applied = set(), {}, {}, []
+
+    def refresh(self) -> None:
+        """Apply events other processes saved since the last read. If one sorts before an event already applied,
+        rebuild from the start so every process applies them in the same order."""
+        if self.store is None:
+            return
+        with self._lock:
+            events = self.store.query(DESK)
+            done = set(self._applied)
+            new = [e for e in events if e["sk"] not in done]
+            if not new:
+                return
+            if self._applied and new[0]["sk"] < self._applied[-1]:
+                self._reset()
+                new = events
+            for e in new:
+                self._apply(e)
+                self._applied.append(e["sk"])
+
+    def _emit(self, kind: str, **data: Any) -> dict:
+        """Save an event (when there is a store) and apply it here."""
+        e = {"pk": DESK, "sk": f"{sort_key()}#{kind}", "kind": kind, **data}
+        if self.store is not None:
+            self.refresh()
+            self.store.put(e)
+            self._applied.append(e["sk"])
+        self._apply(e)
+        return e
+
+    def _at(self, e: dict) -> datetime:
+        return _dt(e.get("at")) or datetime.now(timezone.utc)
+
+    def _apply(self, e: dict) -> None:
+        g, kind = self.gate, e["kind"]
+        clock = g.clock
+        g.clock = (lambda t=self._at(e): t)  # gate rules read the time of the event, also on replay
+        try:
+            if kind == "fill":
+                self._apply_fill(e)
+            elif kind == "adopt":
+                p = g.adopt(TradePlan(**e["plan"]), int(e["quantity"]), float(e["price"]), float(e["kite_avg"]), self._at(e))
+                self._entry_qty[p.id] = int(e["quantity"])
+            elif kind == "closed_outside":
+                g.record_trade(OrderRequest(symbol=e["symbol"], side=Side.SELL, quantity=int(e["quantity"]), exit_reason="closed_outside"),
+                               float(e["price"]), self._at(e))
+            elif kind == "answer":
+                self._apply_answer(e["check_in_id"], CheckInAnswer(emotion=e["emotion"], note=e.get("note") or ""))
+            elif kind == "params":
+                g.params = RiskParams(**e["params"])
+        finally:
+            g.clock = clock
+
+    # ---------- sync with Kite ----------
     def sync(self) -> SyncResult:
+        self.refresh()
         st = self.account.status()
         if not st.connected:
             return SyncResult(connected=False, message=st.message, check_ins=list(self.pending.values()))
         try:
             fills = self.account.trades()
+            holdings = self.account.holdings()
+            positions = self.account.positions()
         except BrokerNotConnected as e:
             return SyncResult(connected=False, message=str(e), check_ins=list(self.pending.values()))
-        n = 0
+        booked: list[CheckIn] = []
         with self._lock:
-            for f in sorted(fills, key=lambda x: (x.filled_at or datetime.min, x.trade_id)):
+            adopted = self._adopt(holdings)
+            for f in sorted(fills, key=lambda x: (x.filled_at or datetime.min.replace(tzinfo=timezone.utc), x.trade_id)):
                 if f.trade_id in self._seen:
                     continue
-                self._seen.add(f.trade_id)
-                self.book(f)
-                n += 1
-        return SyncResult(connected=True, message=st.message, new_fills=n, check_ins=list(self.pending.values()))
+                if self.store is not None and not self.store.once(f"deskfill#{f.trade_id}", days=400):
+                    self.refresh()  # another process booked it; pick up its event
+                    continue
+                booked.append(self.book(f))
+            gone = self._closed_outside(holdings, positions, fills)
+        return SyncResult(connected=True, message=st.message, new_fills=len(booked), check_ins=list(self.pending.values()),
+                          booked=booked, adopted=adopted, closed_outside=gone)
+
+    def _adopt(self, holdings: list) -> list[str]:
+        """Take over holdings the ledger does not have yet (bought before the app, or on a day it did not see)."""
+        out = []
+        for h in holdings:
+            qty = h.quantity - getattr(h, "sold_today", 0)
+            if qty <= 0 or self.gate.held(h.symbol) > 0:
+                continue
+            try:
+                a = self.chart(h.symbol)
+            except ValueError:  # no candles stored for it yet
+                continue
+            price = a.candles[-1].close if a.candles else h.last_price
+            plan = plan_for_holding(h.symbol, a, price)
+            if plan is None:
+                continue  # no swing low to set a stop under: shown as a position without a plan
+            day = datetime.now(timezone.utc).date().isoformat()
+            if self.store is not None and not self.store.once(f"adopt#{h.symbol}#{day}", days=30):
+                self.refresh()
+                continue
+            self._emit("adopt", symbol=h.symbol, quantity=qty, price=round(price, 2), kite_avg=h.average_price,
+                       plan=plan.model_dump(mode="json"), at=datetime.now(timezone.utc).isoformat())
+            out.append(h.symbol)
+        return out
+
+    def _closed_outside(self, holdings: list, positions: list, fills: list[Fill]) -> list[str]:
+        """A tracked position that is on neither the holdings nor today's positions was sold on a day the app did
+        not read: book it out at the last price so the ledger matches Kite."""
+        on_kite = {h.symbol for h in holdings if h.quantity - getattr(h, "sold_today", 0) > 0}
+        on_kite |= {p.symbol for p in positions if p.quantity > 0}
+        on_kite |= {f.symbol for f in fills if f.side == Side.BUY}
+        out = []
+        for p in self.gate.positions():
+            if p.symbol in on_kite:
+                continue
+            self._emit("closed_outside", symbol=p.symbol, quantity=p.quantity, price=p.ltp, at=datetime.now(timezone.utc).isoformat())
+            out.append(p.symbol)
+        return out
 
     def book(self, f: Fill) -> CheckIn:
-        """Book one fill through the gate and queue its check-in."""
-        g = self.gate
+        """Book one fill through the gate and queue its check-in. Everything that depends on the chart (the plan of
+        a new buy, the exit reason of a sell) is worked out here and saved with the event, so a replay gives the
+        same result without reading the chart again."""
+        new_plan = None
+        reason = None
+        if f.side == Side.BUY:
+            if self.gate.open_plan_for(f.symbol) is None:
+                try:
+                    p = plan_from_call(f.symbol, self.chart(f.symbol))
+                except ValueError:
+                    p = None
+                new_plan = p.model_dump(mode="json") if p else None
+        else:
+            plan = self.gate.open_plan_for(f.symbol)
+            if plan:
+                try:
+                    call = self.call_for(plan)
+                    reason = call.exit_reason if call.action in ("exit", "book_partial") else None
+                except ValueError:
+                    reason = None
+        e = self._emit("fill", fill=f.model_dump(mode="json"), new_plan=new_plan, exit_reason=reason, check_in_id=uuid.uuid4().hex[:10],
+                       at=_iso(f.filled_at) or datetime.now(timezone.utc).isoformat())
+        return self.pending[e["check_in_id"]]
+
+    def _apply_fill(self, e: dict) -> None:
+        g, f = self.gate, Fill(**e["fill"])
+        self._seen.add(f.trade_id)
+        at = f.filled_at or self._at(e)
         if f.side == Side.BUY:
             plan = g.open_plan_for(f.symbol)
             phase: Phase = "before"
-            if plan is None:
-                p = plan_from_call(f.symbol, self.chart(f.symbol))
-                plan = g.create_plan(p) if p else None
-            o = g.record_trade(OrderRequest(symbol=f.symbol, side=Side.BUY, quantity=f.quantity, plan_id=plan.id if plan else None), f.price, f.filled_at)
+            if plan is None and e.get("new_plan"):
+                plan = g.create_plan(TradePlan(**e["new_plan"]))
+            o = g.record_trade(OrderRequest(symbol=f.symbol, side=Side.BUY, quantity=f.quantity, plan_id=plan.id if plan else None), f.price, at)
             if plan:
                 self._entry_qty[plan.id] = self._entry_qty.get(plan.id, 0) + f.quantity
         else:
             plan = g.open_plan_for(f.symbol)
-            reason = None
-            if plan:
-                call = self.call_for(plan)
-                reason = call.exit_reason if call.action in ("exit", "book_partial") else None
-            o = g.record_trade(OrderRequest(symbol=f.symbol, side=Side.SELL, quantity=f.quantity, exit_reason=reason), f.price, f.filled_at)
+            o = g.record_trade(OrderRequest(symbol=f.symbol, side=Side.SELL, quantity=f.quantity, exit_reason=e.get("exit_reason")), f.price, at)
             phase = "after" if g.held(f.symbol) == 0 else "during"
-        c = CheckIn(id=uuid.uuid4().hex[:10], plan_id=plan.id if plan else None, symbol=f.symbol, phase=phase, side=f.side,
+        c = CheckIn(id=e["check_in_id"], plan_id=plan.id if plan else None, symbol=f.symbol, phase=phase, side=f.side,
                     quantity=f.quantity, price=f.price, ts=f.filled_at, message=o.message)
         self.pending[c.id] = c
+
+    # ---------- check-ins and settings ----------
+    def answer(self, check_in_id: str, a: CheckInAnswer) -> CheckIn:
+        self.refresh()
+        c = self.pending[check_in_id]
+        self._emit("answer", check_in_id=check_in_id, emotion=a.emotion, note=a.note)
         return c
 
-    def answer(self, check_in_id: str, a: CheckInAnswer) -> CheckIn:
-        c = self.pending.pop(check_in_id)
-        if c.plan_id and c.plan_id in self.gate.records:
+    def _apply_answer(self, check_in_id: str, a: CheckInAnswer) -> None:
+        c = self.pending.pop(check_in_id, None)
+        if c and c.plan_id and c.plan_id in self.gate.records:
             from app.risk.psychology import Emotions
             rec = self.gate.records[c.plan_id]
             note = " / ".join(x for x in (rec.emotions.note, a.note.strip()) if x)
-            self.gate.set_emotions(c.plan_id, Emotions(**{c.phase: a.emotion}, note=note))
-        return c
+            self.gate.set_emotions(c.plan_id, Emotions(**{**rec.emotions.model_dump(), c.phase: a.emotion, "note": note}))
 
+    def set_params(self, p: RiskParams) -> RiskParams:
+        self._emit("params", params=p.model_dump(mode="json"), at=datetime.now(timezone.utc).isoformat())
+        return self.gate.params
+
+    # ---------- management calls ----------
     def call_for(self, plan: TradePlan) -> PositionCall:
         a = self.chart(plan.symbol)
         rec = self.gate.records[plan.id]
@@ -137,19 +319,26 @@ class TradeDesk:
         avg = next((p.avg_price for p in self.gate.positions() if p.symbol == plan.symbol), rec.fill_price or plan.entry)
         k0 = entry_index(a.candles, rec.opened_at) if rec.opened_at else len(a.candles) - 1
         ltp = a.candles[-1].close if a.candles else avg
-        return manage_position(plan, a.candles, k0, held, qty0, avg, ltp, a.external.swings, a.external.events,
+        call = manage_position(plan, a.candles, k0, held, qty0, avg, ltp, a.external.swings, a.external.events,
                                plan.rules.trail_buffer_pct)
+        if rec.adopted:
+            call = call.model_copy(update={"adopted": True, "kite_avg_price": rec.kite_avg_price})
+        return call
 
     def calls(self) -> list[PositionCall]:
         """One call per open position: tracked plans from the gate, plus Kite positions the gate has no plan for."""
+        self.refresh()
         out, seen = [], set()
         for p in self.gate.positions():
             plan = self.gate.open_plan_for(p.symbol)
-            out.append(self.call_for(plan) if plan else untracked_call(p.symbol, p.quantity, p.avg_price, p.ltp))
+            try:
+                out.append(self.call_for(plan) if plan else untracked_call(p.symbol, p.quantity, p.avg_price, p.ltp))
+            except ValueError:  # no chart data for it
+                out.append(untracked_call(p.symbol, p.quantity, p.avg_price, p.ltp))
             seen.add(p.symbol)
         if self.account.status().connected:
             try:
-                rows = [(h.symbol, h.quantity, h.average_price, h.last_price) for h in self.account.holdings()]
+                rows = [(h.symbol, h.quantity - h.sold_today, h.average_price, h.last_price) for h in self.account.holdings()]
                 rows += [(x.symbol, x.quantity, x.average_price, x.last_price) for x in self.account.positions() if x.product == "CNC"]
             except BrokerNotConnected:
                 rows = []

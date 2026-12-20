@@ -4,7 +4,8 @@ api      the FastAPI app behind the Lambda function URL (the Pages Function forw
 evening  the 6:30 PM IST scan; invoke by hand with {"refresh_universe": true} to re-run the weekly filters now.
          Afterwards, Kite price alerts are synced to the Radar buy zones (when Kite is logged in today).
 morning  8:30 AM IST: the Kite login link alert
-market   every 5 minutes, 9:15-15:35 IST: new fills (journal + check-in alert) and management alerts
+market   every 5 minutes, 9:15-15:35 IST: new fills booked (saved in DynamoDB) with a check-in alert, holdings
+         from before the app adopted, and alerts when a management call asks to change the stop-loss, book or exit
 Each scheduled run ends by sending new alerts to Telegram and web push (app/notify/dispatch.py), once each.
 """
 import logging
@@ -56,14 +57,20 @@ def morning(event, context):
     from app.config import settings
     from app.kite import watch
 
+    from app.market_calendar import is_trading_day
+
+    today = datetime.now(watch.IST).date()
+    if not is_trading_day(today):
+        return {"skipped": "market closed today"}
     store = get_store()
-    watch.morning(store, settings.ui_origin, datetime.now(watch.IST).date())
+    watch.morning(store, settings.ui_origin, today)
     return {"delivered": _deliver(store)}
 
 
 def market(event, context):
     from datetime import datetime, timezone
 
+    from app.api.deps import desk
     from app.cloud.secrets import MissingSecret
     from app.cloud.store import get_store
     from app.kite import session, watch
@@ -73,10 +80,13 @@ def market(event, context):
     if not watch.in_market_hours(now):
         return {"skipped": "outside market hours"}
     store = get_store()
-    try:
-        result = session.guarded(store, lambda k: watch.poll(store, k, now))
-    except (session.NotLoggedIn, MissingSecret, KiteError) as e:
-        result = {"skipped": str(e)}
+    if session.current(store) is None:
+        result = {"skipped": "no Kite login today"}
+    else:
+        try:
+            result = watch.poll(store, desk(), now)
+        except (MissingSecret, KiteError) as e:
+            result = {"skipped": str(e)}
     result["delivered"] = _deliver(store)
     logging.info("market poll: %s", result)
     return result

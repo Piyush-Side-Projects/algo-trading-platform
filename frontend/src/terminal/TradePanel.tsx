@@ -115,7 +115,7 @@ function PositionCallCard({ c }: { c: PositionCall }) {
   return (
     <section className="border-b border-hairline p-3" aria-label="Open position call">
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-[13px] font-semibold">Open position</span>
+        <span className="text-[13px] font-semibold">Open position{c.adopted && <span className="font-normal text-fg-2"> held before the app</span>}</span>
         <ActionTag a={c.action} />
       </div>
       <p className="text-[13px] font-medium text-fg">{c.headline}</p>
@@ -123,7 +123,8 @@ function PositionCallCard({ c }: { c: PositionCall }) {
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12px]">
         <Row k="Held" v={`${c.quantity}${c.entry_quantity !== c.quantity ? ` of ${c.entry_quantity}` : ""}`} />
         <Row k="Open" v={c.open_r != null ? `${c.open_r >= 0 ? "+" : ""}${c.open_r.toFixed(2)}R` : "–"} tone={c.open_r == null ? undefined : c.open_r >= 0 ? "text-bull" : "text-bear"} />
-        <Row k="Avg" v={fmt(c.avg_price)} />
+        <Row k={c.adopted ? "Taken over at" : "Avg"} v={fmt(c.avg_price)} />
+        {c.adopted && c.kite_avg_price != null && <Row k="Kite avg" v={fmt(c.kite_avg_price)} />}
         <Row k="LTP" v={fmt(c.ltp)} />
         {c.stop != null && <Row k="Stop" v={fmt(c.stop)} tone="text-bear" />}
         {c.initial_stop != null && c.stop !== c.initial_stop && <Row k="Initial stop" v={fmt(c.initial_stop)} />}

@@ -372,6 +372,19 @@ class RiskGate:
                                                  warnings=ws + warn))
         return msg
 
+    def adopt(self, plan: TradePlan, quantity: int, price: float, kite_avg: float, at: datetime | None = None) -> TradePlan:
+        """Take over a holding bought before the app: book it at `price` (that day's close) under `plan`, without
+        the entry rules (it is not a new trade) and without counting it as one today. Results in R and rupees are
+        measured from the adoption price; Kite's own average stays on the record."""
+        p = self.create_plan(plan)
+        with self._lock:
+            now = at or self.clock()
+            self._cash -= price * quantity
+            self._book[p.symbol] = (quantity, price)
+            self._open_plan(p, OrderRequest(symbol=p.symbol, side=Side.BUY, quantity=quantity, plan_id=p.id), price, now)
+            self.records[p.id] = self.records[p.id].model_copy(update={"adopted": True, "kite_avg_price": round(kite_avg, 2)})
+            return self.plans[p.id]
+
     def open_plan_for(self, symbol: str) -> TradePlan | None:
         pid = self._open.get(symbol, ("",))[0]
         return self.plans.get(pid) if pid else None
@@ -380,10 +393,16 @@ class RiskGate:
         return self._book.get(symbol, (0, 0.0))[0]
 
     # ---- ledger of the booked fills ----
+    def _ltp(self, sym: str, fallback: float) -> float:
+        try:
+            return self._data.quote(sym).ltp
+        except ValueError:  # no candles stored for it (e.g. a stock outside the scan universe)
+            return fallback
+
     def positions(self) -> list[Position]:
         out = []
         for sym, (qty, avg) in self._book.items():
-            ltp = self._data.quote(sym).ltp
+            ltp = self._ltp(sym, avg)
             risk, stop = self._trade.get(sym, (0.0, None))
             pnl = round((ltp - avg) * qty, 2)
             out.append(Position(symbol=sym, quantity=qty, avg_price=round(avg, 2), ltp=ltp, pnl=pnl, stop=stop,
@@ -391,7 +410,7 @@ class RiskGate:
         return out
 
     def funds(self) -> Funds:
-        pv = sum(self._data.quote(s).ltp * q for s, (q, _) in self._book.items())
+        pv = sum(self._ltp(s, avg) * q for s, (q, avg) in self._book.items())
         return Funds(cash=round(self._cash, 2), positions_value=round(pv, 2), equity=round(self._cash + pv, 2),
                      realised_pnl=round(self._realised, 2))
 

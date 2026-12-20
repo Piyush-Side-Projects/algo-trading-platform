@@ -5,7 +5,7 @@ import { NO_LAYERS } from "./layers";
 import { useTheme } from "../theme";
 import { cn } from "@/lib/utils";
 import type { Trend } from "../types";
-import { useDesk } from "./desk";
+import { TIMEFRAMES, useDesk } from "./desk";
 
 type Overlay = "swings" | "structure" | "retests" | "ob" | "fvg" | "breaker" | "pd" | "ote" | "idm" | "liquidity" | "volume";
 const OVERLAYS: { key: Overlay; label: string; title: string }[] = [
@@ -44,7 +44,7 @@ function layersFor(on: Set<Overlay>): Layers {
 const trendTone = (t: Trend | null | undefined) => (t === "bullish" ? "text-bull" : t === "bearish" ? "text-bear" : "text-fg-2");
 
 export default function ChartWorkspace() {
-  const { analysis: data, analysisError, symbol, interval } = useDesk();
+  const { analysis: data, analysisError, symbol, interval, setInterval } = useDesk();
   const [theme] = useTheme();
   const [on, setOn] = useState<Set<Overlay>>(() => new Set(DEFAULT_ON));
   const [hover, setHover] = useState<number | null>(null);
@@ -76,13 +76,24 @@ export default function ChartWorkspace() {
           <div className="ml-auto flex items-center gap-3 text-[11px]">
             <span><span className="label mr-1 text-[10px]">Ext</span><span className={trendTone(data.external.trend)}>{data.external.trend}</span></span>
             <span><span className="label mr-1 text-[10px]">Int</span><span className={trendTone(data.internal.trend)}>{data.internal.trend}</span></span>
-            {data.htf_interval && <span><span className="label mr-1 text-[10px]">HTF {data.htf_interval}</span><span className={trendTone(data.htf_trend)}>{data.htf_trend ?? "–"}</span></span>}
+            {data.htf_interval && <span><span className="label mr-1 text-[10px]">{data.htf_interval} trend</span><span className={trendTone(data.htf_trend)}>{data.htf_trend ?? "–"}</span></span>}
             {pd && <span className="num"><span className="label mr-1 font-sans text-[10px]">EQ</span><span className="text-fg">{fmt(pd.equilibrium)}</span></span>}
           </div>
         )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-hairline px-2 py-1" role="group" aria-label="Chart overlays">
+      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-hairline px-2 py-1">
+        <div role="radiogroup" aria-label="Chart timeframe" className="mr-1 flex h-6 shrink-0 items-center rounded-sm border border-hairline">
+          {TIMEFRAMES.map((t, i) => (
+            <button key={t.interval} type="button" role="radio" aria-checked={interval === t.interval} onClick={() => setInterval(t.interval)}
+              title={t.title}
+              className={cn("num flex h-full items-center px-2 text-[11px] text-fg-2 transition-colors hover:text-fg", i > 0 && "border-l border-hairline",
+                interval === t.interval && "bg-cta-tint text-fg")}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-1" role="group" aria-label="Chart overlays">
         {OVERLAYS.map((o) => (
           <button key={o.key} type="button" title={o.title} aria-pressed={on.has(o.key)} onClick={() => toggle(o.key)}
             className={cn("h-6 shrink-0 rounded-sm border px-2 text-[11px] whitespace-nowrap transition-colors",
@@ -90,6 +101,7 @@ export default function ChartWorkspace() {
             {o.label}
           </button>
         ))}
+        </div>
       </div>
 
       <div className={cn("relative min-h-0 flex-1 transition-opacity", stale && "opacity-50")}>

@@ -1,18 +1,19 @@
-// 44px single-row top bar: symbol, HTF/MTF/LTF switcher, day/week R-loss meter, alert bell, Kite status, rupee P&L toggle, theme.
+// 44px single-row top bar: symbol, NSE market status, day/week R-loss meter, alert bell, Kite status, rupee P&L toggle, theme.
 import { Eye, EyeOff, ListFilter, Moon, PanelRight, PlugZap, Sun, Unplug } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useShowMoney } from "../format";
 import { useTheme } from "../theme";
 import AlertBell from "../notify/AlertBell";
-import { TIMEFRAMES, useDesk } from "./desk";
+import { useDesk } from "./desk";
+import { useMarketStatus } from "./market";
 
 const ICON = { size: 15, strokeWidth: 1.5 } as const;
 
 export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpen, leftDocked, rightDocked }: {
   onToggleLeft: () => void; onToggleRight: () => void; leftOpen: boolean; rightOpen: boolean; leftDocked: boolean; rightDocked: boolean;
 }) {
-  const { quotes, symbol, setSymbol, interval, setInterval, gate, health, offline } = useDesk();
+  const { quotes, symbol, setSymbol, gate, health, offline } = useDesk();
   const [showMoney, setShowMoney] = useShowMoney();
   const [theme, setTheme] = useTheme();
   const q = quotes.find((x) => x.symbol === symbol);
@@ -40,18 +41,10 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
         )}
       </label>
 
-      <div role="radiogroup" aria-label="Chart timeframe" className="flex h-7 items-center rounded-sm border border-hairline">
-        {TIMEFRAMES.map((t, i) => (
-          <button key={t.interval} type="button" role="radio" aria-checked={interval === t.interval} onClick={() => setInterval(t.interval)}
-            className={cn("flex h-full items-center gap-1.5 px-2.5 text-[12px] text-fg-2 transition-colors hover:text-fg", i > 0 && "border-l border-hairline",
-              interval === t.interval && "bg-cta-tint text-fg")}>
-            <span className="label hidden text-[10px] text-inherit min-[1100px]:inline">{t.role}</span>
-            <span className="num">{t.label}</span>
-          </button>
-        ))}
-      </div>
 
       <div className="ml-auto flex items-center gap-4">
+        <MarketBadge />
+
         {gate && <LossMeters day={gate.status.day_r} dayLimit={gate.status.daily_limit_r} week={gate.status.week_r} weekLimit={gate.status.weekly_limit_r} />}
 
         <AlertBell />
@@ -107,6 +100,27 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
         </button>}
       </div>
     </header>
+  );
+}
+
+// NSE open / pre-open / closed, from the clock and the bundled holiday calendar (no API calls).
+function MarketBadge() {
+  const m = useMarketStatus();
+  const dot = m.phase === "open" ? "bg-bull" : m.phase === "pre_open" ? "bg-warn" : "bg-fg-3";
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="flex h-7 items-center gap-1.5 text-[12px] text-fg-2" aria-label={`${m.label}: ${m.reason}`}>
+          <span className={cn("size-1.5 rounded-full", dot)} aria-hidden />
+          <span className={m.phase === "open" ? "text-fg" : undefined}>{m.phase === "pre_open" ? "Pre-open" : m.phase === "open" ? "Open" : "Closed"}</span>
+          <span className="hidden text-fg-3 min-[1280px]:inline">{m.reason}</span>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        NSE {m.phase === "open" ? "open" : m.phase === "pre_open" ? "pre-open" : "closed"}: {m.reason}.{m.next ? ` Next session ${m.next} IST.` : ""}
+        {!m.calendarKnown && " This year's NSE holiday list isn't in the app yet, so holidays aren't shown."}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

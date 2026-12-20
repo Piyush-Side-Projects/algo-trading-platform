@@ -7,11 +7,12 @@ import type { AnalysisParamSpecs, AnalysisResult, CheckIn, Funds, GateRisk, Guar
 import { defaults } from "./layers";
 import { scan, type ScanRow } from "./scanner";
 
-// Swing default: structure on Weekly, setup on Daily, entry on 4H.
+// Chart timeframes for the open stock (the scanner always reads 1D): Weekly for structure, Daily for the setup,
+// 4H for the entry.
 export const TIMEFRAMES = [
-  { role: "HTF", interval: "1w", label: "1W" },
-  { role: "MTF", interval: "1d", label: "1D" },
-  { role: "LTF", interval: "4h", label: "4H" },
+  { interval: "1w", label: "1W", title: "Weekly: the bigger trend" },
+  { interval: "1d", label: "1D", title: "Daily: where setups and calls are read" },
+  { interval: "4h", label: "4H", title: "4 hour: entry timing" },
 ] as const;
 const SCAN_INTERVAL = "1d";
 const BARS: Record<string, number> = { "1w": 200, "1d": 250, "4h": 300 };
@@ -95,7 +96,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const connected = !!kite?.status.connected;
   useEffect(() => {
     if (!connected) return;
-    const tick = () => api.sync().then((r) => { if (r.new_fills) refreshAccount(); else setCheckIns(r.check_ins); }).catch(() => {});
+    const tick = () => api.sync().then((r) => { if (r.new_fills || r.adopted?.length || r.closed_outside?.length) refreshAccount(); else setCheckIns(r.check_ins); }).catch(() => {});
     tick();
     const t = window.setInterval(tick, SYNC_MS);
     return () => window.clearInterval(t);

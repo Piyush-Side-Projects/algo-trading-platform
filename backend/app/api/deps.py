@@ -33,4 +33,13 @@ def chart(symbol: str, interval: str = "1d") -> AnalysisResult:
 
 @lru_cache
 def desk() -> TradeDesk:
-    return TradeDesk(account(), gate(), chart)
+    """Trades, plans, feelings and gate settings are saved in the state store (DynamoDB on AWS) and replayed here."""
+    from app.cloud.store import get_store
+    return TradeDesk(account(), gate(), chart, get_store())
+
+
+def fresh_gate() -> RiskGate:
+    """The gate with every saved trade applied, including ones another process booked."""
+    d = desk()
+    d.refresh()
+    return d.gate
