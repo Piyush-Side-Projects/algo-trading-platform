@@ -1,5 +1,6 @@
 // Center workspace: full-height Lightweight Charts canvas with toggleable SMC overlays.
 import { useMemo, useState } from "react";
+import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import StructureChart, { type Layers } from "../components/StructureChart";
 import { NO_LAYERS } from "./layers";
 import { useTheme } from "../theme";
@@ -43,7 +44,7 @@ function layersFor(on: Set<Overlay>): Layers {
 
 const trendTone = (t: Trend | null | undefined) => (t === "bullish" ? "text-bull" : t === "bearish" ? "text-bear" : "text-fg-2");
 
-export default function ChartWorkspace() {
+export default function ChartWorkspace({ panelOpen, onTogglePanel }: { panelOpen: boolean; onTogglePanel: () => void }) {
   const { analysis: data, analysisError, symbol, interval, setInterval, offline } = useDesk();
   const [theme] = useTheme();
   const [on, setOn] = useState<Set<Overlay>>(() => new Set(DEFAULT_ON));
@@ -62,7 +63,8 @@ export default function ChartWorkspace() {
 
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label="Chart">
-      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-hairline px-3 py-1">
+      <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-hairline pr-1.5 pl-3">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 py-1">
         {symbol && <span className="text-[12px] font-semibold text-fg">{symbol}</span>}
         {c ? (
           <dl className="num flex flex-wrap items-baseline gap-x-3 text-[11px]">
@@ -81,6 +83,12 @@ export default function ChartWorkspace() {
             {pd && <span className="num"><span className="label mr-1 font-sans text-[10px]">EQ</span><span className="text-fg">{fmt(pd.equilibrium)}</span></span>}
           </div>
         )}
+      </div>
+        <button type="button" onClick={onTogglePanel} aria-pressed={panelOpen}
+          aria-label={panelOpen ? "Hide call panel" : "Show call panel"} title={panelOpen ? "Hide call panel" : "Show call panel"}
+          className={cn("grid size-7 shrink-0 place-items-center rounded-sm text-fg-2 transition-colors hover:bg-elevated hover:text-fg", panelOpen && "text-fg")}>
+          {panelOpen ? <PanelRightClose size={15} strokeWidth={1.5} /> : <PanelRightOpen size={15} strokeWidth={1.5} />}
+        </button>
       </div>
 
       <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-hairline px-2 py-1">

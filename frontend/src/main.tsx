@@ -3,8 +3,10 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./styles.css";
 import { registerServiceWorker } from "./notify/push";
+import { listenForInstall } from "./notify/install";
 
 registerServiceWorker();
+listenForInstall();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

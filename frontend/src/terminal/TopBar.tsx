@@ -1,5 +1,5 @@
 // 44px single-row top bar: Sutra logo, NSE market status, day/week R-loss meter, alert bell, Kite status, account value (hideable), theme.
-import { Eye, EyeOff, Moon, PanelRight, PlugZap, Sun, Unplug } from "lucide-react";
+import { Eye, EyeOff, Moon, PlugZap, Sun, Unplug } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { mask, money, useShowMoney } from "../format";
@@ -11,7 +11,7 @@ import { SutraLogo } from "../brand/SutraMark";
 
 const ICON = { size: 15, strokeWidth: 1.5 } as const;
 
-export default function TopBar({ onToggleRight, rightOpen, rightDocked }: { onToggleRight: () => void; rightOpen: boolean; rightDocked: boolean }) {
+export default function TopBar() {
   const { gate, health, offline, funds, kite } = useDesk();
   const [showMoney, setShowMoney] = useShowMoney();
   const [theme, setTheme] = useTheme();
@@ -79,11 +79,6 @@ export default function TopBar({ onToggleRight, rightOpen, rightDocked }: { onTo
           <TooltipContent side="bottom">Switch to the {theme === "light" ? "dark" : "light"} theme. Kept in this browser.</TooltipContent>
         </Tooltip>
 
-
-        {!rightDocked && <button type="button" onClick={onToggleRight} aria-label="Toggle trade panel" aria-pressed={rightOpen}
-          className={cn("grid size-7 place-items-center rounded-sm text-fg-2 transition-colors hover:bg-elevated hover:text-fg", rightOpen && "bg-elevated text-fg")}>
-          <PanelRight {...ICON} />
-        </button>}
       </div>
     </header>
   );

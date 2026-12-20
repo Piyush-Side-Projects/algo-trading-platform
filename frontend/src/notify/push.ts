@@ -1,10 +1,8 @@
 // Web push for the installed app. The service worker (public/sw.js) shows the notification; the backend sends it.
 // iPhone / iPad: Safari only allows this for the app added to the Home Screen and opened from that icon (iOS 16.4+).
+import { isIos, isStandalone as standalone } from "./install";
 
 export type PushState = "unsupported" | "needs-home-screen" | "denied" | "off" | "on";
-
-const isIos = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-const standalone = () => window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
 
 export function registerServiceWorker() {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);

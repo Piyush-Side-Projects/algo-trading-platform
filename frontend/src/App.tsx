@@ -1,4 +1,4 @@
-// Trading cockpit: 44px top bar, positions + scanner rail (260px), center workspace, call panel (320px). See DESIGN.md.
+// Trading cockpit: 44px top bar, positions + scanner rail (260px), center workspace, call panel (320px, Chart tab only). See DESIGN.md.
 import { useEffect, useState } from "react";
 import { CandlestickChart, ChartNoAxesCombined, NotebookPen, PanelLeftClose, PanelLeftOpen, Settings, Wallet } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -56,8 +56,17 @@ function Cockpit() {
   // choice is kept in this browser. From 900px it sits beside the view, below the tabs; narrower, it slides over.
   const [leftOpen, setLeftOpenState] = useState(() => localStorage.getItem("leftPanel") !== "0");
   const setLeftOpen = (v: boolean) => { setLeftOpenState(v); localStorage.setItem("leftPanel", v ? "1" : "0"); };
+  // Call panel (Call / 7-Stage): only on the Chart tab, opened and closed from the chart's own strip. Docked from
+  // 1280px (the choice is kept in this browser), a drawer over the chart below that.
+  const [rightPinned, setRightPinnedState] = useState(() => localStorage.getItem("rightPanel") !== "0");
   const [rightDrawer, setRightDrawer] = useState(false);
   const leftDocked = mid, rightDocked = wide;
+  const onChart = view === "chart";
+  const rightOpen = onChart && (rightDocked ? rightPinned : rightDrawer);
+  const toggleRight = () => {
+    if (rightDocked) { setRightPinnedState(!rightPinned); localStorage.setItem("rightPanel", rightPinned ? "0" : "1"); }
+    else { setRightDrawer((o) => !o); if (!leftDocked) setLeftOpenState(false); }
+  };
   const showLeft = leftDocked ? leftOpen : leftOpen && !rightDrawer;
 
   // Gate, tilt, positions and calls: refresh whenever the view changes.
@@ -78,7 +87,7 @@ function Cockpit() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <TopBar rightOpen={rightDrawer} rightDocked={rightDocked} onToggleRight={() => setRightDrawer((o) => !o)} />
+      <TopBar />
 
       <nav aria-label="Workspace" className="flex h-9 shrink-0 items-stretch border-b border-hairline bg-panel">
         <button type="button" onClick={() => setLeftOpen(!leftOpen)} aria-label={leftOpen ? "Hide positions and scanner" : "Show positions and scanner"}
@@ -88,7 +97,7 @@ function Cockpit() {
         </button>
         <div className="flex min-w-0 items-stretch overflow-x-auto">
           {VIEWS.map(({ key, label, icon: Icon }) => (
-            <button key={key} type="button" onClick={() => { setView(key); if (!leftDocked) setLeftOpenState(false); }} aria-current={view === key ? "page" : undefined}
+            <button key={key} type="button" onClick={() => { setView(key); setRightDrawer(false); if (!leftDocked) setLeftOpenState(false); }} aria-current={view === key ? "page" : undefined}
               className={cn("relative flex shrink-0 items-center gap-1.5 px-2.5 text-[12px] min-[1100px]:px-3 text-fg-2 transition-colors hover:text-fg",
                 view === key && "text-fg after:absolute after:inset-x-2 after:bottom-0 after:h-px after:bg-cta")}>
               <Icon size={14} strokeWidth={1.5} className="hidden min-[1100px]:block" />
@@ -107,17 +116,17 @@ function Cockpit() {
 
         <main className="flex min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1">
-            {view === "chart" ? <ChartWorkspace /> : view === "kite" ? <KiteView /> : view === "journal" ? <JournalView /> : view === "report" ? <ReportView /> : <SettingsView />}
+            {view === "chart" ? <ChartWorkspace panelOpen={rightOpen} onTogglePanel={toggleRight} /> : view === "kite" ? <KiteView /> : view === "journal" ? <JournalView /> : view === "report" ? <ReportView /> : <SettingsView />}
           </div>
         </main>
 
-        {(rightDocked || rightDrawer) && (
+        {rightOpen && (
           <div className={cn("w-[320px] shrink-0 border-l border-hairline", !rightDocked && "absolute inset-y-0 right-0 z-30")}>
             <TradePanel />
           </div>
         )}
 
-        {((!leftDocked && showLeft) || (!rightDocked && rightDrawer)) && (
+        {((!leftDocked && showLeft) || (!rightDocked && rightOpen)) && (
           <button type="button" aria-label="Close panel" className="absolute inset-0 z-20 bg-canvas/60"
             onClick={() => { setRightDrawer(false); if (!leftDocked) setLeftOpenState(false); }} />
         )}

@@ -1,10 +1,11 @@
 // Settings tab beside Journal: appearance, where alerts reach you and which ones, risk limits,
 // and the Kite connection. Everything is saved on the server, so the phone and the desktop share it.
 import { useEffect, useState } from "react";
-import { LogIn } from "lucide-react";
+import { Check, LogIn } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { disablePush, enablePush, pushState, type PushState } from "../notify/push";
+import { addToHomeScreen, isTouch, useInstall } from "../notify/install";
 import { useDesk } from "../terminal/desk";
 import { saveSettings, useSettings, type AlertTypes } from "./store";
 
@@ -43,7 +44,7 @@ export default function SettingsView() {
           </Line>
         </Section>
         <Notifications />
-        <Section title="Alert types" note="Every alert stays in the bell; these choose what is also sent to your phone.">
+        <Section title="Alert types">
           {ALERTS.map((a) => (
             <Line key={a.key} label={a.label} hint={a.hint}>
               <Switch on={s?.alerts[a.key] ?? true} disabled={!s} onChange={(v) => saveSettings({ alerts: { [a.key]: v } as unknown as AlertTypes })} label={a.label} />
@@ -74,18 +75,23 @@ function Notifications() {
     finally { setBusy(false); }
   };
   return (
-    <Section title="Notifications">
-      <Line label="Push notifications" hint="To every phone, iPad or browser that allowed them">
-        <Switch on={s?.push_enabled ?? true} disabled={!s} onChange={(v) => saveSettings({ push_enabled: v })} label="Push notifications" />
-      </Line>
-      <Line label="This device" hint={push === "needs-home-screen" ? "On iPhone and iPad: Share, Add to Home Screen, then allow here" : push === "denied" ? "Blocked in the browser's settings" : push === "unsupported" ? "This browser can't show notifications" : undefined}>
+    <>
+    <Section title="This device">
+      <HomeScreen />
+      <Line label="Notifications" hint={push === "needs-home-screen" ? "Open Sutra from its Home Screen icon to allow them" : push === "denied" ? "Blocked in the browser's settings" : push === "unsupported" ? "This browser can't show notifications" : undefined}>
         {push === "on" || push === "off" ? (
           <button type="button" onClick={togglePush} disabled={busy}
             className={cn("h-7 rounded-sm px-2.5 text-[12px] transition-colors disabled:opacity-60",
               push === "on" ? "border border-hairline text-fg-2 hover:text-fg" : "bg-cta-fill text-[var(--on-accent)] hover:bg-cta-fill/90")}>
             {push === "on" ? "Turn off here" : "Allow notifications"}
           </button>
-        ) : <span className="text-[12px] text-fg-3">{push === null ? "…" : "Not available"}</span>}
+        ) : push === null ? <span className="text-[12px] text-fg-3">…</span> : null}
+      </Line>
+      {error && <p className="px-4 pb-2 text-[12px] text-bear">{error}</p>}
+    </Section>
+    <Section title="Notifications">
+      <Line label="Push notifications" hint="To every phone, tablet or browser that allowed them">
+        <Switch on={s?.push_enabled ?? true} disabled={!s} onChange={(v) => saveSettings({ push_enabled: v })} label="Push notifications" />
       </Line>
       <Line label="Telegram" hint={tg?.linked ? `Linked${tg.name ? ` to ${tg.name}` : ""}` : tg?.error && /not set/.test(tg.error) ? "Bot token not set up yet" : "Not linked"}>
         {tg?.linked ? (
@@ -95,8 +101,36 @@ function Notifications() {
             className="flex h-7 items-center rounded-sm border border-hairline px-2.5 text-[12px] text-fg-2 transition-colors hover:text-fg">Connect</a>
         )}
       </Line>
-      {error && <p className="px-4 pb-2 text-[12px] text-bear">{error}</p>}
     </Section>
+    </>
+  );
+}
+
+// Works on every phone, tablet and desktop: the browser's install prompt where there is one (Android, Chrome,
+// Edge), the share sheet on iPhone / iPad, and the browser menu elsewhere. Shows "Added" once it is there.
+function HomeScreen() {
+  const state = useInstall();
+  const [help, setHelp] = useState(false);
+  const touch = isTouch();
+  const action = touch ? "Add to Home Screen" : "Install app";
+  const added = state === "standalone" || state === "installed";
+  const hint = state === "standalone" ? "You're in the Home Screen app"
+    : state === "installed" ? (touch ? "Already on this device's Home Screen" : "Already installed on this computer")
+    : state === "share" ? "Opens the share sheet: pick Add to Home Screen"
+    : help ? `Open the browser menu and pick ${touch ? "Add to Home screen" : "Install"}` : undefined;
+  const add = async () => {
+    if (state === "menu") { setHelp(true); return; }
+    await addToHomeScreen();
+  };
+  return (
+    <Line label={touch ? "Home Screen app" : "Desktop app"} hint={hint}>
+      {added ? (
+        <span className="flex h-7 items-center gap-1.5 text-[12px] text-bull"><Check size={14} strokeWidth={1.5} />Added</span>
+      ) : (
+        <button type="button" onClick={add}
+          className="h-7 rounded-sm bg-cta-fill px-2.5 text-[12px] text-[var(--on-accent)] transition-colors hover:bg-cta-fill/90">{action}</button>
+      )}
+    </Line>
   );
 }
 
@@ -146,11 +180,10 @@ function Kite() {
   );
 }
 
-function Section({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="border-b border-hairline py-1">
       <h3 className="px-4 pt-3 pb-1 text-[12px] font-medium text-fg-2">{title}</h3>
-      {note && <p className="px-4 pb-1 text-[11px] leading-snug text-fg-3">{note}</p>}
       {children}
     </section>
   );
