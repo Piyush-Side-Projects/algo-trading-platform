@@ -1,10 +1,10 @@
-"""Order flow read through candles (video 17).
+"""Order flow read through candles.
 
 Candles are the lagging record of order flow: who dominated, where the other side was absorbed, and
 whether a key level was defended. Everything here is confirmation for the structure, never a signal on
 its own.
 
-* Per candle: the video's table (large bullish / bearish body, small body, long upper / lower wick), with
+* Per candle: the table (large bullish / bearish body, small body, long upper / lower wick), with
   "active defense" when the long wick sits on a key level, plus large candle x volume: genuine commitment
   (high volume) vs thin and reversal-prone (low volume).
 * Absorption: a tight sideways range at a key level (swing, order block or FVG), then the breakout direction

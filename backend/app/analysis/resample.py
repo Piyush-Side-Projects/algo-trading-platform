@@ -1,4 +1,4 @@
-"""Higher-timeframe candles for the alignment flag (video 10).
+"""Higher-timeframe candles for the alignment flag.
 
 Uses the data provider's own interval when it has one and builds weekly candles
 from daily ones. 4H is deliberately not mapped yet: how to cut NSE's

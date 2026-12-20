@@ -1,16 +1,16 @@
-"""Video 30: Optimal Trade Entry (62-79% of a qualifying leg)."""
+"""Optimal Trade Entry (62-79% of a qualifying leg)."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 
 from fastapi.testclient import TestClient
 
-from app.analysis.ote import OteParams, analyze_ote, ote_example
-from app.broker.demo import DemoBroker
+from app.analysis.ote import OteParams, analyze_ote
 from app.core.models import Candle, OrderRequest, Side
 from app.data.simulated import SimulatedDataProvider
 from app.main import app
 from app.risk.gate import RiskGate
 from app.risk.management import TargetLeg, TradePlan
+from tests.helpers import submit
 
 T0 = datetime(2026, 3, 2, 3, 45, tzinfo=timezone.utc)
 BASE = [(1500, 1505, 1495, 1500)] * 20
@@ -67,25 +67,16 @@ def test_confirm_entry_and_invalidation():
     assert s.state == "invalidated"
 
 
-def test_example_original_and_nse_same_r():
-    ex = ote_example(1_000_000, 1, 50)
-    o, n = ex["original"], ex["nse"]
-    assert o["levels"]["70.5"] == 4114.62 and (o["entry"], o["stop"], o["t1"], o["final"]) == (4115, 4101, 4140, 4170)
-    assert (n["r_t1"], n["r_final"]) == (o["r_t1"], o["r_final"]) == (1.79, 3.93)
-    assert n["levels"]["70.5"] == 1486.55 and n["shares"] == 285 and n["position"] <= 500_000
-    assert ex["stop_at_79"]["stop"] == 1478.9
-
-
 def test_gate_ote_rule():
     d = SimulatedDataProvider()
-    g = RiskGate(DemoBroker(d, 1_000_000), d)
+    g = RiskGate(d)
     ltp = d.quote("SBIN").ltp
     base = dict(symbol="SBIN", entry=ltp, stop=round(ltp * 0.97, 2), targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)],
                 setup_grade="B", checklist_done=True)
 
     def buy(**leg):
         plan = g.create_plan(TradePlan(**leg, **base))
-        o = g.place_order(OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=plan.id))
+        o = submit(g, OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=plan.id))
         if o.status.value != "FILLED":
             g.cancel_plan(plan.id)
         return o
@@ -99,6 +90,5 @@ def test_gate_ote_rule():
 def test_api():
     c = TestClient(app)
     r = c.post("/api/analysis", json={"symbol": "RELIANCE", "interval": "4h", "bars": 300})
-    assert r.status_code == 200 and "checklist" in r.json()["ote"]
+    assert r.status_code == 200 and "setups" in r.json()["ote"]
     assert any(s["name"] == "entry_confirm" for s in c.get("/api/analysis/params").json()["ote"])
-    assert c.get("/api/risk/location").json()["ote"]["nse"]["r_final"] == 3.93

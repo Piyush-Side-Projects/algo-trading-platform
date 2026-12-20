@@ -1,4 +1,4 @@
-"""Supply and demand zones (video 18).
+"""Supply and demand zones.
 
 Work backward from a significant displacement to the origin: the last candle, or small cluster of basing
 candles, right before the move. The zone is a price RANGE, not a line, and any part of it can react.
@@ -9,7 +9,7 @@ candles, right before the move. The zone is a price RANGE, not a line, and any p
   the origin (extended consolidations score lower).
 * Freshness: every return into the zone is a visit. Fresh = never revisited; each visit consumes orders; by
   the third visit without a strong reaction the zone is weakened. A close through the zone invalidates it.
-* Order block nested inside: the exact last opposing candle (video 12) gives a sharper entry in the zone.
+* Order block nested inside: the exact last opposing candle gives a sharper entry in the zone.
 * Execution: on a visit, wait for confirmation inside the zone (rejection candle, close back out of the zone,
   or an internal CHoCH as the lower-timeframe proxy). Entry on that close, stop beyond the whole zone
   including wicks, target the next opposing zone or untaken swing, with R:R.
@@ -86,7 +86,7 @@ class SdZone(BaseModel):
     visits: list[int] = []  # candle index of each return into the zone
     strong_reactions: int = 0
     status: str = "fresh"  # "fresh" | "tested" | "weakened" | "invalidated"
-    pd_location: str | None = None  # video 24, see OrderBlock.pd_location
+    pd_location: str | None = None  #, see OrderBlock.pd_location
     pd_weight: str | None = None
     invalidated_index: int | None = None
     ob_id: int | None = None

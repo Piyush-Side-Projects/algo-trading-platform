@@ -1,4 +1,4 @@
-"""Breaker and mitigation blocks (video 26): failed order blocks that flip sides.
+"""Breaker and mitigation blocks: failed order blocks that flip sides.
 
 When price smashes through an order block with strong candles, the zone changes sides: traders trapped at it
 close at breakeven on the return (a short closes by buying), and the side that broke through defends it.
@@ -11,13 +11,13 @@ Bullish case (bearish mirrored), built on the existing swings and structure brea
    (sell-side liquidity taken) = **breaker**; a higher low (no sweep) = **mitigation block**, lower confidence.
 4. Displacement: within `displacement_window` candles up to the break, a candle with a range >=
    `displacement_ranges` average ranges and a body >= `displacement_body` of its range, and the break candle
-   closes beyond the zone. A slow, wick-heavy drift is kept but marked weak (mistake 2).
+   closes beyond the zone. A slow, wick-heavy drift is kept but marked weak.
 5./6. Wait for the pullback: each return to the zone is a touch. The first return is strongest; at
    `depleted_touches` (3) the trapped-trader fuel is spent. A close through the far edge invalidates it.
 
-Entry on a return: a candle in the trade direction that closes back above the zone's middle (the video: closes back
+Entry on a return: a candle in the trade direction that closes back above the zone's middle (closes back
 above $64,400 in a $64,200–64,600 breaker). Checks at the entry: zone in discount (premium for shorts) of the live
-impulse range (video 24), an inducement swept on the pullback (video 25), the higher timeframe not against.
+impulse range, an inducement swept on the pullback, the higher timeframe not against.
 Stop beyond the full zone and the touch's wick + `stop_buffer_pct` (a liquidity buffer, never inside the zone);
 target `target_buffer_pct` short of the nearest untaken opposing liquidity, else the range extreme.
 Mitigation blocks need extra confluence and are sized at `mitigation_size` of normal risk.
@@ -42,9 +42,9 @@ class BreakerParams(BaseModel):
     displacement_window: int = Field(3, ge=1, le=10, description="Candles up to the break in which a displacement candle must appear.")
     displacement_ranges: float = Field(1.2, ge=0.5, le=5, description="Displacement candle range in average ranges (14).")
     displacement_body: float = Field(0.5, ge=0, le=1, description="Displacement candle body as a share of its range (no wick-heavy drift).")
-    depleted_touches: int = Field(3, ge=2, le=10, description="At this many touches the zone is depleted (video: 3-4).")
-    stop_buffer_pct: float = Field(0.3, ge=0, le=3, description="Liquidity buffer beyond the zone and wick (video: 63,900 under a 64,200 zone ≈ 0.5%).")
-    target_buffer_pct: float = Field(0.15, ge=0, le=5, description="Target this % short of the opposing liquidity (video: 66,900 under 67,000).")
+    depleted_touches: int = Field(3, ge=2, le=10, description="At this many touches the zone is depleted (typical: 3-4).")
+    stop_buffer_pct: float = Field(0.3, ge=0, le=3, description="Liquidity buffer beyond the zone and wick (typical: 63,900 under a 64,200 zone ≈ 0.5%).")
+    target_buffer_pct: float = Field(0.15, ge=0, le=5, description="Target this % short of the opposing liquidity (typical: 66,900 under 67,000).")
     min_rr: float = Field(3.0, ge=0.5, le=20, description="Risk:reward at or above this is flagged.")
     mitigation_size: float = Field(0.5, ge=0.1, le=1, description="Suggested risk multiplier for a mitigation block (lower confidence).")
     max_entry_touch: int = Field(2, ge=1, le=5, description="Look for entries only on this many first returns.")
@@ -285,43 +285,3 @@ def _setup(br: Breaker, candles: list[Candle], e: int, t: int, touch: int, liqui
     return s
 
 
-def breaker_example(equity: float = 1_000_000, risk_pct: float = 1.0, max_position_pct: float = 50) -> dict:
-    """Video 26's example on an NSE stock (Daily, cash delivery, INR). The video trades Bitcoin on 4H (swing low 62,800
-    → high 64,600 → sweep to 62,400 → displacement to 67,000; entry 64,500, stop 63,900, target 66,900 = 4R). The NSE
-    version keeps every R: prices = video ÷ 10 − 5,000, so a ₹60 stop on a ₹1,450 stock and 1R fits the position cap.
-    Mitigation version: the pullback holds a higher low at ₹1,320 instead of sweeping ₹1,280."""
-    entry, stop, target = 1450.0, 1390.0, 1690.0
-    one_r = equity * risk_pct / 100
-    shares = int(one_r // (entry - stop))
-    capped = min(shares, int(equity * max_position_pct / 100 // entry))
-    r = round((target - entry) / (entry - stop), 2)
-    half = int(one_r * 0.5 // (entry - stop))
-    return {
-        "market": "NSE stock, Daily candles, cash delivery (long only)",
-        "original": {"market": "Bitcoin, 4H, points",
-                     "summary": ["Swing low 62,800, swing high 64,600 (bearish OB 64,200–64,600), sweep to 62,400, displacement through the OB to 67,000.",
-                                 "Pullback into the old OB (now a breaker), close back above: buy 64,500, stop 63,900, target 66,900 = 4R."]},
-        "steps": [
-            "The stock makes a low at ₹1,280 and bounces to ₹1,460. The last down candle before the drop (₹1,420–1,460) is a bearish order block.",
-            "Price then dips to ₹1,240, under the ₹1,280 low, taking the stops below it (a sweep).",
-            "It reverses hard and closes through ₹1,460 to ₹1,700: the old sell zone failed. It is now a breaker, a place to buy.",
-            "The leg ₹1,240 → ₹1,700 has its middle at ₹1,470, so the breaker ₹1,420–1,460 is in discount.",
-            "On the pullback, a small obvious low at ₹1,540 (bait) gets swept, price enters the breaker and closes back above ₹1,440.",
-            "Buy ₹1,450, stop ₹1,390 (below the zone), target ₹1,690, just under the ₹1,700 high: 4R.",
-            "If the pullback had instead held a higher low at ₹1,320 (no sweep of ₹1,280), the zone is a mitigation block: same trade, half size.",
-        ],
-        "sequence": [
-            {"step": "Swing low", "price": 1280.0}, {"step": "Swing high (old bearish OB ₹1,420–1,460)", "price": 1460.0},
-            {"step": "Sweep below the low (sell-side taken)", "price": 1240.0}, {"step": "Displacement through the OB", "price": 1700.0},
-            {"step": "Inducement in premium, swept on the pullback", "price": 1540.0}, {"step": "Reaction: close back above", "price": 1440.0},
-        ],
-        "range": [1240.0, 1700.0], "equilibrium": 1470.0, "zone": [1420.0, 1460.0],
-        "rows": [
-            {"case": "Breaker (sweep to ₹1,240 first)", "entry": entry, "stop": stop, "target": target, "r_multiple": r,
-             "risk_pct": risk_pct, "shares": shares, "capped_shares": capped, "result_r": r},
-            {"case": "Mitigation block (higher low ₹1,320, no sweep)", "entry": entry, "stop": stop, "target": target, "r_multiple": r,
-             "risk_pct": risk_pct * 0.5, "shares": half, "capped_shares": min(half, capped), "result_r": round(r * 0.5, 2)},
-        ],
-        "note": (f"Same zone, same prices. The breaker earns full size: {shares} shares at {risk_pct:g}% risk (₹{shares * entry:,.0f} position). "
-                 f"The mitigation block has lower conviction, so half size ({half} shares): +{r * 0.5:g}R of normal risk if it works."),
-    }

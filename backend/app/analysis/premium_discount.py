@@ -1,4 +1,4 @@
-"""Premium vs discount (video 24): where in the latest impulse leg is price?
+"""Premium vs discount: where in the latest impulse leg is price?
 
 1. Draw the range from the most recent impulse leg that broke structure. Uptrend: from the swing low the leg
    started at to the high that leg made (a bullish BOS, or the CHoCH that confirmed a bullish reversal).
@@ -30,7 +30,7 @@ from app.core.models import Candle
 
 
 class PdParams(BaseModel):
-    equilibrium_pct: float = Field(50, ge=30, le=70, description="Equilibrium as % of the range (video: 50%, the fair-value line).")
+    equilibrium_pct: float = Field(50, ge=30, le=70, description="Equilibrium as % of the range (typical: 50%, the fair-value line).")
     include_reversal: int = Field(1, ge=0, le=1, description="1 = a CHoCH that confirmed a reversal also starts a new range (it broke structure too).")
     wrong_half_reducer: int = Field(1, ge=0, le=1, description="1 = a confluence setup whose zone sits in the wrong half gets a reducer.")
     ltf_max_minutes: int = Field(60, ge=1, le=1440, description="Charts at or below this many minutes are entry timeframes: the range belongs on the main timeframe.")
@@ -208,7 +208,7 @@ def analyze_premium_discount(candles: list[Candle], interval_minutes: int, ext: 
         pos, half = half_of(last.close, cur.low, cur.high, p.equilibrium_pct)
     verdict, reason = filter_verdict(trend, htf, cur, half)
 
-    # The video's 5-question checklist, as of the last close.
+    # The 5-question checklist, as of the last close.
     want = "bullish" if trend == "bullish" else "bearish" if trend == "bearish" else None
     good_half = "discount" if want == "bullish" else "premium" if want == "bearish" else None
     in_half = []
@@ -255,82 +255,3 @@ def analyze_premium_discount(candles: list[Candle], interval_minutes: int, ext: 
                     half=half, verdict=verdict, reason=reason, checklist=checks, warnings=warnings,
                     candles_since_update=(n - 1 - cur.known_index) if cur else None)
     return PdResult(ranges=ranges, current=cur, state=state, by_bar=by_bar)
-
-
-# ---------- the video's examples, in INR ----------
-
-class LocationRow(BaseModel):
-    trader: str
-    half: str
-    entry: float
-    stop: float
-    target: float
-    risk: float
-    reward: float
-    r_multiple: float
-    position_pct: float
-    shares: int
-
-
-# Worked examples. The video trades Bitcoin on 4H (range 62,000 → 66,000, 600-point stops). The NSE version is the same
-# picture on a stock: range ₹1,200 → ₹1,600 on Daily candles, ₹60 stops (prices = video ÷ 10 − 5,000), so every
-# R multiple is unchanged and 1R of a ₹10 lakh account fits inside the 50% position cap.
-NSE_MARKET = "NSE stock, Daily candles, cash delivery (long only)"
-VIDEO_MARKET = "Bitcoin, 4H, points"
-
-
-def location_comparison(equity: float = 1_000_000, risk_pct: float = 1.0) -> dict:
-    """The video's two traders: same range, same risk per share, same target; one buys in premium, one in discount."""
-    low, high = 1200.0, 1600.0
-    one_r = equity * risk_pct / 100
-    rows = []
-    for name, entry, stop in (("Trader A (buys in premium)", 1550.0, 1490.0), ("Trader B (buys in discount)", 1340.0, 1280.0)):
-        pos, half = half_of(entry, low, high)
-        risk, reward = entry - stop, high - entry
-        rows.append(LocationRow(trader=name, half=half, entry=entry, stop=stop, target=high, risk=risk, reward=reward,
-                                r_multiple=round(reward / risk, 2), position_pct=pos, shares=int(one_r // risk)))
-    return {"low": low, "high": high, "equilibrium": (low + high) / 2, "rows": rows, "market": NSE_MARKET,
-            "original": {"market": VIDEO_MARKET, "summary": ["Range 62,000 → 66,000, equilibrium 64,000.",
-                                                             "Trader A buys 65,500 (premium), stop 64,900: 500 to the high = 0.83R.",
-                                                             "Trader B buys 63,400 (discount), stop 62,800: 2,600 to the high = 4.33R."]},
-            "steps": ["The stock rallied from ₹1,200 to ₹1,600 and broke structure: that leg is the range. Its middle, ₹1,400, splits it.",
-                      "Trader A buys at ₹1,550, near the top (premium). Stop ₹1,490, ₹60 below. Only ₹50 is left to the high: 0.83R.",
-                      "Trader B waits for the pullback and buys at ₹1,340, below the middle (discount). Same ₹60 stop. ₹260 to the high: 4.33R.",
-                      "Same stock, same stop size, same target: where you buy turns less than 1R into more than 4R."],
-            "note": "Same range, same ₹60 risk per share, same target: location alone turns <1R into >4R."}
-
-
-def location_example(equity: float = 1_000_000, risk_pct: float = 1.0, max_position_pct: float = 50) -> dict:
-    """The full example: OB ₹1,300–1,350 in discount, a sweep, entry ₹1,340, stop ₹1,280, target ₹1,580 just below
-    buy-side liquidity at ₹1,600 → 4R (video: 63,400 / 62,800 / 65,800 on Bitcoin 4H)."""
-    low, high = 1200.0, 1600.0
-    eq = (low + high) / 2
-    entry, stop, target = 1340.0, 1280.0, 1580.0
-    one_r = equity * risk_pct / 100
-    shares = int(one_r // (entry - stop))
-    capped = min(shares, int(equity * max_position_pct / 100 // entry))
-    acct = f"₹{equity / 100_000:g} lakh" if equity >= 100_000 else f"₹{equity:,.0f}"
-    steps = [
-        {"step": "Range", "detail": f"The stock rallied ₹{low:,.0f} → ₹{high:,.0f} and broke structure. Middle (equilibrium) ₹{eq:,.0f}."},
-        {"step": "Discount", "detail": f"Price pulls back below ₹{eq:,.0f}: it is now cheap within the move."},
-        {"step": "Order block", "detail": "A bullish order block at ₹1,300–1,350 sits inside discount: a strong place to buy."},
-        {"step": "Sweep + reaction", "detail": "Price dips under a small recent low (taking stops) and the candle closes back above it."},
-        {"step": "Entry", "detail": f"Buy ₹{entry:,.0f}, stop ₹{stop:,.0f} below the order block and the sweep (₹{entry - stop:,.0f} a share), "
-                                    f"target ₹{target:,.0f}, just under the old high at ₹{high:,.0f} where buy stops sit."},
-        {"step": "Size", "detail": f"{acct} account, {risk_pct:g}% = ₹{one_r:,.0f} risk → {shares} shares "
-                                   f"(₹{shares * entry:,.0f} position)."},
-        {"step": "Result", "detail": f"Target hit: +{(target - entry) / (entry - stop):g}R = ₹{shares * (target - entry):,.0f}. Stopped: -1R = ₹{shares * (entry - stop):,.0f}."},
-    ]
-    if capped < shares:
-        steps.append({"step": "Position cap", "detail": f"Delivery pays in full: the {max_position_pct:g}% max position allows {capped} shares "
-                                                        f"(₹{capped * entry:,.0f}), risking ₹{capped * (entry - stop):,.0f} = "
-                                                        f"{capped * (entry - stop) / one_r:.2f}R."})
-    return {"low": low, "high": high, "equilibrium": eq, "order_block": [1300.0, 1350.0], "entry": entry, "stop": stop,
-            "target": target, "r_multiple": round((target - entry) / (entry - stop), 2), "shares": shares, "capped_shares": capped,
-            "risk": shares * (entry - stop), "reward": shares * (target - entry), "position_pct": half_of(entry, low, high)[0],
-            "steps": steps, "market": NSE_MARKET,
-            "original": {"market": VIDEO_MARKET, "summary": ["Range 62,000 → 66,000; bullish order block 63,000–63,500 in discount.",
-                                                             "Sweep of an internal low, close back above.",
-                                                             "Buy 63,400, stop 62,800, target 65,800 below 66,000 = 4R."]},
-            "bearish": "For a short, invert it: draw high to low, wait for a rally into premium, a bearish order block or "
-                       "supply zone and a sweep of a high, stop above them, target sell-side liquidity at the prior low."}

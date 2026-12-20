@@ -197,3 +197,15 @@ def test_routes_redirects(monkeypatch):
     assert bad.headers["location"].startswith("/?kite=error")
     json.dumps(c.get("/api/kite/session").json())  # serialisable, no token in it
     assert "tok" not in c.get("/api/kite/session").text
+
+
+def test_kite_account_reads_through_the_session():
+    from app.broker.kite import KiteAccount
+
+    store, fake = MemoryStore(), FakeKite()
+    acct = KiteAccount(store=store, transport=fake)
+    assert acct.status().connected is False
+    logged_in(store, fake)
+    fake.holdings = [{"tradingsymbol": "TCS", "quantity": 2, "t1_quantity": 0, "average_price": 4000, "last_price": 4100, "pnl": 200}]
+    assert acct.status().connected is True and acct.status().user == "AB1234"
+    assert acct.holdings()[0].symbol == "TCS"

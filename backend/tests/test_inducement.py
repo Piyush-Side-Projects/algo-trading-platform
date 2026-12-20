@@ -1,18 +1,18 @@
-"""Video 25: inducement."""
+"""Inducement."""
 from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
-from app.analysis.inducement import InducementParams, analyze_inducement, inducement_example
+from app.analysis.inducement import InducementParams, analyze_inducement
 from app.analysis.liquidity import LiquidityResult
 from app.analysis.premium_discount import analyze_premium_discount
 from app.analysis.structure import analyze_structure
-from app.broker.demo import DemoBroker
 from app.core.models import Candle, OrderRequest, Side
 from app.data.simulated import SimulatedDataProvider
 from app.main import app
 from app.risk.gate import RiskGate
 from app.risk.management import TargetLeg, TradePlan
+from tests.helpers import submit
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -95,24 +95,17 @@ def test_min_signs_param():
     assert all(not i.labelled or i.score == 5 for i in res.inducements)
 
 
-def test_example_in_inr():
-    e = inducement_example()
-    early, patient = e["rows"]
-    assert early["result_r"] == -1 and early["shares"] == 333 and early["position"] <= 500_000  # fits the 50% cap
-    assert patient["result_r"] == 4 and patient["shares"] == 166 and patient["result_rupees"] == 39840
-
-
 def test_gate_refuses_buy_into_unswept_inducement():
     d = SimulatedDataProvider()
-    g = RiskGate(DemoBroker(d, 1_000_000), d)
+    g = RiskGate(d)
     ltp = d.quote("SBIN").ltp
     base = dict(entry=ltp, stop=round(ltp * 0.97, 2), targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)],
                 setup_grade="B", checklist_done=True)
     bait = g.create_plan(TradePlan(symbol="SBIN", inducement_level=round(ltp * 0.99, 2), **base))
-    o = g.place_order(OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=bait.id))
+    o = submit(g, OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=bait.id))
     assert o.status.value == "REJECTED" and "inducement" in o.message
     ok = g.create_plan(TradePlan(symbol="SBIN", inducement_level=round(ltp * 1.02, 2), **base))
-    assert g.place_order(OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=ok.id)).status.value == "FILLED"
+    assert submit(g, OrderRequest(symbol="SBIN", side=Side.BUY, quantity=1, plan_id=ok.id)).status.value == "FILLED"
 
 
 def test_api():
@@ -130,5 +123,4 @@ def test_api():
     for s in j["confluence"]["setups"]:
         if s["inducement_swept"] is False:
             assert any("Looks like inducement" in r for r in s["reducers"])
-    assert c.get("/api/risk/location").json()["inducement"]["rows"][1]["result_r"] == 4
     assert c.post("/api/analysis", json={"symbol": "SBIN", "interval": "4h", "inducement": {"min_signs": 3}}).status_code == 200
