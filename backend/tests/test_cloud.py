@@ -203,8 +203,9 @@ SYMS = {"RELIANCE": "INE002A01018", "TCS": "INE467B01029", "INFY": "INE009A01021
 class FakeFeeds:
     """Simulated history as 'Yahoo', a bar after it as today's NSE bhavcopy, and stub NSE lists."""
 
-    def __init__(self, hourly_ok: bool = True, nse_ok: bool = True, lists_ok: bool = True):
+    def __init__(self, hourly_ok: bool = True, nse_ok: bool = True, lists_ok: bool = True, nse_history: bool = False):
         self.sim = SimulatedDataProvider()
+        self.nse_history = nse_history
         self.hourly_ok, self.nse_ok, self.lists_ok = hourly_ok, nse_ok, lists_ok
         self.calls: list[tuple] = []
 
@@ -226,7 +227,20 @@ class FakeFeeds:
     def bhav(self, d):
         if not self.nse_ok:
             raise nse_eod.NseError("403 Forbidden")
+        if d != self.today():
+            if not self.nse_history:
+                raise nse_eod.NotPublished(f"no file for {d}")  # history then comes from Yahoo
+            hist = {s: next((c for c in self.daily(s) if c.ts.astimezone(IST).date() == d), None) for s in SYMS}
+            return {s: nse_eod.BhavRow(s, SYMS[s], "EQ", c, 1e9) for s, c in hist.items() if c}
         return {s: nse_eod.BhavRow(s, isin, "EQ", bar(d, round(self.daily(s)[-1].close * 1.002, 2)), 1e9) for s, isin in SYMS.items()}
+
+    def index_close(self, d):
+        if not self.nse_ok:
+            raise nse_eod.NseError("403 Forbidden")
+        bars = [c for c in self.daily("RELIANCE") if c.ts.astimezone(IST).date() == d]
+        if not bars and d != self.today():
+            raise nse_eod.NotPublished(f"no index file for {d}")
+        return bars[0] if bars else bar(d, 24000.0)
 
     def _lists(self, out):
         if not self.lists_ok:
@@ -237,7 +251,7 @@ class FakeFeeds:
         return Sources(bhavcopy=self.bhav, yahoo=self.yahoo,
                        index_list=lambda: self._lists([{"symbol": s, "isin": i, "name": s, "sector": "IT"} for s, i in SYMS.items()]),
                        surveillance=lambda: self._lists(set()), results=lambda: self._lists({}),
-                       fo_ban=lambda d: self._lists(set()), kite_master=lambda: {"TCS": {"kite_token": 1, "kite_symbol": "TCS"}},
+                       fo_ban=lambda d: self._lists(set()), index_close=self.index_close, kite_master=lambda: {"TCS": {"kite_token": 1, "kite_symbol": "TCS"}},
                        upstox_master=lambda: {})
 
 
@@ -422,3 +436,58 @@ def test_evening_job_stops_calling_yahoo_after_repeated_failures(monkeypatch):
     out = EveningJob(MemoryStore(), MemoryCandleStore(), today=feeds.today(), sources=src, workers=1).run()
     assert len(calls) == ev.YAHOO_TRIP
     assert out["sources"]["yahoo"].startswith("skipped")
+
+
+
+def test_evening_job_builds_daily_history_from_nse_files_when_yahoo_is_blocked():
+    feeds = FakeFeeds(nse_history=True)
+    src = feeds.sources()
+
+    def blocked(sym, interval, rng=None):
+        raise yahoo.YahooError("429 Too Many Requests")
+    src.yahoo = blocked
+    store, candles = MemoryStore(), MemoryCandleStore()
+    out = EveningJob(store, candles, today=feeds.today(), sources=src).run()
+    assert out["sources"]["nse_history"].startswith("ok")
+    assert len(candles.load(SYMS["TCS"], "1d")) >= 200
+    assert out["members"] == 3  # history from NSE is enough for the filters
+    assert store.get("BHAV#INGESTED", "STATE")["days"]
+
+
+def test_universe_not_saved_when_most_stocks_lack_history():
+    feeds = FakeFeeds()
+    src = feeds.sources()
+
+    def blocked(sym, interval, rng=None):
+        raise yahoo.YahooError("429 Too Many Requests")
+    src.yahoo = blocked
+    store = MemoryStore()
+    out = EveningJob(store, MemoryCandleStore(), today=feeds.today(), sources=src).run()
+    assert out["members"] == 0 and out["sources"]["universe"].startswith("not saved")
+    assert store.universe() is None
+
+
+
+def test_parse_nse_index_close_file():
+    raw = ("Index Name,Index Date,Open Index Value,High Index Value,Low Index Value,Closing Index Value,Points Change,"
+           "Change(%),Volume,Turnover (Rs. Cr.),P/E,P/B,Div Yield\n"
+           "Nifty 50,18-12-2026,\"26,010.50\",26100.2,25950.1,26080.35,70.2,0.27,1,1,22,3.5,1.2\n"
+           "Nifty Next 50,18-12-2026,70000,70100,69900,70050,1,0,1,1,1,1,1\n")
+    c = nse_eod.parse_index_close(raw, date(2026, 12, 18))
+    assert (c.open, c.high, c.low, c.close) == (26010.5, 26100.2, 25950.1, 26080.35)
+    assert nse_eod.parse_index_close(raw, date(2026, 12, 18), "Nifty Bank") is None
+
+
+def test_nifty50_history_comes_from_nse_index_files():
+    from app.report.report import NIFTY
+
+    feeds = FakeFeeds(nse_history=True)
+    src = feeds.sources()
+
+    def blocked(sym, interval, rng=None):
+        raise yahoo.YahooError("429 Too Many Requests")
+    src.yahoo = blocked
+    candles = MemoryCandleStore()
+    out = EveningJob(MemoryStore(), candles, today=feeds.today(), sources=src).run()
+    assert out["sources"]["nifty50"] == "ok"
+    assert len(candles.load(NIFTY, "1d")) >= 200

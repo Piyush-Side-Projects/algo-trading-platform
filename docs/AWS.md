@@ -143,9 +143,12 @@ new alerts go to Telegram and to every phone / iPad / desktop that allowed notif
 ## Data sources and their limits
 
 - **NSE bhavcopy** (`nsearchives.nseindia.com`), daily at about 6 PM IST: official daily OHLCV with ISIN, series and
-  turnover. Not split-adjusted, so a >35% overnight gap triggers a refetch of adjusted history from Yahoo.
-- **Yahoo Finance** (unofficial): 1h bars for 4H (about 730 days back) and the first daily backfill. It can
-  rate-limit or block cloud servers; every series then carries `status: stale | missing` and calls say "Daily-only".
+  turnover. The first load builds about 300 sessions of daily history from the archived daily files (works from AWS).
+  They aren't split-adjusted, so a stock's series starts after its last >35% overnight gap (split / bonus).
+- **NSE index close files** (`ind_close_all_DDMMYYYY.csv`): Nifty 50 daily bars for the Report benchmark.
+- **Yahoo Finance** (unofficial): 1h bars for 4H, and a fallback for daily data. It answers AWS with 429 (rate limit)
+  much of the time; after 8 failures in a row the job stops asking for that run. Series then carry
+  `status: stale | missing` and calls say "Daily-only".
 - **NSE lists**: Nifty 200 constituents (symbol, ISIN, sector), F&O ban (archive CSV), ASM/GSM and results calendar
   (nseindia.com APIs, which often refuse cloud servers). A list that can't be fetched shows as "not checked" in the
   universe checks and badges; it never silently passes or fails stocks.

@@ -28,6 +28,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 URL = "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{d:%Y%m%d}_F_0000.csv.zip"
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 NIFTY200_URL = "https://nsearchives.nseindia.com/content/indices/ind_nifty200list.csv"
+INDEX_CLOSE_URL = "https://nsearchives.nseindia.com/content/indices/ind_close_all_{d:%d%m%Y}.csv"
 FO_BAN_URL = "https://nsearchives.nseindia.com/archives/fo/sec_ban/fo_secban_{d:%d%m%Y}.csv"
 NSE_HOME = "https://www.nseindia.com/"
 
@@ -188,3 +189,33 @@ def fetch_bhavcopy(d: date, retries: int = 2, timeout: float = 30) -> dict[str, 
             last = e
         time.sleep(2 * (attempt + 1))
     raise NseError(f"Bhavcopy {d}: {last}")
+
+
+def parse_index_close(raw_csv: str, d: date, name: str = "Nifty 50") -> Candle | None:
+    """One index's daily bar from NSE's all-indices close file (ind_close_all_DDMMYYYY.csv)."""
+    for r in csv.DictReader(io.StringIO(raw_csv.lstrip("\ufeff"))):
+        r = {(k or "").strip(): (v or "").strip() for k, v in r.items()}
+        if r.get("Index Name", "").lower() != name.lower():
+            continue
+        try:
+            num = lambda k: float(r[k].replace(",", ""))
+            close = num("Closing Index Value")
+            o, h, lo = (num(k) if r.get(k) not in ("", "-") else close for k in
+                        ("Open Index Value", "High Index Value", "Low Index Value"))
+        except (KeyError, ValueError):
+            return None
+        return Candle(ts=day_start(d), open=o, high=max(h, o, close), low=min(lo, o, close), close=close, volume=0)
+    return None
+
+
+def fetch_index_close(d: date, name: str = "Nifty 50", timeout: float = 30) -> Candle | None:
+    """The index's bar for day d; NotPublished on holidays / before ~6 PM."""
+    try:
+        raw = _get(INDEX_CLOSE_URL.format(d=d), timeout=timeout, headers={"Referer": "https://www.nseindia.com/"})
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise NotPublished(f"No index file for {d}")
+        raise NseError(f"Index file {d}: {e}")
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise NseError(f"Index file {d}: {e}")
+    return parse_index_close(raw.decode("utf-8", "replace"), d, name)

@@ -50,6 +50,10 @@ SPLIT_GAP = 0.35
 WORKERS = 8                 # parallel downloads (I/O bound)
 YAHOO_TRIP = 8              # consecutive Yahoo failures that switch Yahoo off for the rest of the run
 RESERVE_S = 150             # seconds kept back for the analysis and saving the scan
+YAHOO_PARALLEL = 2          # Yahoo rate-limits (429) quickly, so at most this many Yahoo calls at once
+NSE_WORKERS = 4             # parallel NSE archive downloads
+HISTORY_DAYS = 430          # calendar days of NSE daily files for the first load (~300 sessions)
+HISTORY_TARGET = 260        # sessions a stock should have before the NSE backfill stops for it
 
 
 class _Serialized:
@@ -82,12 +86,22 @@ class Sources:
     surveillance: Callable[[], set[str]] = nse_eod.fetch_surveillance
     results: Callable[[], dict[str, str]] = nse_eod.fetch_results_calendar
     fo_ban: Callable[[date], set[str]] = nse_eod.fetch_fo_ban
+    index_close: Callable[[date], Candle | None] = nse_eod.fetch_index_close
     kite_master: Callable[[], dict[str, dict]] = instruments.fetch_kite
     upstox_master: Callable[[], dict[str, dict]] = instruments.fetch_upstox
 
 
 def ist_date(ts: datetime) -> date:
     return ts.astimezone(IST).date()
+
+
+def _after_last_split(series: list[Candle]) -> list[Candle]:
+    """The bars after the last overnight move over SPLIT_GAP (unadjusted split / bonus); the series itself if none."""
+    for i in range(len(series) - 1, 0, -1):
+        prev = series[i - 1].close
+        if prev and abs(series[i].open / prev - 1) > SPLIT_GAP:
+            return series[i:]
+    return series
 
 
 def _try(fn, *args, label: str, notes: dict[str, str]):
@@ -109,6 +123,7 @@ class EveningJob:
         self.store, self.candles, self.src = _Serialized(store), candles, sources or Sources()
         self.deadline, self.workers = deadline, workers
         self._yahoo_fails, self._yahoo_off, self._lock = 0, "", threading.Lock()
+        self._yahoo_slots = threading.Semaphore(YAHOO_PARALLEL)
         self.skipped: set[str] = set()
         self.today = today or datetime.now(IST).date()
         self.provider = StoredDataProvider(store, candles)
@@ -124,7 +139,8 @@ class EveningJob:
         if self._yahoo_off:
             raise yahoo.YahooError(self._yahoo_off)
         try:
-            out = self.src.yahoo(sym, interval) if rng == "__default__" else self.src.yahoo(sym, interval, rng)
+            with self._yahoo_slots:
+                out = self.src.yahoo(sym, interval) if rng == "__default__" else self.src.yahoo(sym, interval, rng)
         except yahoo.YahooError as e:
             with self._lock:
                 self._yahoo_fails += 1
@@ -169,10 +185,10 @@ class EveningJob:
 
     def refresh_universe(self, cands: list[dict], force: bool = False) -> dict:
         prev = self.store.universe()
-        due = force or not prev or (self.today - date.fromisoformat(prev["refreshed"])).days >= settings.universe_refresh_days
+        due = force or not prev or not prev.get("members") or (self.today - date.fromisoformat(prev["refreshed"])).days >= settings.universe_refresh_days
         if not due and prev.get("candidates") == cands:
             return prev
-        if any(k.endswith(":1d") for k in self.skipped):
+        if any(k.endswith(":1d") or k.startswith("nse:") for k in self.skipped):
             # history isn't fully loaded yet: filtering now would drop stocks for "< 200 days" and keep them out for
             # a week. Use the last universe if there is one, else filter this run only without saving it.
             if prev:
@@ -186,11 +202,79 @@ class EveningJob:
                  "checks": {"series": "ok" if series is not None else "not checked: no bhavcopy today",
                             "asm_gsm": self.notes.get("asm_gsm", "not checked")},
                  "rules": vars(self.rules)}
-        if not any(k.endswith(":1d") for k in self.skipped):
+        if any(k.endswith(":1d") or k.startswith("nse:") for k in self.skipped):
+            pass  # partly loaded: filter this run only, the next run refilters
+        elif not self._universe_trustworthy(state, cands):
+            self.notes["universe"] = "not saved: most stocks lack daily history (data sources failed); next run refilters"
+        else:
             self.store.save_universe(state)
         return state
 
     # ---------- candles ----------
+    def backfill_from_nse(self, cands: list[dict]) -> None:
+        """Daily history from NSE's own daily files (one file = every stock for one day), for stocks with short history.
+        Yahoo refuses many cloud servers, NSE's archive doesn't. NSE prices aren't split-adjusted, so a series is cut
+        after its last >35% overnight gap (a split or bonus) rather than mixing pre- and post-split prices."""
+        from app.report.report import NIFTY
+        short = {c["symbol"]: c["isin"] for c in cands if len(self.candles.load(c["isin"], "1d")) < HISTORY_TARGET}
+        need_index = len(self.candles.load(NIFTY, "1d")) < HISTORY_TARGET
+        if not short and not need_index:
+            return
+        done = set((self.store.get("BHAV#INGESTED", "STATE") or {}).get("days", []))
+        days = [d for d in (self.today - timedelta(days=i) for i in range(1, HISTORY_DAYS))
+                if d.weekday() < 5 and d.isoformat() not in done]
+        if not days:
+            return
+
+        def one(d: date):
+            if self.deadline is not None and time.monotonic() > self.deadline:
+                self.skipped.add(f"nse:{d}")
+                return d, None
+            try:
+                rows = self.src.bhavcopy(d)
+            except nse_eod.NotPublished:
+                return d, {}  # holiday
+            except (nse_eod.NseError, OSError) as e:
+                log.warning("NSE file %s failed: %s", d, e)
+                return d, None
+            out = {s: r.candle for s, r in rows.items() if s in short and r.series == "EQ"}
+            if need_index:
+                try:
+                    bar = self.src.index_close(d)
+                    if bar:
+                        out[NIFTY] = bar
+                except (nse_eod.NseError, OSError) as e:
+                    log.warning("NSE index file %s failed: %s", d, e)
+            return d, out
+
+        with ThreadPoolExecutor(max_workers=NSE_WORKERS) as pool:
+            got = list(pool.map(one, days))
+        bars: dict[str, list[Candle]] = {s: [] for s in short} | {NIFTY: []}
+        ok_days = []
+        for d, rows in got:
+            if rows is None:
+                continue
+            ok_days.append(d.isoformat())
+            for s, c in rows.items():
+                bars.setdefault(s, []).append(c)
+        failed = sum(1 for _, r in got if r is None) - sum(1 for k in self.skipped if k.startswith("nse:"))
+        self.notes["nse_history"] = f"ok: {len(ok_days)} of {len(days)} daily files" + (f", {failed} failed" if failed else "")
+        if bars[NIFTY]:
+            self.candles.save(NIFTY, "1d", bars[NIFTY])
+            self.notes["nifty50"] = "ok"
+        for s, isin in short.items():
+            if not bars[s]:
+                continue
+            series = self.candles.save(isin, "1d", bars[s])
+            cut = _after_last_split(series)
+            if cut is not series:
+                self.candles.save(isin, "1d", cut, replace=True)
+        self.store.put({"pk": "BHAV#INGESTED", "sk": "STATE", "days": sorted(done | set(ok_days))[-HISTORY_DAYS:]})
+
+    def _universe_trustworthy(self, state: dict, cands: list[dict]) -> bool:
+        """False when most stocks failed the history rule: that's missing data, not short-listed stocks."""
+        short = sum(1 for e in state["excluded"] if any("daily bars" in r for r in e.get("reasons", [])))
+        return short <= len(cands) // 2
     def update_daily(self, c: dict) -> dict:
         isin, sym = c["isin"], c["symbol"]
         stored = self.candles.load(isin, "1d")
@@ -234,9 +318,22 @@ class EveningJob:
         return q
 
     def update_index(self) -> None:
-        """Nifty 50 daily closes (Yahoo ^NSEI) for the Report's benchmark: full history once, then the last month."""
+        """Nifty 50 daily bars for the Report's benchmark, from NSE's index close files (history: backfill_index);
+        Yahoo ^NSEI only if NSE fails."""
         from app.report.report import NIFTY
         stored = self.candles.load(NIFTY, "1d")
+        try:
+            bar = self.src.index_close(self.today)
+            if bar:
+                self.candles.save(NIFTY, "1d", [bar])
+            self.notes["nifty50"] = "ok" if len(self.candles.load(NIFTY, "1d")) >= 200 else "ok: history still loading"
+            return
+        except nse_eod.NotPublished:
+            if len(stored) >= 200:
+                self.notes["nifty50"] = "ok"
+                return
+        except (nse_eod.NseError, OSError) as e:
+            log.warning("NSE index file failed: %s", e)
         try:
             self.candles.save(NIFTY, "1d", self.yahoo("^NSEI", "1d", None if len(stored) < 200 else "1mo"))
             self.notes["nifty50"] = "ok"
@@ -320,6 +417,7 @@ class EveningJob:
     def run(self, refresh_universe: bool = False) -> dict:
         self.bhav = _try(self.src.bhavcopy, self.today, label="bhavcopy", notes=self.notes) or {}
         cands = self.candidates()
+        self.backfill_from_nse(cands)
         self.update_index()
         dq = dict(zip([c["isin"] for c in cands], self._parallel(self._daily, cands)))
         uni_state = self.refresh_universe(cands, force=refresh_universe)
