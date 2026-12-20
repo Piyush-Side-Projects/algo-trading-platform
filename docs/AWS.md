@@ -81,9 +81,13 @@ merge to `main` that touches `backend/` or `infra/`. Each run:
 
 AWS sends a "confirm subscription" email for the budget alarm: confirm it.
 
-The first scan runs at 6:30 PM IST on the next weekday. To run it now: AWS console (Mumbai) > **Lambda** >
-`algo-trading-evening` > **Test** > event `{"refresh_universe": true}` > **Test**. The first run backfills history for
-~200 stocks and takes several minutes.
+While nothing has been scanned yet, the deploy also runs the evening job once (first data load: Nifty 200 filters
+and history for each stock, several minutes) and shows its result in the run summary. After that the schedule keeps
+it fresh. To run any job by hand: GitHub > **Actions** > **Run backend job now** > pick `evening`, `morning` or
+`market` > **Run workflow**.
+
+The UI's `/api` setting (`API_ORIGIN`) lives in the Pages project settings, so the repo has no `wrangler.toml`: a
+config file there would replace those settings on every UI deploy and disconnect the backend.
 
 ### 5. Optional: drop the stored keys
 The run summary shows a role ARN (`algo-trading-github-deploy`) that only GitHub Actions on `main` of this repo can use,
