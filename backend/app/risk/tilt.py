@@ -1,15 +1,14 @@
-"""Revenge trading and tilt (video 23): the first loss is the cheapest one.
+"""Revenge trading and tilt: the first loss is the cheapest one.
 
 * Tilt score from the seven warning signs. Detected from the record: size up after a loss, re-entry soon
   after a loss, setup quality below the checklist (grade C/D or no clear level), checklist skipped, thinking in
   rupee recovery ("make back ₹…" in the plan or journal). Ticked by hand on the journal row: physical tension,
   arguing with the chart. Two or more at once = stop trading: the risk gate refuses new buys for the day.
-* Rules written while calm, enforced by the gate: two losses in a row ends the day (video 22), a cooling-off
+* Rules written while calm, enforced by the gate: two losses in a row ends the day, a cooling-off
   period after any loss, half risk after two losses in a row until a win, a one-sentence journal entry on the
   losing trade before the next buy, and personal trigger rules (trigger → break / stop for the day / half risk).
 * Recovery protocol: after a bad tilt day (tilt stop or daily loss limit hit), the next session trades at half
   risk. Trades are tagged Plan or Tilt in the journal.
-* Calculators: doubling down after a loss, and the video's revenge vs planned comparison in INR.
 """
 from __future__ import annotations
 
@@ -114,17 +113,17 @@ def tilt_status(records: list[TradeRecord], now: datetime, p, rules: list[Trigge
     streak = loss_streak(records)
     reason, cool, need, factor, why, fired = "", None, None, 1.0, [], []
     if p.tilt_stop_signs and len(signs) >= p.tilt_stop_signs:
-        reason = f"On tilt: {len(signs)} warning signs today ({', '.join(SIGNS[s].split(' (')[0].lower() for s in signs)}). Stop trading for the day (video 23)."
+        reason = f"On tilt: {len(signs)} warning signs today ({', '.join(SIGNS[s].split(' (')[0].lower() for s in signs)}). Stop trading for the day."
     if last and (last.result_r or 0) < 0:
         if p.cooldown_minutes:
             until = last.closed_at + timedelta(minutes=p.cooldown_minutes)
             if now < until:
                 cool = until
-                reason = reason or f"Cooling off after a loss until {until.astimezone(IST):%H:%M} IST: step away from the charts (video 23)."
+                reason = reason or f"Cooling off after a loss until {until.astimezone(IST):%H:%M} IST: step away from the charts."
         if p.journal_after_loss and len((last.emotions.note or "").strip()) < p.journal_min_chars:
             need = last.plan_id
             reason = reason or (f"Write one sentence on {last.plan_id} first: what happened and how you feel. "
-                                "If you can't bring yourself to write it, don't trade (video 23).")
+                                "If you can't bring yourself to write it, don't trade.")
     if p.halve_after_losses and streak >= p.halve_after_losses:
         factor = min(factor, 0.5)
         why.append(f"{streak} losses in a row: half risk until a win")
@@ -165,67 +164,4 @@ def tilt_status(records: list[TradeRecord], now: datetime, p, rules: list[Trigge
 
 # ---------- calculators ----------
 
-class DoublingRow(BaseModel):
-    loss: int
-    risk_pct: float
-    loss_amount: float
-    total_loss: float
-    drawdown_pct: float
-    normal_total_loss: float  # same losses at the normal 1%
 
-
-class DoublingResult(BaseModel):
-    rows: list[DoublingRow]
-    total_loss: float
-    drawdown_pct: float
-    recovery_needed_pct: float
-    normal_drawdown_pct: float
-
-
-def doubling_down(equity: float = 1_000_000, start_risk_pct: float = 1.0, multiplier: float = 2.0, losses: int = 4) -> DoublingResult:
-    """Video: -$100, then $200, $400, $800 on $10,000 = -$1,500 (-15%), needing ~18% to recover; ~$400 at 1%."""
-    rows, total, normal = [], 0.0, 0.0
-    for k in range(losses):
-        pct = start_risk_pct * multiplier ** k
-        amt = equity * pct / 100
-        total += amt
-        normal += equity * start_risk_pct / 100
-        rows.append(DoublingRow(loss=k + 1, risk_pct=round(pct, 3), loss_amount=round(amt, 2), total_loss=round(total, 2),
-                                drawdown_pct=round(total / equity * 100, 2), normal_total_loss=round(normal, 2)))
-    dd = total / equity
-    return DoublingResult(rows=rows, total_loss=round(total, 2), drawdown_pct=round(dd * 100, 2),
-                          recovery_needed_pct=round(dd / (1 - dd) * 100, 2) if dd < 1 else float("inf"),
-                          normal_drawdown_pct=round(normal / equity * 100, 2))
-
-
-class ComparisonRow(BaseModel):
-    approach: str
-    action: str
-    entry: float
-    stop: float
-    target: float | None
-    risk_pct: float
-    shares: int
-    capital: float
-    trade_r: float  # in 1% R
-    day_r: float  # including the first -1R stop-out
-    day_rupees: float
-    note: str
-
-
-def revenge_vs_planned(equity: float = 1_000_000) -> list[ComparisonRow]:
-    """After a first -1R stop-out (₹10,000 on ₹10 lakh). The video's prices as rupees."""
-    one = equity / 100
-    rev_sh = int(equity * 0.03 // (6450 - 6420))
-    pl_sh = int(one // (6400 - 6320))
-    rows = [
-        ComparisonRow(approach="Revenge trade", action="Buys straight away mid-range at ₹6,450, no level, no sweep.", entry=6450, stop=6420,
-                      target=None, risk_pct=3, shares=rev_sh, capital=rev_sh * 6450, trade_r=-3, day_r=-4, day_rupees=-4 * one,
-                      note="Guessed stop at 3% risk, chopped out (the video's fill at ₹6,410 is below the stop: slippage makes it worse)."),
-        ComparisonRow(approach="Planned trade, wins", action="Closes the platform for an hour, returns for a clean demand-zone sweep at ₹6,400.",
-                      entry=6400, stop=6320, target=6640, risk_pct=1, shares=pl_sh, capital=pl_sh * 6400, trade_r=3, day_r=2, day_rupees=2 * one,
-                      note="Normal 1% risk, 3R target."),
-        ComparisonRow(approach="Planned trade, loses", action="Same plan, stopped out.", entry=6400, stop=6320, target=6640, risk_pct=1,
-                      shares=pl_sh, capital=pl_sh * 6400, trade_r=-1, day_r=-2, day_rupees=-2 * one, note="Still half the revenge loss."),
-    ]
-    return rows

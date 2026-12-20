@@ -1,13 +1,13 @@
-"""Inducement (video 25): the obvious early level in front of the real zone.
+"""Inducement: the obvious early level in front of the real zone.
 
 In an uptrend (mirrored for a downtrend) the first small higher low after a BOS, a neat double bottom or
 trendline, sitting in premium above a clean unmitigated order block / demand zone in discount, is bait: early
 buyers' stops sit just under it, and that sell-side pool is what larger players sweep to fill at the real zone.
 
 Rules, built on the existing pieces (no new swing rules):
-- Real POI first. For the live premium/discount range (video 24) the POI is the nearest valid order block or
+- Real POI first. For the live premium/discount range the POI is the nearest valid order block or
   supply/demand zone in the trade direction that sits in the correct half (discount for longs) and is still
-  untouched. No POI → nothing is labelled inducement (mistake 1: not every minor swing is inducement).
+  untouched. No POI → nothing is labelled inducement.
 - Candidates are internal (minor) swing lows formed after the range's break and above the POI. Five signs:
     1. first_pullback    the first internal higher low after the BOS
     2. too_obvious       a clean textbook swing (holds >= `obvious_strength` candles each side) or the third
@@ -37,12 +37,12 @@ from app.core.models import Candle
 
 
 class InducementParams(BaseModel):
-    min_signs: int = Field(2, ge=1, le=5, description="Signs needed to call a level inducement (video: 2 or more = likely trap).")
+    min_signs: int = Field(2, ge=1, le=5, description="Signs needed to call a level inducement (typical: 2 or more = likely trap).")
     equal_pct: float = Field(0.1, ge=0, le=2, description="Equal / clustered lows: within this % of each other.")
     obvious_strength: int = Field(3, ge=2, le=10, description="A textbook swing that holds this many candles each side counts as 'too obvious'.")
     trendline_tolerance: float = Field(0.15, ge=0, le=2, description="Third trendline touch within this many average ranges of the line through two earlier lows.")
     stop_buffer_pct: float = Field(0.05, ge=0, le=2, description="Stop this % beyond the POI and the sweep wick.")
-    target_buffer_pct: float = Field(0.3, ge=0, le=5, description="Target this % short of the buy-side pool (video: 65,800 under 66,000 ≈ 0.3%).")
+    target_buffer_pct: float = Field(0.3, ge=0, le=5, description="Target this % short of the buy-side pool (typical: 65,800 under 66,000 ≈ 0.3%).")
     min_rr: float = Field(3.0, ge=0.5, le=20, description="Risk:reward at or above this is flagged.")
 
 
@@ -317,28 +317,3 @@ def analyze_inducement(candles: list[Candle], interval_minutes: int, internal: S
                             unlabelled_obvious=obvious)
 
 
-def inducement_example(equity: float = 1_000_000, risk_pct: float = 1.0) -> dict:
-    """Video 25's example on an NSE stock (Daily, range ₹1,200 → ₹1,600, order block ₹1,300–1,350 in discount).
-    Early buyer at ₹1,480 on the neat higher low (the inducement, ₹1,460), stop ₹1,450 → swept → -1R. Patient
-    trader waits for the sweep, the order block and a close back above: ₹1,340, stop ₹1,280, target ₹1,580 → +4R.
-    Video: Bitcoin 4H, early 64,800 / stop 64,600, patient 63,400 / 62,800 / 65,800."""
-    one_r = equity * risk_pct / 100
-    rows = []
-    for name, zone, entry, stop, target, res in (
-            ("Early buyer (took the bait)", "neat higher low in premium (the inducement)", 1480.0, 1450.0, 1580.0, -1.0),
-            ("Patient trader (waited for the sweep)", "discount order block after the sweep + reaction", 1340.0, 1280.0, 1580.0, 4.0)):
-        shares = int(one_r // (entry - stop))
-        rows.append({"trader": name, "zone": zone, "entry": entry, "stop": stop, "target": target, "shares": shares,
-                     "result_r": res, "result_rupees": round(res * shares * (entry - stop), 0),
-                     "position": shares * entry})
-    return {"low": 1200.0, "high": 1600.0, "equilibrium": 1400.0, "order_block": [1300.0, 1350.0], "inducement": 1460.0,
-            "rows": rows, "market": "NSE stock, Daily candles, cash delivery (long only)",
-            "original": {"market": "Bitcoin, 4H, points",
-                         "summary": ["Early buyer 64,800 on the neat higher low, stop 64,600: swept, -1R.",
-                                     "Patient trader 63,400 at the discount order block, stop 62,800, target 65,800: +4R."]},
-            "steps": ["After the rally to ₹1,600 the stock pulls back to ₹1,480 and forms a neat higher low at ₹1,460. It looks like a buy, but it is still in premium (above ₹1,400).",
-                      "The early buyer buys ₹1,480 with a stop at ₹1,450, just under that low, like everyone else.",
-                      "Price rolls over, takes out ₹1,460 and the stops under it (the inducement sweep): the early buyer is out, -1R.",
-                      "Price drops into the real zone, the order block at ₹1,300–1,350 in discount, and closes back above it.",
-                      "The patient trader buys there: ₹1,340, stop ₹1,280, target ₹1,580. Price rallies: +4R."],
-            "note": "Both risk the same 1R (₹10,000). The only difference is waiting for the obvious low to be swept and buying the real zone behind it."}

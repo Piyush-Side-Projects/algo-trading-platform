@@ -1,6 +1,6 @@
-"""Trading sessions (video 15), adapted to the NSE cash market.
+"""Trading sessions, adapted to the NSE cash market.
 
-The video is about forex's Asian / London / New York sessions. NSE equities trade one session a day,
+The source material is about forex's Asian / London / New York sessions. NSE equities trade one session a day,
 9:15 to 15:30 IST, so the same ideas are mapped onto parts of that day:
 
 * Segments: opening (news and whipsaw, wait for the first reaction to settle), morning (the day's
@@ -45,7 +45,7 @@ class SessionParams(BaseModel):
     recovery_candles: int = Field(3, ge=1, le=20, description=(
         "Candles (counting the first one beyond the range) for a close back inside the range."))
     stop_buffer_pct: float = Field(0.05, ge=0, le=2, description="Stop this % beyond the sweep extreme.")
-    min_rr: float = Field(2.0, ge=0.5, le=10, description="Risk:reward at or above this is flagged as meeting the bar (video: 1:2).")
+    min_rr: float = Field(2.0, ge=0.5, le=10, description="Risk:reward at or above this is flagged as meeting the bar (typical: 1:2).")
 
 
 SEGMENTS = ["opening", "morning", "lull", "afternoon", "closing"]

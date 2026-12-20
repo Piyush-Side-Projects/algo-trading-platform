@@ -1,9 +1,10 @@
 // Center workspace: full-height Lightweight Charts canvas with toggleable SMC overlays.
 import { useMemo, useState } from "react";
 import StructureChart, { type Layers } from "../components/StructureChart";
-import { DEFAULT_LAYERS } from "../pages/Analysis";
+import { NO_LAYERS } from "./layers";
+import { useTheme } from "../theme";
 import { cn } from "@/lib/utils";
-import type { Pattern, Trend } from "../types";
+import type { Trend } from "../types";
 import { useDesk } from "./desk";
 
 type Overlay = "swings" | "structure" | "retests" | "ob" | "fvg" | "breaker" | "pd" | "ote" | "idm" | "liquidity" | "volume";
@@ -24,12 +25,9 @@ const DEFAULT_ON: Overlay[] = ["swings", "structure", "ob", "fvg", "pd", "ote", 
 
 // Start from a quiet chart: every layer off, then switch on what the overlay toggles ask for.
 function layersFor(on: Set<Overlay>): Layers {
-  const off = Object.fromEntries(Object.entries(DEFAULT_LAYERS).map(([k, v]) => [k, typeof v === "boolean" ? false : v])) as unknown as Layers;
   const has = (k: Overlay) => on.has(k);
   return {
-    ...off,
-    patterns: Object.fromEntries(Object.keys(DEFAULT_LAYERS.patterns).map((p) => [p, false])) as Record<Pattern, boolean>,
-    minLevel: "intermediate",
+    ...NO_LAYERS,
     externalSwings: has("swings"),
     externalEvents: has("structure"), confirmation: has("structure") && has("retests"),
     orderBlocks: has("ob"),
@@ -47,6 +45,7 @@ const trendTone = (t: Trend | null | undefined) => (t === "bullish" ? "text-bull
 
 export default function ChartWorkspace() {
   const { analysis: data, analysisError, symbol, interval } = useDesk();
+  const [theme] = useTheme();
   const [on, setOn] = useState<Set<Overlay>>(() => new Set(DEFAULT_ON));
   const [hover, setHover] = useState<number | null>(null);
   const [pinned, setPinned] = useState<number | null>(null);
@@ -96,7 +95,7 @@ export default function ChartWorkspace() {
       <div className={cn("relative min-h-0 flex-1 transition-opacity", stale && "opacity-50")}>
         {data && (
           <div className="absolute inset-0">
-            <StructureChart data={data} layers={layers} selected={pinned} onHover={setHover}
+            <StructureChart key={theme} data={data} layers={layers} selected={pinned} onHover={setHover}
               onSelect={(x) => setPinned((p) => (p === x ? null : x))} height="100%" initialBars={interval === "1w" ? 120 : 160} />
           </div>
         )}

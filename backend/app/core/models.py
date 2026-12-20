@@ -1,4 +1,4 @@
-"""Domain models shared by every layer (data, strategy, broker, backtest, API)."""
+"""Domain models shared by every layer (data, analysis, risk gate, broker account, API)."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -41,16 +41,8 @@ class Quote(BaseModel):
     ts: datetime
 
 
-class Signal(BaseModel):
-    """What a strategy emits. The engine/broker decides how to act on it."""
-    ts: datetime
-    symbol: str
-    side: Side
-    price: float
-    reason: str = ""
-
-
 class OrderRequest(BaseModel):
+    """A trade as the risk gate sees it: one checked before it is made, or a fill booked after it happened on Kite."""
     symbol: str
     side: Side
     quantity: int = Field(gt=0)
@@ -58,7 +50,7 @@ class OrderRequest(BaseModel):
     limit_price: float | None = None
     stop_price: float | None = None  # structural stop for a BUY: sets the trade's 1R and the R of its result
     target_price: float | None = None
-    plan_id: str | None = None  # BUY: the written trade plan (video 21) this order executes
+    plan_id: str | None = None  # BUY: the plan (from the call) this trade follows
     exit_reason: str | None = None  # SELL: stop | target | zone_close | opposing_choch | news | time_stop
 
 
@@ -87,3 +79,13 @@ class Funds(BaseModel):
     positions_value: float
     equity: float
     realised_pnl: float
+
+
+class ParamSpec(BaseModel):
+    """One tunable threshold with its default and bounds, as listed by the API."""
+    name: str
+    type: str  # "int" | "float"
+    default: float
+    min: float | None = None
+    max: float | None = None
+    description: str = ""

@@ -1,17 +1,17 @@
-"""Trading psychology (video 22)."""
+"""Trading psychology."""
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.broker.demo import DemoBroker
 from app.core.models import OrderRequest, Quote, Side
 from app.data.base import MarketDataProvider
 from app.main import app
 from app.risk.gate import RiskGate
 from app.risk.management import Amendment, ManagementRules, TargetLeg, TradePlan
-from app.risk.psychology import Emotions, PsychParams, behaviour_flags, fingerprint, three_traders
+from app.risk.psychology import Emotions, PsychParams, behaviour_flags, fingerprint
 from app.risk.rules import RiskParams
+from tests.helpers import submit
 
 client = TestClient(app)
 T0 = datetime(2026, 12, 15, 5, 0, tzinfo=timezone.utc)  # Tuesday 10:30 IST
@@ -36,20 +36,20 @@ def _plan(sym="X", entry=100, stop=98, targets=(106,), **kw):
 
 def _gate(**params):
     feed, now = _Feed(), [T0]
-    # video 23's cooling-off, journal sentence and half-risk rules are tested in test_tilt.py; off here
+    #'s cooling-off, journal sentence and half-risk rules are tested in test_tilt.py; off here
     params = {"cooldown_minutes": 0, "journal_after_loss": 0, "halve_after_losses": 0, **params}
-    g = RiskGate(DemoBroker(feed, 1_000_000), feed, RiskParams(**params), clock=lambda: now[0])
+    g = RiskGate(feed, RiskParams(**params), clock=lambda: now[0])
     return g, feed, now
 
 
 def _trade(g, feed, sym, exit_px, qty=100, entry_px=100, reason="stop", **plan_kw):
     feed.px = entry_px
     pid = g.create_plan(_plan(sym, **plan_kw)).id
-    o = g.place_order(OrderRequest(symbol=sym, side=Side.BUY, quantity=qty, plan_id=pid))
+    o = submit(g, OrderRequest(symbol=sym, side=Side.BUY, quantity=qty, plan_id=pid))
     if o.status != "FILLED":
         return pid, o
     feed.px = exit_px
-    g.place_order(OrderRequest(symbol=sym, side=Side.SELL, quantity=qty, exit_reason=reason))
+    submit(g, OrderRequest(symbol=sym, side=Side.SELL, quantity=qty, exit_reason=reason))
     return pid, o
 
 
@@ -124,7 +124,7 @@ def test_fear_flags_from_the_record():
     # breakeven before a BOS
     feed.px = 100
     pid = g.create_plan(_plan("E")).id
-    g.place_order(OrderRequest(symbol="E", side=Side.BUY, quantity=10, plan_id=pid))
+    submit(g, OrderRequest(symbol="E", side=Side.BUY, quantity=10, plan_id=pid))
     feed.px = 101
     g.amend(pid, Amendment(stop=100))
     assert "early_breakeven" in _flags(g, pid)
@@ -135,9 +135,9 @@ def test_greed_flags_from_the_record():
     # oversizing refused by the gate (₹20,000 risk vs 1R ₹10,000), then a normal size
     feed.px = 100
     pid = g.create_plan(_plan("A")).id
-    assert g.place_order(OrderRequest(symbol="A", side=Side.BUY, quantity=10_000, plan_id=pid)).status == "REJECTED"
+    assert submit(g, OrderRequest(symbol="A", side=Side.BUY, quantity=10_000, plan_id=pid)).status == "REJECTED"
     assert "oversizing" in _flags(g, pid)
-    g.place_order(OrderRequest(symbol="A", side=Side.BUY, quantity=100, plan_id=pid))
+    submit(g, OrderRequest(symbol="A", side=Side.BUY, quantity=100, plan_id=pid))
     feed.px = 101
     g.amend(pid, Amendment(targets=[TargetLeg(price=120, close_pct=100)]))  # moved target mid-trade (refused)
     g.amend(pid, Amendment(stop=97))  # widened stop (refused): holding a loser
@@ -176,43 +176,6 @@ def test_emotional_fingerprint():
 
 # ---------- three traders ----------
 
-def test_three_traders_replay():
-    _, runs = three_traders()
-    by = {r.name: r for r in runs}
-    assert (by["Fearful"].result_r, by["Fearful"].exit_price) == (-1.0, 6420)  # stopped on the normal pullback
-    assert by["Planned"].result_r == 3.0 and by["Planned"].pnl == 30_000
-    g = by["Greedy"]
-    assert g.risk_pct == 4 and g.shares == 500 and g.result_own_r == 0.25  # 4x the risk, a quarter R of it
-    assert g.capital > 1_000_000  # this size is impossible in delivery; the gate would refuse it
-
 
 # ---------- API ----------
 
-def test_psychology_api():
-    client.post("/api/broker/reset")
-    ltp = next(q["ltp"] for q in client.get("/api/watchlist").json() if q["symbol"] == "TCS")
-    plan = client.post("/api/broker/plans", json={"symbol": "TCS", "entry": ltp, "stop": round(ltp * 0.97, 2),
-                                                  "targets": [{"price": round(ltp * 1.09, 2), "close_pct": 100}],
-                                                  "setup_grade": "B", "checklist_done": True}).json()
-    r = client.put(f"/api/broker/plans/{plan['id']}/emotions", json={"before": "calm"}).json()
-    assert r["emotions"]["before"] == "calm"
-    assert client.put(f"/api/broker/plans/{plan['id']}/emotions", json={"before": "angry"}).status_code == 400
-    # feelings live on the trade journal row (Piyush: the emotion journal is part of the trade journal)
-    assert client.post("/api/broker/orders", json={"symbol": "TCS", "side": "BUY", "quantity": 1, "plan_id": plan["id"]}).json()["status"] == "FILLED"
-    client.put(f"/api/broker/plans/{plan['id']}/emotions", json={"during": "anxious"})
-    client.post("/api/broker/orders", json={"symbol": "TCS", "side": "SELL", "quantity": 1, "exit_reason": "time_stop"})
-    client.put(f"/api/broker/plans/{plan['id']}/emotions", json={"after": "frustrated"})
-    j = client.get("/api/broker/journal").json()
-    row = j["entries"][0]
-    assert row["plan_id"] == plan["id"] and row["status"] == "closed" and row["exit_reason"] == "time_stop"
-    assert row["emotions"] == {"before": "calm", "during": "anxious", "after": "frustrated", "note": ""}
-    assert j["emotions"][0] == "calm" and j["fingerprint"]["logged"] == 1 and not j["fingerprint"]["meaningful"]
-    skip = client.post("/api/broker/plans", json={"symbol": "INFY", "entry": 100, "stop": 98, "targets": [{"price": 106, "close_pct": 100}]}).json()
-    assert client.delete(f"/api/broker/plans/{skip['id']}").json()["status"] == "cancelled"
-    assert skip["id"] not in {e["plan_id"] for e in client.get("/api/broker/journal").json()["entries"]}  # never traded
-    p = client.post("/api/broker/psychology", json={}).json()
-    assert p["guard"]["blocked"] is False and p["log"][0]["record"]["status"] == "cancelled"
-    t = client.get("/api/risk/three-traders").json()
-    assert [x["name"] for x in t["traders"]] == ["Fearful", "Greedy", "Planned"]
-    names = {s["name"] for s in client.get("/api/risk/params").json()}
-    assert {"pause_after_losses", "big_win_r", "after_big_win", "max_new_trades_day"} <= names

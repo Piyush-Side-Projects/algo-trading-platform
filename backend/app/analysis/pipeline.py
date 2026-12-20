@@ -1,6 +1,6 @@
-"""One full chart analysis (videos 4 and 7-15) for a list of candles.
+"""One full chart analysis for a list of candles.
 
-Shared by the single-chart endpoint and the multi-timeframe view (video 16), which runs it once per tier.
+Shared by the single-chart endpoint and the multi-timeframe view, which runs it once per tier.
 """
 from __future__ import annotations
 
@@ -94,7 +94,7 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
                                  req.choch, req.bos)
     internal = analyze_structure(candles, s.internal_swing_length, s.choch_to_reverse, *levels, req.choch, req.bos)
 
-    # Higher-timeframe alignment (video 10): structure on the next timeframe up, as of each event.
+    # Higher-timeframe alignment: structure on the next timeframe up, as of each event.
     htf_name = htf_trend = trend_at = htf_bundle = None
     if htf:
         htf_name, hc, step = htf

@@ -1,4 +1,4 @@
-"""Chart analysis: candle anatomy (video 4) and market structure (video 7).
+"""Chart analysis: candle anatomy and market structure.
 
 Pure functions over candles, independent of the data source, so they work the same
 on simulated data today and on any real feed plugged into `app.data` later.

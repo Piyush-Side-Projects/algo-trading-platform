@@ -5,7 +5,7 @@ import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
-import { CHART } from "./chartTheme";
+import { chartColors } from "./chartTheme";
 import { ZonesPrimitive, type Zone } from "./zones";
 import { BandsPrimitive, type Band } from "./bands";
 import { ProfilePrimitive, type ProfileSettings } from "./profile";
@@ -33,27 +33,27 @@ export interface Layers {
   usedFvgs: boolean; // invalidated gaps
   weakFvgs: boolean; // gaps below the strong score
   confluence: boolean; // highlight OB + FVG overlap
-  volumeProfile: boolean; // video 14: horizontal volume-at-price for the candles on screen
+  volumeProfile: boolean; // horizontal volume-at-price for the candles on screen
   volumeTags: boolean; // vol✓ / vol? on BOS, CHoCH, sweep and FVG labels
-  sessions: boolean; // video 15: opening / lull / closing shading (intraday)
+  sessions: boolean; // opening / lull / closing shading (intraday)
   openingRange: boolean;
   prevDay: boolean; // previous day high / low
   sweepSetups: boolean; // range sweep setups with entry, stop and target
-  absorption: boolean; // video 17: tight ranges at key levels and their breakout
+  absorption: boolean; // tight ranges at key levels and their breakout
   flowReactions: boolean; // defense / unchallenged / defender exited / conflict at key levels
   commitment: boolean; // large candle + high volume (genuine) vs low volume (thin)
-  sdZones: boolean; // video 18: live supply and demand zones
+  sdZones: boolean; // live supply and demand zones
   usedSdZones: boolean; // invalidated zones
   sdSetups: boolean; // zone entries with stop and target
-  cfGrades: boolean; // video 19: grade A/B confluence setups at zones
+  cfGrades: boolean; // grade A/B confluence setups at zones
   cfAll: boolean; // also grade C/D (weak: cut size or pass)
-  premiumDiscount: boolean; // video 24: premium / discount shading of the latest impulse range
+  premiumDiscount: boolean; // premium / discount shading of the latest impulse range
   pastRanges: boolean; // earlier ranges (replaced or broken)
-  inducement: boolean; // video 25: inducement levels (IDM), their sweep and the golden-rule entry
-  breaks: boolean; // video 28: key-level breaks labelled sweep / breakout / mixed, with retest and reversal entries
-  breakers: boolean; // video 26: breaker / mitigation blocks (flipped order blocks)
-  amd: boolean; // video 29: period open line, accumulation box, manipulation and AMD entries
-  ote: boolean; // video 30: OTE zone (62-79%, 70.5% line) of qualifying legs, entries with T1 and final target
+  inducement: boolean; // inducement levels (IDM), their sweep and the golden-rule entry
+  breaks: boolean; // key-level breaks labelled sweep / breakout / mixed, with retest and reversal entries
+  breakers: boolean; // breaker / mitigation blocks (flipped order blocks)
+  amd: boolean; // period open line, accumulation box, manipulation and AMD entries
+  ote: boolean; // OTE zone (62-79%, 70.5% line) of qualifying legs, entries with T1 and final target
 }
 
 export const FVG_STATUS_TEXT: Record<Fvg["status"], string> = {
@@ -80,7 +80,7 @@ export const RETEST_TEXT: Record<BosRetest, string> = {
   awaiting: "awaiting retest", retest_held: "retest held", failed: "failed (closed back through)", no_retest: "ran without a retest",
 };
 
-// Video 14: volume only confirms (vol✓) or questions (vol?) a structural candle; average volume adds nothing.
+// volume only confirms (vol✓) or questions (vol?) a structural candle; average volume adds nothing.
 export const volMark = (v: VolumeTag | null | undefined) => (!v ? "" : v.verdict === "confirms" ? " vol✓" : v.verdict === "questions" ? " vol?" : "");
 
 function eventTag(e: StructureEvent, internal: boolean) {
@@ -110,7 +110,14 @@ export const PATTERN_INFO: Record<Pattern, { label: string; short: string }> = {
   bearish_engulfing: { label: "Bearish engulfing", short: "E" },
 };
 
-const UP = CHART.bull, DOWN = CHART.bear, MUTED = CHART.text, ACCENT = CHART.accent, AMBER = CHART.warn, PURPLE = "#a78bfa";
+// Theme colours: refreshed from the CSS tokens each time a chart is built (the chart remounts on a theme switch).
+let CHART = chartColors();
+let UP = CHART.bull, DOWN = CHART.bear, MUTED = CHART.text, ACCENT = CHART.accent, AMBER = CHART.warn;
+const PURPLE = "#8b5cf6";
+function refreshColors() {
+  CHART = chartColors();
+  UP = CHART.bull; DOWN = CHART.bear; MUTED = CHART.text; ACCENT = CHART.accent; AMBER = CHART.warn;
+}
 const IST_OFFSET = 5.5 * 3600; // Lightweight Charts shows UTC; shift so axis labels read in IST.
 
 export const toTime = (ts: string) => (Math.floor(Date.parse(ts) / 1000) + IST_OFFSET) as UTCTimestamp;
@@ -173,8 +180,9 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
   const handlers = useRef({ onHover, onSelect, onVisibleRange });
   handlers.current = { onHover, onSelect, onVisibleRange };
 
-  // Create the chart once.
+  // Create the chart once (per theme: the parent remounts it with a new key when the theme changes).
   useEffect(() => {
+    refreshColors();
     const c = createChart(box.current!, {
       height: typeof height === "number" ? height : undefined, autoSize: true,
       layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: MUTED, fontFamily: CHART.font, fontSize: 11, attributionLogo: true },
@@ -210,7 +218,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     indexByTime.current = new Map(data.candles.map((k, i) => [toTime(k.ts) as number, i]));
     candles.current!.setData(data.candles.map((k) => ({ time: toTime(k.ts), open: k.open, high: k.high, low: k.low, close: k.close })));
     volume.current!.setData(data.candles.map((k, i) => ({
-      // Video 14: brighter bars = volume above the recent average, faint = below it.
+      // brighter bars = volume above the recent average, faint = below it.
       time: toTime(k.ts), value: k.volume,
       color: `rgba(${k.close >= k.open ? "22,163,74" : "220,38,38"},${({ high: 0.75, average: 0.35, low: 0.15 })[data.volume.candles[i]?.level ?? "average"]})`,
     })));
@@ -286,7 +294,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
       }
     }
     if (selected !== null && data.candles[selected]) {
-      m.push({ time: toTime(data.candles[selected].ts), position: "aboveBar", shape: "arrowDown", color: "#ffffff", size: 0.8 });
+      m.push({ time: toTime(data.candles[selected].ts), position: "aboveBar", shape: "arrowDown", color: CHART.fg, size: 0.8 });
     }
 
     const addLines = (s: StructureResult, internal: boolean) => {
@@ -360,7 +368,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
           border: "rgba(250,204,21,.9)", label: "OB+FVG" });
       }
     }
-    // Video 17: order flow.
+    // order flow.
     const of = data.order_flow;
     if (layers.absorption) {
       for (const a of of.absorptions) {
@@ -389,7 +397,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
           color: f.commitment === "genuine" ? "#22c55e" : "#8b95a7", size: 0.3, text: f.commitment === "genuine" ? "C" : "thin" });
       }
     }
-    // Video 18: supply and demand zones as ranges, with the nested order block and entries.
+    // supply and demand zones as ranges, with the nested order block and entries.
     for (const zn of data.zones) {
       const dead = zn.status === "invalidated";
       if (dead ? !layers.usedSdZones : !layers.sdZones) continue;
@@ -414,7 +422,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         }
       }
     }
-    // Video 19: confluence grade at each confirmed zone entry.
+    // confluence grade at each confirmed zone entry.
     if (layers.cfGrades) {
       for (const cf of data.confluence.setups) {
         const strong = cf.grade === "A" || cf.grade === "B";
@@ -425,7 +433,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
           text: `${cf.grade} ${cf.met}/${cf.applicable}${cf.meets_rr ? " 1:3✓" : ""}` });
       }
     }
-    // Video 15: NSE session ranges and range sweep setups (intraday only).
+    // NSE session ranges and range sweep setups (intraday only).
     const ss = data.sessions;
     const b: Band[] = [];
     if (ss.available && layers.sessions) {
@@ -468,7 +476,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         }
       }
     }
-    // Video 26: breaker (BB) / mitigation (MB) blocks: the old OB box from the break to invalidation, faded when depleted.
+    // breaker (BB) / mitigation (MB) blocks: the old OB box from the break to invalidation, faded when depleted.
     if (layers.breakers) {
       for (const b of data.breakers.breakers) {
         if (b.status === "invalidated" && !layers.usedOrderBlocks) continue;
@@ -485,7 +493,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         }
       }
     }
-    // Video 25: labelled inducement (IDM n/5), its sweep, and golden-rule entries with stop and target.
+    // labelled inducement (IDM n/5), its sweep, and golden-rule entries with stop and target.
     if (layers.inducement) {
       const ind = data.inducement;
       // Only the guard in front of each real zone (the inducement the golden rule waits on), not every labelled low.
@@ -508,7 +516,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: "#f472b6", size: 1, text: "IDM entry" });
       }
     }
-    // Video 28: each taken key level, its verdict, and the retest / reversal entry (never on the break candle).
+    // each taken key level, its verdict, and the retest / reversal entry (never on the break candle).
     if (layers.breaks) {
       const tag = { sweep: "Sweep", breakout: "Breakout", mixed: "Mixed: pass", developing: "Break?" } as const;
       for (const b of data.breaks.breaks) {
@@ -527,7 +535,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         m.push({ time: start, position: bull ? "belowBar" : "aboveBar", shape: bull ? "arrowUp" : "arrowDown", color: col, size: 1, text: s.kind === "retest" ? "Retest entry" : "Reversal entry" });
       }
     }
-    // Video 29: per week (or day): the open as a line, the accumulation box, the manipulation extreme and the entry.
+    // per week (or day): the open as a line, the accumulation box, the manipulation extreme and the entry.
     if (layers.amd) {
       // Only the last 12 periods, labels only on the latest, so the chart stays readable.
       const recent = data.amd.periods.slice(-12);
@@ -548,7 +556,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         }
       }
     }
-    // Video 30: the 62-79% zone of the latest qualifying legs (last 4), 70.5% line, entry with T1 and final target.
+    // the 62-79% zone of the latest qualifying legs (last 4), 70.5% line, entry with T1 and final target.
     if (layers.ote) {
       const recent = data.ote.setups.filter((s) => s.state !== "against_bias").slice(-4);
       for (const s of recent) {
@@ -568,7 +576,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         }
       }
     }
-    // Video 24: premium (upper half) / discount (lower half) of the impulse leg that broke structure; only 0 / 50 / 100.
+    // premium (upper half) / discount (lower half) of the impulse leg that broke structure; only 0 / 50 / 100.
     if (layers.premiumDiscount || layers.pastRanges) {
       for (const r of data.premium_discount.ranges) {
         const isCur = data.premium_discount.current?.id === r.id;

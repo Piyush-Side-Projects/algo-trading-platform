@@ -1,6 +1,6 @@
-"""Optimal Trade Entry (video 30): the 62–79% retracement of a qualifying displacement leg, 70.5% the sweet spot.
+"""Optimal Trade Entry: the 62–79% retracement of a qualifying displacement leg, 70.5% the sweet spot.
 
-The video's rules, adapted to a swing trader on NSE (Daily / 4H, delivery, long only for execution):
+The rules, adapted to a swing trader on NSE (Daily / 4H, delivery, long only for execution):
 
 1. Only a qualifying leg gets a Fibonacci: a liquidity sweep at its origin, displacement away from it (a big-bodied
    candle and a leg of at least `displacement_ranges` average candle ranges) and a break of structure (BOS or CHoCH)
@@ -9,13 +9,13 @@ The video's rules, adapted to a swing trader on NSE (Daily / 4H, delivery, long 
    once `end_confirm` candles fail to make a new high). Levels 50 / 62 / 70.5 / 79 %.
 3. Bias filter: the leg must point with the higher-timeframe trend. A leg against it is shown but not traded.
 4. Confluence inside the 62–79% zone (each counts once): an FVG the leg left, an order block, and the right side of
-   the period open (video 29: buys below the week / day open). The "active session" factor of the video does not
+   the period open (buys below the week / day open). The forex "active session" factor does not
    exist on NSE swing charts, so it is off (n/a). The zone itself is not counted as a factor.
 5. Entry: `limit` = a buy limit at 70.5%; `confirm` = once price trades into the zone, the first internal CHoCH / BOS
    in the leg's direction (the lower-timeframe confirmation; internal structure on the same chart stands in for 4H
-   on Daily, as in videos 7-10). The plan picks one; the other is still reported.
+   on Daily). The plan picks one; the other is still reported.
 6. Stop beyond the origin (sweep extreme) plus `stop_buffer_pct`, never at 79%. T1 = the leg's extreme (take
-   `partial_pct` and move the stop to breakeven, video 21); final target = the next untaken liquidity pool beyond it.
+   `partial_pct` and move the stop to breakeven); final target = the next untaken liquidity pool beyond it.
    R is given for both.
 7. Price that reverses from a shallow 38–50% pullback and makes a new extreme is ignored (no chase); price that trades
    through the origin before the entry invalidates the leg.
@@ -43,7 +43,7 @@ class OteParams(BaseModel):
     entry_confirm: int = Field(0, ge=0, le=1, description="Entry method: 0 = limit at 70.5%; 1 = wait for an internal (lower-timeframe) CHoCH / BOS inside the zone.")
     stop_buffer_pct: float = Field(0.1, ge=0, le=3, description="Stop this % beyond the origin (sweep extreme).")
     partial_pct: float = Field(50, ge=0, le=100, description="Share closed at T1 (the leg's extreme); the stop then moves to breakeven.")
-    min_rr: float = Field(2.0, ge=0.5, le=20, description="Final target R needed for the setup to count (video 31: at least 1:2).")
+    min_rr: float = Field(2.0, ge=0.5, le=20, description="Final target R needed for the setup to count (at least 1:2).")
     min_factors: int = Field(2, ge=0, le=3, description="Confluence factors inside the zone (FVG, order block, period open) for a high-probability setup.")
     bias_filter: int = Field(1, ge=0, le=1, description="1 = a leg against the higher-timeframe trend is not traded.")
     avg_lookback: int = Field(20, ge=5, le=100, description="Candles for the average candle range.")
@@ -98,25 +98,6 @@ class OteSetup(BaseModel):
 class OteResult(BaseModel):
     setups: list[OteSetup]
     current: OteSetup | None
-    checklist: list[str]
-    mistakes: list[str]
-
-
-CHECKLIST = [
-    "Bias: is the higher-timeframe trend with this leg? Against it, no fib.",
-    "Leg: did it start with a liquidity sweep, move away with displacement and break structure? All three.",
-    "Draw wick to wick: from the sweep extreme to the leg's extreme.",
-    "Zone: mark 62%, 70.5% and 79%. Is price coming back into it, not reversing from 38–50%?",
-    "Confluence: does an FVG, an order block or the right side of the week's open sit inside the zone?",
-    "Entry: a limit at 70.5%, or wait for a lower-timeframe CHoCH inside the zone. Decide before price gets there.",
-    "Risk: stop beyond the origin (not at 79%), T1 at the leg's extreme (take part, stop to breakeven), final at the next liquidity. Enough R?",
-]
-MISTAKES = [
-    "Fibbing any swing: without a sweep, displacement and a break of structure the 62–79% zone means nothing.",
-    "Drawing body to body or from the wrong points: draw wick to wick, from the sweep extreme to the leg's extreme.",
-    "Stop at 79%: a normal wick into the zone takes you out. Put it beyond the origin.",
-    "Trading OTE against the trend, or chasing a shallow 38–50% reversal you missed.",
-]
 
 
 def _avg_range(candles: list[Candle], i: int, n: int) -> float:
@@ -135,7 +116,7 @@ def _retrace_pct(origin: float, extreme: float, px: float) -> float:
 
 
 def _walk(candles: list[Candle], s: OteSetup, start: int, p: OteParams) -> None:
-    """Outcome with the video-21 hook: `partial_pct` off at T1, the rest at breakeven or the final target."""
+    """Outcome with the management hook: `partial_pct` off at T1, the rest at breakeven or the final target."""
     bull = s.direction == "bullish"
     part = p.partial_pct / 100 if s.final is not None else 1.0
     t1_hit = False
@@ -300,49 +281,6 @@ def analyze_ote(candles: list[Candle], external: StructureResult, internal: Stru
             s.note += f" Only {count} confluence factor(s) inside the zone: lower probability."
         out.append(s)
     cur = next((s for s in reversed(out) if s.state in ("waiting", "forming")), None)
-    return OteResult(setups=out, current=cur, checklist=CHECKLIST, mistakes=MISTAKES)
+    return OteResult(setups=out, current=cur)
 
 
-def ote_example(equity: float = 1_000_000, risk_pct: float = 1.0, max_position_pct: float = 50) -> dict:
-    """The video's gold leg, then the same lesson on an NSE stock (Daily chart, delivery, INR).
-    NSE prices = ₹1,500 + (gold − 4,120) × 2.5 (as in the video 29 example), so the R stays the same."""
-    one_r = equity * risk_pct / 100
-    g_lo, g_hi = 4104, 4140
-    gl = {k: _level(g_lo, g_hi, v) for k, v in (("50", 50), ("62", 62), ("70.5", 70.5), ("79", 79))}
-    lo, hi = 1460.0, 1550.0
-    lv = {k: _level(lo, hi, v) for k, v in (("50", 50), ("62", 62), ("70.5", 70.5), ("79", 79))}
-    entry, stop, final = 1487.5, 1452.5, 1625.0  # 4,115 mapped: just above 70.5%, as the video rounds
-    risk = round(entry - stop, 2)
-    shares = min(int(one_r // risk), int(equity * max_position_pct / 100 // entry))
-    r1, rf = round((hi - entry) / risk, 2), round((final - entry) / risk, 2)
-    part = 0.5
-    both = round(part * r1 + (1 - part) * rf, 2)
-    stop79 = lv["79"]
-    return {
-        "original": {"market": "Gold (XAUUSD), 15m leg, points",
-                     "story": ["Bullish bias. Price sweeps the lows to 4,104 (liquidity taken).",
-                               "Strong bullish displacement breaks structure (BOS) and runs to 4,140.",
-                               f"Fib wick to wick 4,104 → 4,140: 50% {gl['50']:,.0f}, 62% {gl['62']:,.0f}, 70.5% {gl['70.5']:,.0f}, 79% {gl['79']:,.0f}.",
-                               "An FVG and an order block sit inside the zone, below the daily open.",
-                               "Buy limit 4,115, stop 4,101 (below the 4,104 sweep low), 14 points of risk.",
-                               "T1 4,140 (the leg's high) ≈ 1.8R: take half, stop to breakeven. Final 4,170 (liquidity above) ≈ 4R."],
-                     "entry": 4115, "stop": 4101, "t1": 4140, "final": 4170,
-                     "r_t1": round(25 / 14, 2), "r_final": round(55 / 14, 2), "levels": gl},
-        "nse": {"market": "NSE stock, Daily chart, cash delivery (long only)",
-                "why_changed": ("Same leg and same R on an NSE stock: ₹ = 1,500 + (gold − 4,120) × 2.5. The 15m chart becomes the "
-                                "Daily chart (you swing trade) and the order is a delivery buy, so 1R is sized in rupees and capped at the position limit."),
-                "steps": ["Weekly and Daily trend up: buys only.",
-                          "The stock dips to ₹1,460, under last week's lows, and closes back above: sell-side liquidity swept (the origin).",
-                          "Two strong green days break the last swing high (BOS) and run to ₹1,550: displacement. All three boxes ticked, so draw the fib.",
-                          f"Fib from the ₹1,460 wick low to the ₹1,550 wick high: 50% ₹{lv['50']:,.2f}, 62% ₹{lv['62']:,.2f}, 70.5% ₹{lv['70.5']:,.2f}, 79% ₹{lv['79']:,.2f}.",
-                          "Inside the zone: the FVG the breakout left (₹1,482.50–1,492.50) and the last red candle before it (the order block), below the week's ₹1,500 open. Three factors.",
-                          f"Buy limit ₹{entry:,.2f}: the 70.5% level ₹{lv['70.5']:,.2f} rounded up so it fills, as the video's 4,115. Stop ₹1,452.50, under the ₹1,460 origin, not at 79% (₹{stop79:,.2f}). Risk ₹{risk:,.2f} a share, {shares} shares.",
-                          f"T1 ₹1,550 (the leg's high) = {r1}R: sell half, move the stop to ₹{entry:,.2f}. Final: last week's high ₹1,625 (buy stops above) = {rf}R."],
-                "levels": lv, "entry": entry, "stop": stop, "t1": hi, "final": final, "risk_per_share": risk,
-                "r_t1": r1, "r_final": rf, "shares": shares, "position": round(shares * entry, 2), "risk_rupees": round(shares * risk, 2),
-                "t1_rupees": round(shares * part * (hi - entry), 2), "final_rupees": round(shares * (1 - part) * (final - entry), 2),
-                "both_r": both},
-        "stop_at_79": {"stop": stop79, "note": (f"A stop at 79% (₹{stop79:,.2f}) is only ₹{entry - stop79:,.2f} under the entry: an ordinary Daily wick "
-                                                "into the zone takes it out before the move. Beyond the origin it survives the wick.")},
-        "one_r": one_r,
-    }

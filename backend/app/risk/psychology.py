@@ -1,12 +1,11 @@
-"""Trading psychology (video 22): build a system where fear and greed never get a vote.
+"""Trading psychology: build a system where fear and greed never get a vote.
 
 * Guardrails, enforced by the risk gate on every new buy (any broker): step away for the day after N losses
   in a row, after a big win either no sizing up or stop for the day, and a cap on new trades a day. The daily
-  and weekly loss limits in R (video 20) stay as they are.
+  and weekly loss limits in R stay as they are.
 * Emotion journal: how you felt before, during and after each trade; the fingerprint shows which feelings
   come before your worst results and your fear / greed mistakes (meaningful after 20-30 trades).
 * Fear / greed flags: the table's ten behaviours, where the trade record can show them.
-* The video's "one setup, three traders" replay in INR, results in R.
 """
 from __future__ import annotations
 
@@ -14,8 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from pydantic import BaseModel, Field
 
-from app.core.models import Candle
-from app.risk.management import VALID_EXITS, ManagementRules, TargetLeg, TradePlan, simulate_plan
+from app.risk.management import VALID_EXITS
 
 IST = timezone(timedelta(hours=5, minutes=30))
 EMOTIONS = ("calm", "anxious", "frustrated", "excited")
@@ -25,9 +23,9 @@ class PsychParams(BaseModel):
     late_entry_r: float = Field(0.25, ge=0, le=5, description="Late entry (hesitation): filled this many planned R beyond the planned entry.")
     chase_min_rr: float = Field(2.0, ge=0, le=10, description="FOMO chase: reward left to the final target below this many R at the fill.")
     loser_beyond_r: float = Field(1.1, ge=1, le=5, description="Holding a loser: closed at a loss bigger than this many R.")
-    stop_buffer_pct: float = Field(0.05, ge=0, le=2, description="Buffer beyond the invalidation level a stop needs (as in video 20).")
+    stop_buffer_pct: float = Field(0.05, ge=0, le=2, description="Buffer beyond the invalidation level a stop needs.")
     min_stop_ranges: float = Field(0.5, ge=0, le=5, description="Stop closer than this many average ranges to entry = too tight.")
-    fingerprint_trades: int = Field(20, ge=5, le=200, description="Trades before the emotional fingerprint is meaningful (video: 20-30).")
+    fingerprint_trades: int = Field(20, ge=5, le=200, description="Trades before the emotional fingerprint is meaningful (typical: 20-30).")
 
 
 # ---------- trade record (kept by the risk gate) ----------
@@ -80,7 +78,7 @@ class TradeRecord(BaseModel):
     result_r: float | None = None
     closed_at: datetime | None = None
     emotions: Emotions = Emotions()
-    tilt_auto: list[str] = []  # tilt signs detected when the order went in (video 23)
+    tilt_auto: list[str] = []  # tilt signs detected when the order went in
     tilt_manual: list[str] = []  # ticked on the journal row: physical_tension, arguing_with_chart
     triggers: list[str] = []  # hidden triggers noted on the journal row
     tag: str | None = None  # "plan" | "tilt", set once calm
@@ -120,11 +118,11 @@ def guard_status(records: list[TradeRecord], now: datetime, p, base_risk_amount:
     open_risk = sum((r.risk_pct or 0) for r in open_recs) / p.risk_pct if p.risk_pct else 0.0
     reason, cap = "", None
     if p.pause_after_losses and streak >= p.pause_after_losses:
-        reason = f"{streak} losses in a row today: step away until the next session (video 22)."
+        reason = f"{streak} losses in a row today: step away until the next session."
     elif wins and p.after_big_win == 2:
-        reason = f"Big win today ({big:+.2f}R): stop for the day rather than ride the high (video 22)."
+        reason = f"Big win today ({big:+.2f}R): stop for the day rather than ride the high."
     elif p.max_new_trades_day and opened_today >= p.max_new_trades_day:
-        reason = f"{opened_today} new trades today, the daily maximum: overtrading guard (video 22)."
+        reason = f"{opened_today} new trades today, the daily maximum: overtrading guard."
     if wins and p.after_big_win == 1:
         cap = min(r.risk_pct for r in wins if r.risk_pct) if any(r.risk_pct for r in wins) else p.risk_pct
     return GuardStatus(blocked=bool(reason), reason=reason, losses_in_a_row_today=streak, big_win_today_r=big,
@@ -264,52 +262,4 @@ def fingerprint(records: list[TradeRecord], flags: dict[str, list[Flag]], p: Psy
 
 # ---------- one setup, three traders ----------
 
-class TraderRun(BaseModel):
-    name: str
-    story: str
-    entry_index: int
-    entry: float
-    stop: float
-    target: float | None
-    risk_pct: float
-    shares: int
-    capital: float
-    result_own_r: float  # in the trader's own risk
-    result_r: float  # in R of the 1% rule (₹10,000 on ₹10 lakh)
-    pnl: float
-    exit_index: int
-    exit_price: float
-    lesson: str
 
-
-def three_traders(equity: float = 1_000_000) -> tuple[list[Candle], list[TraderRun]]:
-    """The video's setup with its numbers as rupees: entry ₹6,400, stop ₹6,320, target ₹6,640 (3R). A normal
-    pullback to ₹6,410 comes before the rally. Sizes ignore the 50% position cap so the three compare like the
-    video; the greedy size (4%) would need ₹32 lakh and the risk gate would refuse it."""
-    rows = [(6390, 6410, 6360, 6400), (6400, 6445, 6395, 6440), (6440, 6470, 6435, 6460), (6460, 6465, 6410, 6430),
-            (6430, 6525, 6425, 6520), (6520, 6610, 6515, 6600), (6600, 6650, 6560, 6580), (6580, 6585, 6470, 6480),
-            (6480, 6490, 6410, 6420), (6420, 6450, 6380, 6440)]
-    t0 = datetime(2026, 12, 1, 3, 45, tzinfo=timezone.utc)
-    cs = [Candle(ts=t0 + timedelta(hours=4 * k), open=o, high=h, low=lo, close=c, volume=1000) for k, (o, h, lo, c) in enumerate(rows)]
-    one_r = equity * 0.01
-    leave = ManagementRules(timeframe="4h", stop_mode="leave", exit_on_opposing_choch=False, time_stop_candles=200)
-
-    def run(name, story, k, entry, stop, target, risk_pct, lesson, panic_at=None):
-        shares = int(equity * risk_pct / 100 // abs(entry - stop))
-        tgt = target if target is not None else 7000
-        plan = TradePlan(symbol="EXAMPLE", entry=entry, stop=stop, targets=[TargetLeg(price=tgt, close_pct=100)], rules=leave)
-        life = simulate_plan(plan, cs[:panic_at + 1] if panic_at is not None else cs, k, shares)
-        last = life.events[-1]
-        xi, xp = (last.index, last.price) if last.kind != "entry" else (panic_at, cs[panic_at].close)  # panic exit at that close
-        return TraderRun(name=name, story=story, entry_index=k, entry=entry, stop=stop, target=target, risk_pct=risk_pct, shares=shares,
-                         capital=round(shares * entry, 2), result_own_r=round(life.result_r, 3), result_r=round(life.pnl / one_r, 3),
-                         pnl=life.pnl, exit_index=xi, exit_price=xp, lesson=lesson)
-
-    return cs, [
-        run("Fearful", "Waits two more green candles, buys ₹6,460 with a tight ₹6,420 stop; the normal pullback to ₹6,410 stops it out, then price rallies to target.",
-            2, 6460, 6420, 6640, 1.0, "Hesitation cost the reward and the tight stop sat inside normal noise."),
-        run("Greedy", "Buys ₹6,400 risking 4%, removes the ₹6,640 target near ₹6,600 hoping for ₹7,000, panics out at ₹6,420 on the reversal.",
-            0, 6400, 6320, None, 4.0, "Four times the risk for almost nothing: the target was the plan.", panic_at=8),
-        run("Planned", "Buys ₹6,400 with 1% risk, stop ₹6,320 and target ₹6,640 placed with alerts, then closes the chart; never sees the ₹6,410 pullback.",
-            0, 6400, 6320, 6640, 1.0, "Decided everything before entry and let the plan run: +3R."),
-    ]

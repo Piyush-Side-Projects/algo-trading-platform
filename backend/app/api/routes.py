@@ -11,7 +11,7 @@ from app.analysis.resample import HTF_FOR, htf_candles, weekly
 from app.analysis.sessions import SessionParams
 from app.analysis.structure import BosParams, ChochParams
 from app.analysis.volume import VolumeParams
-from app.analysis.mtf import ALIGN_STEP, PRESETS, ORDER, resample, MtfParams, MtfResult, analyze_mtf, base_interval
+from app.analysis.mtf import ALIGN_STEP, resample
 from app.analysis.orderflow import OrderFlowParams
 from app.analysis.supplydemand import SupplyDemandParams
 from app.analysis.confluence import ConfluenceParams
@@ -24,20 +24,18 @@ from app.analysis.ote import OteParams
 from app.analysis.seven_stage import StageParams
 from app.analysis.pipeline import AnalysisRequest, AnalysisResult, build_analysis
 from app.api import deps
-from app.backtest.engine import BacktestResult, run_backtest
-from app.broker import Broker
 from app.config import settings
-from app.core.models import Candle, Funds, Order, OrderRequest, Position, Quote
+from app.core.models import Candle, ParamSpec, Quote
 from app.data import MarketDataProvider
-from app.strategies import REGISTRY, ParamSpec, get_strategy
 
 router = APIRouter(prefix="/api")
 
 
 @router.get("/health")
-def health(b: Broker = Depends(deps.broker)) -> dict[str, Any]:
-    return {"status": "ok", "data_provider": settings.data_provider, "broker": settings.broker,
-            "live_trading": b.is_live, "currency": settings.currency}
+def health() -> dict[str, Any]:
+    st = deps.account().status()
+    return {"status": "ok", "data_provider": settings.data_provider, "broker": st.broker, "broker_connected": st.connected,
+            "places_orders": False, "currency": settings.currency}
 
 
 @router.get("/watchlist", response_model=list[Quote])
@@ -52,74 +50,6 @@ def history(symbol: str, interval: str = "1d", bars: int = 250,
         return d.history(symbol.upper(), interval, min(max(bars, 10), 2000))
     except ValueError as e:
         raise HTTPException(400, str(e))
-
-
-class StrategyInfo(BaseModel):
-    name: str
-    description: str
-    params: list[ParamSpec]
-
-
-@router.get("/strategies", response_model=list[StrategyInfo])
-def strategies():
-    return [StrategyInfo(name=c.name, description=c.description, params=c.params) for c in REGISTRY.values()]
-
-
-class BacktestRequest(BaseModel):
-    symbol: str
-    strategy: str
-    params: dict[str, float] = {}
-    interval: str = "1d"
-    bars: int = Field(default=500, ge=50, le=5000)
-    starting_cash: float = Field(default=1_000_000, gt=0)
-    position_fraction: float = Field(default=1.0, gt=0, le=1)
-    cost_bps: float = Field(default=5.0, ge=0)
-
-
-@router.post("/backtest", response_model=BacktestResult)
-def backtest(req: BacktestRequest, d: MarketDataProvider = Depends(deps.data_provider)):
-    try:
-        strat = get_strategy(req.strategy, **req.params)
-        candles = d.history(req.symbol.upper(), req.interval, req.bars)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    return run_backtest(strat, req.symbol.upper(), candles, req.starting_cash,
-                        req.position_fraction, req.cost_bps)
-
-
-@router.get("/broker/orders", response_model=list[Order])
-def orders(b: Broker = Depends(deps.broker)):
-    return b.orders()
-
-
-@router.post("/broker/orders", response_model=Order)
-def place_order(req: OrderRequest, b: Broker = Depends(deps.broker)):
-    req.symbol = req.symbol.upper()
-    return b.place_order(req)
-
-
-@router.delete("/broker/orders/{order_id}", response_model=Order)
-def cancel_order(order_id: str, b: Broker = Depends(deps.broker)):
-    try:
-        return b.cancel_order(order_id)
-    except KeyError:
-        raise HTTPException(404, "order not found")
-
-
-@router.get("/broker/positions", response_model=list[Position])
-def positions(b: Broker = Depends(deps.broker)):
-    return b.positions()
-
-
-@router.get("/broker/funds", response_model=Funds)
-def funds(b: Broker = Depends(deps.broker)):
-    return b.funds()
-
-
-@router.post("/broker/reset")
-def reset(b: Broker = Depends(deps.broker)):
-    b.reset()
-    return {"status": "reset"}
 
 
 def _specs(model: type[BaseModel]) -> list[ParamSpec]:
@@ -142,7 +72,6 @@ class AnalysisParams(BaseModel):
     fvg: list[ParamSpec]
     volume: list[ParamSpec]
     sessions: list[ParamSpec]
-    mtf: list[ParamSpec]
     order_flow: list[ParamSpec]
     supply_demand: list[ParamSpec]
     confluence: list[ParamSpec]
@@ -159,7 +88,7 @@ class AnalysisParams(BaseModel):
 def analysis_params():
     """Every tunable threshold with its default, so the UI can build the settings form."""
     return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams), liquidity=_specs(LiquidityParams),
-                          order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams), volume=_specs(VolumeParams), sessions=_specs(SessionParams), mtf=_specs(MtfParams), order_flow=_specs(OrderFlowParams), supply_demand=_specs(SupplyDemandParams), confluence=_specs(ConfluenceParams),
+                          order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams), volume=_specs(VolumeParams), sessions=_specs(SessionParams), order_flow=_specs(OrderFlowParams), supply_demand=_specs(SupplyDemandParams), confluence=_specs(ConfluenceParams),
                           premium_discount=_specs(PdParams), inducement=_specs(InducementParams),
                           breakers=_specs(BreakerParams), breaks=_specs(BreakParams), amd=_specs(AmdParams), ote=_specs(OteParams), seven_stage=_specs(StageParams))
 
@@ -184,7 +113,7 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
         candles = d.history(sym, req.interval, req.bars)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    # Higher-timeframe alignment (video 10) uses the next timeframe up from the data provider.
+    # Higher-timeframe alignment uses the next timeframe up from the data provider.
     htf = HTF_FOR.get(req.interval) if req.htf == "auto" else None if req.htf == "off" else req.htf
     hdata = None
     if htf:
@@ -204,7 +133,7 @@ class StageBacktestRequest(AnalysisRequest):
 
 @router.post("/analysis/seven-stage/backtest")
 def seven_stage_backtest(req: StageBacktestRequest, d: MarketDataProvider = Depends(deps.data_provider)):
-    """Video 31 rollout step 1: scan the symbols, keep the setups that pass all 7 stages, in time order, and report the
+    """Rollout step 1: scan the symbols, keep the setups that pass all 7 stages, in time order, and report the
     first `backtest_setups` (50) in R with the rules version they were found under."""
     from app.analysis.seven_stage import rollout_backtest, rules_version
     rows = []
@@ -218,37 +147,5 @@ def seven_stage_backtest(req: StageBacktestRequest, d: MarketDataProvider = Depe
     n = req.seven_stage.backtest_setups
     return {"interval": req.interval, "rules_version": rules_version(req.seven_stage, req.ote), "symbols": req.symbols or settings.watchlist,
             "stats": rollout_backtest([x["result_r"] for x in rows], n), "trades": rows[:n],
-            "note": "Simulated data: replace with real NSE history before trusting the numbers. Enter the expectancy in the Risk tab "
-                    "(backtest expectancy) to unlock the scale-up from 0.5% to 1% once live results match."}
-
-
-class MtfRequest(AnalysisRequest):
-    preset: str = Field(default="swing", description='"swing" (default, Weekly/Daily/4H), "intraday", "scalp" or "custom".')
-    lower: str | None = Field(default=None, description="Lower tier choice where the preset offers two (e.g. 1h or 15m).")
-    tiers: list[str] | None = Field(default=None, description="Custom [higher, medium, lower], used when preset is custom.")
-    bars: int = Field(default=300, ge=50, le=2000, description="Lower-tier candles to analyse.")
-    mtf: MtfParams = MtfParams()
-
-
-@router.post("/mtf", response_model=MtfResult)
-def mtf(req: MtfRequest, d: MarketDataProvider = Depends(deps.data_provider)):
-    """Video 16: higher = context, medium = zones, lower = entry. All tiers resampled from one base series."""
-    if req.preset == "custom":
-        if not req.tiers or len(req.tiers) != 3 or any(t not in ORDER for t in req.tiers):
-            raise HTTPException(400, f"Custom tiers need three of {ORDER}")
-        tiers = tuple(req.tiers)
-    elif req.preset in PRESETS:
-        (h, m, lo), choices = PRESETS[req.preset]
-        if req.lower and req.lower not in choices:
-            raise HTTPException(400, f"Lower tier for {req.preset} must be one of {choices}")
-        tiers = (h, m, req.lower or lo)
-    else:
-        raise HTTPException(400, f"Unknown preset {req.preset!r}")
-    if not ORDER.index(tiers[0]) > ORDER.index(tiers[1]) > ORDER.index(tiers[2]):
-        raise HTTPException(400, "Tiers must go from higher to lower timeframe")
-    base = base_interval(tiers)
-    try:
-        candles = d.history(req.symbol.upper(), base, 5000)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    return analyze_mtf(candles, tiers, req.preset, req, req.mtf, req.bars)
+            "note": "Simulated data: replace with real NSE history before trusting the numbers. Set backtest_expectancy_r "
+                    "(PUT /api/risk) to unlock the scale-up from 0.5% to 1% once live results match."}

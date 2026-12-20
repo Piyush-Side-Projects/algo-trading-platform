@@ -1,8 +1,9 @@
-// 44px single-row top bar: symbol, HTF/MTF/LTF switcher, day/week R-loss meter, Kite status, rupee P&L toggle.
-import { Eye, EyeOff, ListFilter, PanelRight, PlugZap, Unplug } from "lucide-react";
+// 44px single-row top bar: symbol, HTF/MTF/LTF switcher, day/week R-loss meter, Kite status, rupee P&L toggle, theme.
+import { Eye, EyeOff, ListFilter, Moon, PanelRight, PlugZap, Sun, Unplug } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useShowMoney } from "../format";
+import { useTheme } from "../theme";
 import { TIMEFRAMES, useDesk } from "./desk";
 
 const ICON = { size: 15, strokeWidth: 1.5 } as const;
@@ -12,9 +13,10 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
 }) {
   const { quotes, symbol, setSymbol, interval, setInterval, gate, health, offline } = useDesk();
   const [showMoney, setShowMoney] = useShowMoney();
+  const [theme, setTheme] = useTheme();
   const q = quotes.find((x) => x.symbol === symbol);
-  // Kite is live only when the backend reports the Kite broker with live trading on. There is no paper mode.
-  const kiteLive = !!health && health.broker === "kite" && health.live_trading;
+  // Kite is read-only: "live" means today's login is done and orders, positions and fills are being read.
+  const kiteLive = !!health?.broker_connected;
 
   return (
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-hairline bg-panel px-3">
@@ -63,7 +65,8 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
               </span>
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              {kiteLive ? "Orders go to Kite through the risk gate." : `Kite adapter not wired yet. Data: ${health?.data_provider ?? "…"}, broker: ${health?.broker ?? "…"}. No live orders are sent.`}
+              {kiteLive ? "Reading orders, positions and fills from Kite. Trades are placed by you on Kite."
+                : `Kite login not wired yet, so no orders or positions are read. Prices: ${health?.data_provider ?? "…"}. The app never places orders.`}
             </TooltipContent>
           </Tooltip>
         )}
@@ -75,7 +78,19 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
               {showMoney ? <Eye {...ICON} /> : <EyeOff {...ICON} />}<span className="num">₹</span>
             </button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">Video 22: think in R, not money. Rupee P&L is {showMoney ? "shown" : "hidden"}.</TooltipContent>
+          <TooltipContent side="bottom">Think in R, not money. Rupee P&L is {showMoney ? "shown" : "hidden"}.</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button type="button" onClick={() => setTheme(theme === "light" ? "dark" : "light")}
+              aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
+              className="flex h-7 items-center gap-1.5 rounded-sm px-2 text-[12px] text-fg-2 transition-colors hover:bg-elevated hover:text-fg">
+              {theme === "light" ? <Moon {...ICON} /> : <Sun {...ICON} />}
+              <span className="hidden min-[1100px]:inline">{theme === "light" ? "Dark" : "Light"}</span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Switch to the {theme === "light" ? "dark" : "light"} theme. Kept in this browser.</TooltipContent>
         </Tooltip>
 
         {!rightDocked && <button type="button" onClick={onToggleRight} aria-label="Toggle trade panel" aria-pressed={rightOpen}
