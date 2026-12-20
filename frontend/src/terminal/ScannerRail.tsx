@@ -75,7 +75,7 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
         <DataTable className="table-fixed" dense data={rows} columns={columns} rowKey={(r) => r.symbol} selectedKey={symbol}
           initialSort={[{ id: "score", desc: true }]}
           onRowClick={(r) => { setSymbol(r.symbol); onPick?.(); }}
-          empty={offline ? "Backend not connected" : scanning ? "Scanning…" : list === "opportunity" ? "Nothing has reached the entry zone." : list === "radar" ? "No symbol has a clear bias yet." : "No symbols watched."} />
+          empty={offline ? "No symbols" : scanning ? "Scanning…" : list === "opportunity" ? "Nothing has reached the entry zone." : list === "radar" ? "No symbol has a clear bias yet." : "No symbols watched."} />
       </div>
     </aside>
   );

@@ -19,7 +19,7 @@ export default function KiteView() {
   const { kite, offline } = useDesk();
   const [showMoney] = useShowMoney();
   const connected = !!kite?.status.connected;
-  const empty = offline ? "Backend not connected" : connected ? "None today" : "Kite not connected";
+  const empty = connected ? "None today" : "Kite not connected";
 
   const positions = [
     pc.accessor("symbol", { header: "Symbol", cell: (c) => <span className="font-medium text-fg">{c.getValue()}</span> }),

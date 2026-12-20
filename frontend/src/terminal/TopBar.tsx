@@ -1,5 +1,5 @@
-// 44px single-row top bar: symbol, NSE market status, day/week R-loss meter, alert bell, Kite status, account value (hideable), theme, settings.
-import { Eye, EyeOff, Moon, PanelRight, PlugZap, Settings, Sun, Unplug } from "lucide-react";
+// 44px single-row top bar: NSE market status, day/week R-loss meter, alert bell, Kite status, account value (hideable), theme.
+import { Eye, EyeOff, Moon, PanelRight, PlugZap, Sun, Unplug } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { mask, money, useShowMoney } from "../format";
@@ -7,15 +7,13 @@ import { useTheme } from "../theme";
 import AlertBell from "../notify/AlertBell";
 import { useDesk } from "./desk";
 import { useMarketStatus } from "./market";
-import { openSettings } from "../settings/store";
 
 const ICON = { size: 15, strokeWidth: 1.5 } as const;
 
 export default function TopBar({ onToggleRight, rightOpen, rightDocked }: { onToggleRight: () => void; rightOpen: boolean; rightDocked: boolean }) {
-  const { quotes, symbol, setSymbol, gate, health, offline, funds, kite } = useDesk();
+  const { gate, health, offline, funds, kite } = useDesk();
   const [showMoney, setShowMoney] = useShowMoney();
   const [theme, setTheme] = useTheme();
-  const q = quotes.find((x) => x.symbol === symbol);
   // Kite is read-only: "live" means today's login is done and orders, positions and fills are being read.
   const kiteLive = !!health?.broker_connected;
   // Kite's net when logged in, else the capital the gate sizes calls from.
@@ -25,20 +23,6 @@ export default function TopBar({ onToggleRight, rightOpen, rightDocked }: { onTo
   return (
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-hairline bg-panel px-3">
 
-      <label className="flex items-center gap-2">
-        <span className="sr-only">Symbol</span>
-        <select value={symbol} onChange={(e) => setSymbol(e.target.value)}
-          className="h-7 rounded-sm border border-hairline bg-canvas pr-6 pl-2 text-[13px] font-semibold text-fg outline-none focus-visible:border-cta">
-          {quotes.length ? quotes.map((x) => <option key={x.symbol} value={x.symbol}>{x.symbol}</option>)
-            : <option value={symbol}>{symbol || "No symbols"}</option>}
-        </select>
-        {q && (
-          <span className="num hidden items-baseline gap-2 text-[12px] min-[1100px]:flex">
-            <span className="text-fg">{q.ltp.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-            <span className={q.change_pct >= 0 ? "text-bull" : "text-bear"}>{q.change_pct >= 0 ? "+" : ""}{q.change_pct.toFixed(2)}%</span>
-          </span>
-        )}
-      </label>
 
 
       <div className="ml-auto flex items-center gap-2 min-[1100px]:gap-4">
@@ -76,7 +60,7 @@ export default function TopBar({ onToggleRight, rightOpen, rightDocked }: { onTo
             <button type="button" onClick={() => setShowMoney(!showMoney)} aria-pressed={showMoney}
               className="flex h-7 items-center gap-1.5 rounded-sm px-2 text-[12px] text-fg-2 transition-colors hover:bg-elevated hover:text-fg">
               {showMoney ? <Eye {...ICON} /> : <EyeOff {...ICON} />}
-              <span className="num hidden min-[900px]:inline">₹{showMoney ? (equity ?? "–") : mask(equity ?? "00,00,000.00")}</span>
+              <span className="num hidden min-[900px]:inline">₹{showMoney ? (equity ?? "00,00,000.00") : mask(equity ?? "00,00,000.00")}</span>
             </button>
           </TooltipTrigger>
           <TooltipContent side="bottom">Account value. Amounts are {showMoney ? "shown" : "hidden"}: think in R, not money.</TooltipContent>
@@ -93,15 +77,6 @@ export default function TopBar({ onToggleRight, rightOpen, rightDocked }: { onTo
           <TooltipContent side="bottom">Switch to the {theme === "light" ? "dark" : "light"} theme. Kept in this browser.</TooltipContent>
         </Tooltip>
 
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button type="button" onClick={openSettings} aria-label="Settings"
-              className="grid size-7 place-items-center rounded-sm text-fg-2 transition-colors hover:bg-elevated hover:text-fg">
-              <Settings {...ICON} />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Settings</TooltipContent>
-        </Tooltip>
 
         {!rightDocked && <button type="button" onClick={onToggleRight} aria-label="Toggle trade panel" aria-pressed={rightOpen}
           className={cn("grid size-7 place-items-center rounded-sm text-fg-2 transition-colors hover:bg-elevated hover:text-fg", rightOpen && "bg-elevated text-fg")}>
