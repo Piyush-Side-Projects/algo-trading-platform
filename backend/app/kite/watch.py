@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 
 from app.cloud.store import Store
+from app.market_calendar import is_trading_day
 from app.kite.client import KiteClient
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -25,8 +26,9 @@ OPEN, CLOSE = time(9, 15), time(15, 35)
 
 
 def in_market_hours(now: datetime) -> bool:
+    """Trading days only (weekends and NSE holidays skipped), 9:15 to 15:35 IST so the last fills are read."""
     t = now.astimezone(IST)
-    return t.weekday() < 5 and OPEN <= t.time() <= CLOSE
+    return is_trading_day(t.date()) and OPEN <= t.time() <= CLOSE
 
 
 def morning(store: Store, ui_origin: str, today: date) -> dict | None:

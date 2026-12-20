@@ -57,8 +57,13 @@ def morning(event, context):
     from app.config import settings
     from app.kite import watch
 
+    from app.market_calendar import is_trading_day
+
+    today = datetime.now(watch.IST).date()
+    if not is_trading_day(today):
+        return {"skipped": "market closed today"}
     store = get_store()
-    watch.morning(store, settings.ui_origin, datetime.now(watch.IST).date())
+    watch.morning(store, settings.ui_origin, today)
     return {"delivered": _deliver(store)}
 
 

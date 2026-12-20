@@ -200,6 +200,19 @@ def test_market_hours():
     assert watch.in_market_hours(datetime(2026, 12, 18, 9, 15, tzinfo=IST))
     assert not watch.in_market_hours(datetime(2026, 12, 18, 9, 10, tzinfo=IST))
     assert not watch.in_market_hours(datetime(2026, 12, 19, 11, 0, tzinfo=IST))  # Saturday
+    assert not watch.in_market_hours(datetime(2026, 12, 25, 11, 0, tzinfo=IST))  # Christmas, an NSE holiday
+
+
+def test_market_calendar_matches_the_ui_copy_and_knows_2026():
+    import json
+    from pathlib import Path
+
+    from app import market_calendar as mc
+    root = Path(__file__).resolve().parents[2]
+    assert json.loads((root / "frontend/src/nse-holidays.json").read_text()) == json.loads((root / "backend/app/data/nse_holidays.json").read_text())
+    assert mc.known_year(2026) and len(mc._years()["2026"]) == 15
+    assert mc.holiday(datetime(2026, 11, 10).date()) == "Diwali Balipratipada" and not mc.is_trading_day(datetime(2026, 11, 10).date())
+    assert mc.is_open(datetime(2026, 12, 18, 15, 29, tzinfo=IST)) and not mc.is_open(datetime(2026, 12, 18, 15, 30, tzinfo=IST))
 
 
 def test_morning_link_once_a_day():
