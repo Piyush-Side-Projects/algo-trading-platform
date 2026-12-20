@@ -25,7 +25,7 @@ const columns = [
     cell: (c) => { const r = c.row.original.result_r; return r == null ? <span className="text-fg-3">open</span> : <span className={r >= 0 ? "text-bull" : "text-bear"}>{r >= 0 ? "+" : ""}{r.toFixed(2)}</span>; },
   }),
   jc.accessor((r) => r.exit_reason ?? "", { id: "exit", header: "Exit", cell: (c) => <span className="text-fg-2">{c.getValue().replace(/_/g, " ") || "–"}</span> }),
-  jc.accessor((r) => [r.emotions.before, r.emotions.during, r.emotions.after].map((x) => x ?? "–").join(" / "), { id: "feel", header: "Before / during / after" }),
+  jc.accessor((r) => [r.emotions.before, r.emotions.during, r.emotions.after].map((x) => x ?? "–").join(" / "), { id: "feel", header: "Feelings", meta: { truncate: true } }),
   jc.accessor((r) => r.emotions.note, { id: "note", header: "Notes", meta: { truncate: true }, cell: (c) => <span className="text-fg-2" title={c.getValue()}>{c.getValue() || "–"}</span> }),
   jc.accessor((r) => [...r.gate_breaches, ...r.flags.map((f) => f.title), ...r.warnings].join("; "), {
     id: "flags", header: "Flags", meta: { truncate: true },
@@ -44,7 +44,6 @@ export default function JournalView() {
     <div className="h-full overflow-auto p-4">
       <header className="mb-4">
         <h2 className="text-[14px] font-semibold">Journal</h2>
-        <p className="max-w-[64ch] text-[12px] text-fg-2">Filled from Kite. Each new trade asks how you felt and for one line of notes.</p>
       </header>
       <dl className="mb-4 flex flex-wrap gap-x-8 gap-y-2 text-[12px]">
         <Item k="Closed trades" v={String(closed.length)} />
@@ -57,7 +56,7 @@ export default function JournalView() {
       {t?.journal_needed && <p className="mb-3 max-w-[72ch] rounded-sm bg-warn-tint px-3 py-2 text-[12px] text-warn">The last losing trade needs a line in its notes before the next buy.</p>}
       <section className="rounded-sm border border-hairline bg-panel">
         <DataTable className="table-fixed" data={entries} columns={columns} rowKey={(r) => r.plan_id} initialSort={[{ id: "opened_at", desc: true }]}
-          empty="No trades yet. They appear here when Kite reports a fill." />
+          empty="No trades yet" />
       </section>
     </div>
   );
