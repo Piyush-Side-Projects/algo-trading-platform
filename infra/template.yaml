@@ -99,6 +99,54 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-evening"
       RetentionInDays: !Ref LogRetentionDays
 
+  # ---------- Kite (read-only + price alerts; never orders) ----------
+  MorningFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: "8:30 AM IST: alert with the link to the day's manual Kite login."
+      Handler: app.lambda_handler.morning
+      LoggingConfig:
+        LogGroup: !Ref MorningLogs
+      Events:
+        Weekdays:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(30 8 ? * MON-FRI *)
+            ScheduleExpressionTimezone: Asia/Kolkata
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref StateTable}
+        - SSMParameterReadPolicy: {ParameterName: !Sub "${AWS::StackName}/*"}
+
+  MorningLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-morning"
+      RetentionInDays: !Ref LogRetentionDays
+
+  MarketFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: "Every 5 min in market hours: new Kite fills (journal + check-in alert) and management alerts."
+      Handler: app.lambda_handler.market
+      Timeout: 60
+      LoggingConfig:
+        LogGroup: !Ref MarketLogs
+      Events:
+        MarketHours:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(*/5 9-15 ? * MON-FRI *)
+            ScheduleExpressionTimezone: Asia/Kolkata
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref StateTable}
+        - SSMParameterReadPolicy: {ParameterName: !Sub "${AWS::StackName}/*"}
+
+  MarketLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-market"
+      RetentionInDays: !Ref LogRetentionDays
+
   # ---------- Data ----------
   # App state (scans, calls, alerts, journal, plans, tilt, daily R counters, instruments): one on-demand table,
   # keys documented in backend/app/cloud/store.py. On-demand = pay per request, nothing when idle.

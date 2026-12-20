@@ -4,10 +4,9 @@ Kite Connect Personal (free) gives orders, trades, positions, holdings and funds
 login once a day (Zerodha does not allow automating the password or TOTP): the login redirect returns a
 request_token, which is exchanged with the API secret for that day's access_token.
 
-Not wired yet: `KiteAccount` reports "Kite not connected" and every read raises BrokerNotConnected, so the app
-shows empty states and never invents data. Wiring it means implementing `_get` (GET https://api.kite.trade<path>
-with headers `X-Kite-Version: 3` and `Authorization: token <api_key>:<access_token>`) and the daily token
-exchange. The `*_from_kite` functions below already map Kite's JSON to our models.
+The session comes from app/kite/session.py: the daily login link (/api/kite/login) stores that day's access token
+in DynamoDB until 6 AM IST. Without a valid session, `status()` says so (with the login link) and every read raises
+BrokerNotConnected, so the app shows empty states and never invents data.
 """
 from __future__ import annotations
 
@@ -63,16 +62,37 @@ def funds_from_kite(d: dict) -> AccountFunds:
 
 class KiteAccount(BrokerAccount):
     name = "kite"
+    LOGIN_PATH = "/api/kite/login"
 
-    def __init__(self, api_key: str | None = None, access_token: str | None = None) -> None:
-        self.api_key, self.access_token = api_key, access_token
+    def __init__(self, store=None, transport=None) -> None:
+        self._store, self._transport = store, transport
+
+    @property
+    def store(self):
+        from app.cloud.store import get_store
+        return self._store or get_store()
 
     def _get(self, path: str) -> dict | list:
-        raise BrokerNotConnected("Kite not connected: the adapter is not wired yet")
+        from app.cloud.secrets import MissingSecret
+        from app.kite import session
+        from app.kite.client import KiteError
+
+        try:
+            return session.guarded(self.store, lambda k: k._call("GET", path), transport=self._transport)
+        except session.NotLoggedIn as e:
+            raise BrokerNotConnected(str(e))
+        except (MissingSecret, KiteError) as e:
+            raise BrokerNotConnected(f"Kite: {e}")
 
     def status(self) -> AccountStatus:
-        return AccountStatus(broker=self.name, connected=False,
-                             message="Orders, positions and holdings appear here once the daily Kite login is wired.")
+        from app.kite import session
+
+        s = session.current(self.store)
+        if not s:
+            return AccountStatus(broker=self.name, connected=False, login_url=self.LOGIN_PATH,
+                                 message="No Kite login today. Log in once a day to see orders, positions and holdings.")
+        return AccountStatus(broker=self.name, connected=True, user=s.get("user_id"), login_url=self.LOGIN_PATH,
+                             message=f"Logged in until {s['expires'][11:16]} IST tomorrow." if s.get("expires") else "Logged in.")
 
     def orders(self) -> list[BrokerOrder]:
         return [order_from_kite(d) for d in self._get("/orders")]  # type: ignore[union-attr]
