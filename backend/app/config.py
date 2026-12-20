@@ -5,7 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="ALGO_", env_file=".env", extra="ignore")
 
-    app_name: str = "Algo Trading Platform"
+    app_name: str = "Sutra"
     # Market data: only "simulated" exists until the NSE data loader is wired.
     data_provider: str = "simulated"
     # Read-only broker account. Trades are made by hand on Kite; the app never places orders.

@@ -1,4 +1,4 @@
-// 44px single-row top bar: NSE market status, day/week R-loss meter, alert bell, Kite status, account value (hideable), theme.
+// 44px single-row top bar: Sutra logo, NSE market status, day/week R-loss meter, alert bell, Kite status, account value (hideable), theme.
 import { Eye, EyeOff, Moon, PanelRight, PlugZap, Sun, Unplug } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -7,6 +7,7 @@ import { useTheme } from "../theme";
 import AlertBell from "../notify/AlertBell";
 import { useDesk } from "./desk";
 import { useMarketStatus } from "./market";
+import { SutraLogo } from "../brand/SutraMark";
 
 const ICON = { size: 15, strokeWidth: 1.5 } as const;
 
@@ -22,6 +23,7 @@ export default function TopBar({ onToggleRight, rightOpen, rightDocked }: { onTo
 
   return (
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-hairline bg-panel px-3">
+      <SutraLogo />
 
 
 
