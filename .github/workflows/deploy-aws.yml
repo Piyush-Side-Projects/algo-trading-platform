@@ -10,6 +10,7 @@ name: Deploy backend to AWS
 #   KITE_API_KEY, KITE_API_SECRET               optional: copied to SSM /algo-trading/kite/* on every run
 #   TELEGRAM_BOT_TOKEN                          optional: copied to SSM /algo-trading/telegram/bot_token
 #   BUDGET_EMAIL                                optional: budget alarm email (default: first of ACCESS_ALLOWED_EMAILS)
+# Optional repository variable UNIVERSE_INDEX: nifty200 (default) or nifty500.
 # Reused from the UI deploy: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, ACCESS_ALLOWED_EMAILS.
 # Until AWS credentials exist the deploy job is skipped (not failed), so CI stays green.
 on:
@@ -156,6 +157,7 @@ jobs:
           TF_VAR_access_emails: ${{ secrets.ACCESS_ALLOWED_EMAILS }}
           BUDGET_EMAIL: ${{ secrets.BUDGET_EMAIL }}
           TEAM: ${{ vars.ACCESS_TEAM_DOMAIN || 'piyush-trading.cloudflareaccess.com' }}
+          TF_VAR_universe_index: ${{ vars.UNIVERSE_INDEX || 'nifty200' }}
         run: |
           email="${BUDGET_EMAIL:-${TF_VAR_access_emails%%,*}}"
           export TF_VAR_budget_email="$(echo "$email" | xargs)"

@@ -26,6 +26,7 @@ Every series carries a data-quality flag: {"status": "ok" | "stale" | "missing",
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -82,7 +83,8 @@ class Sources:
     """Every outside fetch, so tests (and a future Upstox / Kite data source) can swap them."""
     bhavcopy: Callable[[date], dict[str, BhavRow]] = nse_eod.fetch_bhavcopy
     yahoo: Callable[..., list[Candle]] = yahoo.fetch
-    index_list: Callable[[], list[dict]] = nse_eod.fetch_index_list
+    index_list: Callable[[], list[dict]] = lambda: nse_eod.fetch_index_list(
+        nse_eod.INDEX_LIST_URLS.get(settings.universe_index, nse_eod.NIFTY200_URL))
     surveillance: Callable[[], set[str]] = nse_eod.fetch_surveillance
     results: Callable[[], dict[str, str]] = nse_eod.fetch_results_calendar
     fo_ban: Callable[[date], set[str]] = nse_eod.fetch_fo_ban
@@ -162,7 +164,7 @@ class EveningJob:
     def candidates(self) -> list[dict]:
         """Nifty 200 (or ALGO_UNIVERSE symbols), each with its ISIN; saved as instruments."""
         custom = [s.strip().upper() for s in settings.universe.split(",") if s.strip()]
-        rows = None if custom else _try(self.src.index_list, label="nifty200_list", notes=self.notes)
+        rows = None if custom else _try(self.src.index_list, label=f"{settings.universe_index}_list", notes=self.notes)
         if rows is None:
             prev = self.store.universe()
             if prev and not custom:
@@ -442,7 +444,13 @@ class EveningJob:
         partial = bool(self.skipped)
         if partial:
             self.notes["time_budget"] = f"partial: {len(self.skipped)} download(s) left for the next run"
-        summary = {"partial": partial, "counts": counts, "sources": self.notes, "data_issues": len(bad), "members": len(uni_state["members"]),
+        reasons: dict[str, int] = {}
+        for r in rows:  # why stocks sit in Universe, numbers stripped so similar reasons group together
+            if r.get("list") == "universe":
+                k = re.sub(r"₹?[\d][\d,.]*(?:–[\d,.]+)?", "#", (r.get("reason") or "no reason").split(":")[0])[:80]
+                reasons[k] = reasons.get(k, 0) + 1
+        summary = {"partial": partial, "counts": counts, "universe_index": settings.universe_index,
+                   "universe_reasons": dict(sorted(reasons.items(), key=lambda kv: -kv[1])[:8]), "sources": self.notes, "data_issues": len(bad), "members": len(uni_state["members"]),
                    "excluded": len(uni_state["excluded"]), "universe_refreshed": uni_state["refreshed"],
                    "finished": datetime.now(IST).isoformat(timespec="seconds")}
         self.store.save_scan(as_of, rows, summary)

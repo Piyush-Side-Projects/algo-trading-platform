@@ -15,6 +15,7 @@ locals {
     ALGO_STATE_TABLE    = aws_dynamodb_table.state.name
     ALGO_CANDLES_BUCKET = aws_s3_bucket.candles.bucket
     ALGO_UNIVERSE       = var.universe
+    ALGO_UNIVERSE_INDEX = var.universe_index
     ALGO_SSM_PREFIX     = local.ssm_prefix
   }
 

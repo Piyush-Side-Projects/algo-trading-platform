@@ -5,7 +5,7 @@ import { api, type AnalysisBody } from "../api";
 import type { AnalysisParamSpecs, AnalysisResult, CheckIn, Funds, GateRisk, GuardStatus, Health, KiteSnapshot, ModelStatus,
   PositionCall, Quote, TiltInfo } from "../types";
 import { defaults } from "./layers";
-import { scan, type ScanRow } from "./scanner";
+import { fromStored, scan, withDetail, type ScanRow } from "./scanner";
 
 // Chart timeframes for the open stock (the scanner always reads 1D): Weekly for structure, Daily for the setup,
 // 4H for the entry.
@@ -122,9 +122,18 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     return () => { live = false; };
   }, [symbol, interval, body]);
 
-  // Scanner: one Daily analysis per watched symbol, sorted into Opportunity / Radar / Universe.
+  // Scanner: the evening job's stored scan of the whole universe (Nifty 200 on AWS). Without one (local runs), one
+  // Daily analysis per watched symbol, sorted into Opportunity / Radar / Universe.
+  const [stored, setStored] = useState<ScanRow[] | null>(null);
   useEffect(() => {
-    if (!quotes.length || !body) return;
+    api.scan().then((s) => {
+      const rows = s.rows.map(fromStored);
+      setStored(rows.length ? rows : []);
+      if (rows.length) setSymbol((cur) => cur || (rows.find((r) => r.list !== "universe") ?? rows[0]).symbol);
+    }).catch(() => setStored([]));
+  }, []);
+  useEffect(() => {
+    if (stored === null || stored.length || !quotes.length || !body) return;
     let live = true;
     setScanning(true);
     Promise.all(quotes.map((q) => api.analysis({ ...body, symbol: q.symbol, interval: SCAN_INTERVAL, bars: BARS[SCAN_INTERVAL], htf: "auto" })
@@ -132,7 +141,18 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       .then((rows) => { if (live) setScanner(rows.filter((r): r is ScanRow => r !== null)); })
       .finally(() => live && setScanning(false));
     return () => { live = false; };
-  }, [quotes, body]);
+  }, [stored, quotes, body]);
+  // Stored rows carry the list and reason; the selected stock's stages come from its Daily analysis.
+  useEffect(() => {
+    if (!stored?.length) return;
+    if (!symbol || !body) { setScanner(stored); return; }
+    let live = true;
+    setScanner(stored);
+    api.analysis({ ...body, symbol, interval: SCAN_INTERVAL, bars: BARS[SCAN_INTERVAL], htf: "auto" })
+      .then((d) => { if (live) setScanner(stored.map((r) => (r.symbol === symbol ? withDetail(r, d) : r))); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [stored, symbol, body]);
 
   const value: Desk = {
     health, offline, quotes, symbol, setSymbol, interval, setInterval, analysis, analysisError, scanner, scanning,
