@@ -55,7 +55,7 @@ Chart colours are read from the same tokens (`components/chartTheme.ts`, `chartC
 - `prefers-reduced-motion` turns both off.
 
 ## Layout Architecture (Trading Cockpit)
-- Compact single-row top bar (44px): symbol selector, HTF/MTF/LTF timeframe switcher (swing default Weekly / Daily / 4H), Daily/Weekly R-loss limit meter, **Kite status: `Kite live` or `Kite not connected`** (Kite is read-only: the app reads orders, positions, holdings and fills; it never places orders), the ₹ P&L visibility toggle (hidden by default: think in R) and the Light / Dark theme switch.
+- Compact single-row top bar (44px): symbol selector, HTF/MTF/LTF timeframe switcher (swing default Weekly / Daily / 4H), Daily/Weekly R-loss limit meter, the **alert bell** (unread count; a popover lists alerts newest first, each with a 3px signal-colour bar by kind: green buy zone / T1 / target, red stop, amber Kite login / data issue, blue fill; its footer sets where alerts reach you: this device's notifications and Telegram), **Kite status: `Kite live` or `Kite not connected`** (not connected links to the daily Kite login) (Kite is read-only: the app reads orders, positions, holdings and fills; it never places orders), the ₹ P&L visibility toggle (hidden by default: think in R) and the Light / Dark theme switch.
 - 3-pane desktop grid (collapsible on iPad):
   1. Left rail (260px): **Open positions** first, one row per position with its current management call (`Hold`, `Stop moved`, `Book partial`, `Exit`, `No plan`), then the NSE scanner in three lists, each sorted by 7-stage readiness (stages passed, 0–7). **Opportunity**: trap and confirmation passed, price at or coming into the OTE entry zone. **Radar**: higher-timeframe bias clear, waiting for levels / the sweep / confirmation. **Universe**: everything watched.
   2. Center workspace (flex-1): full-height Lightweight Charts v5 canvas with toggleable SMC overlays (BOS/CHoCH, OB, FVG, Breaker, P/D 50%, OTE 62–79%, Inducement, Liquidity). Two more views in the same pane: **Kite account** (positions, holdings, today's orders, trade history; a `Kite not connected` empty state until the login is wired, never made-up rows) and **Journal** (every trade booked from Kite with its R, exit, feelings and notes, tilt status on top).
@@ -68,13 +68,17 @@ Chart colours are read from the same tokens (`components/chartTheme.ts`, `chartC
 | Layer | Library |
 | --- | --- |
 | Framework | React + Vite + TypeScript |
-| Components | shadcn/ui (source in `frontend/src/components/ui`, Radix primitives) + Tailwind CSS v4 |
+| Components | shadcn/ui (source in `frontend/src/components/ui`, Radix primitives) + Tailwind CSS v4. Popovers (alert bell) use `ui/popover.tsx`: panel surface, hairline border, one soft shadow (12px blur max), no zoom |
 | Charts | TradingView Lightweight Charts v5; zones are `ISeriesPrimitive`s (`components/zones.ts`, `bands.ts`, `profile.ts`) |
 | Tables | TanStack Table (`components/DataTable.tsx`: sorting, sticky header, dense rows) |
 | Icons | Lucide React, `strokeWidth={1.5}`, 14–16px |
 | Motion | CSS transitions only |
 
 Do not add another chart, table, icon or component library without updating this file first.
+
+## Installable app and notifications
+- The UI is a PWA (`public/manifest.webmanifest`, `public/sw.js`): installable on Android / desktop, and on iPhone / iPad via Share > Add to Home Screen. The service worker only shows push notifications and opens the app on tap; it caches nothing, so prices and calls are always live.
+- iPhone / iPad only allow notifications in the Home Screen app (iOS 16.4+); the bell's footer says so instead of showing a button that can't work.
 
 ## Copy
 - Sentence case, plain verbs. A button says what happens: `Save to journal`, not `Submit`.

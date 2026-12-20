@@ -5,6 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><path d=%22M1 13l4-5 3 3 6-8%22 stroke=%22%233b82f6%22 stroke-width=%222%22 fill=%22none%22/></svg>" />
     <title>Algo Trading Platform</title>
+    <!-- Installable app (Home Screen on iPhone / iPad, install on Android / desktop). use-credentials: the site sits
+         behind Cloudflare Access, so the manifest request must carry the login cookie. -->
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#F8F9FB" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Trading calls" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <script>
       // Theme before first paint: light unless dark was chosen in this browser.
       document.documentElement.dataset.theme = localStorage.getItem("theme") === "dark" ? "dark" : "light";
