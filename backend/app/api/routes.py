@@ -40,7 +40,15 @@ def health() -> dict[str, Any]:
 
 @router.get("/watchlist", response_model=list[Quote])
 def watchlist(d: MarketDataProvider = Depends(deps.data_provider)):
-    return [d.quote(s) for s in settings.watchlist]
+    # On AWS the candles come from the evening job, so before its first run (or for a symbol it hasn't stored yet)
+    # there is nothing to quote: skip those instead of failing the whole list, which the UI reads as "offline".
+    out = []
+    for s in settings.watchlist:
+        try:
+            out.append(d.quote(s))
+        except ValueError:
+            continue
+    return out
 
 
 @router.get("/history/{symbol}", response_model=list[Candle])
