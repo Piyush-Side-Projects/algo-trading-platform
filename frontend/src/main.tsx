@@ -3,7 +3,9 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./styles.css";
 import { registerServiceWorker } from "./notify/push";
+import { listenForInstall } from "./notify/install";
 
+listenForInstall();
 registerServiceWorker();
 
 createRoot(document.getElementById("root")!).render(

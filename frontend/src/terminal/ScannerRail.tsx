@@ -1,7 +1,7 @@
 // Left rail: open positions with their current call, then the scanner lists that drive entry calls.
 // Opportunity = in the buy zone, Radar = in range and waiting, Universe = everything watched (sorted by 7-stage readiness).
-import { useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, Loader2 } from "lucide-react";
 import DataTable, { columnHelper, type ColMeta } from "@/components/DataTable";
 import { cn } from "@/lib/utils";
 import { useDesk } from "./desk";
@@ -42,8 +42,28 @@ const columns = [
 ];
 
 
+// Section open/closed, kept in this browser.
+function useOpen(key: string): [boolean, () => void] {
+  const [open, setOpen] = useState(() => localStorage.getItem(key) !== "0");
+  return [open, () => setOpen((o) => { localStorage.setItem(key, o ? "0" : "1"); return !o; })];
+}
+
+function SectionHead({ label, open, onToggle, children }: { label: string; open: boolean; onToggle: () => void; children?: ReactNode }) {
+  const Icon = open ? ChevronDown : ChevronRight;
+  return (
+    <button type="button" onClick={onToggle} aria-expanded={open}
+      className="flex h-9 w-full shrink-0 items-center gap-1.5 border-b border-hairline px-3 text-left transition-colors hover:bg-elevated">
+      <Icon size={14} strokeWidth={1.5} className="text-fg-3" />
+      <span className="text-[12px] font-medium text-fg-2">{label}</span>
+      <span className="num ml-auto flex items-center gap-1.5 text-[11px] text-fg-3">{children}</span>
+    </button>
+  );
+}
+
 export default function ScannerRail({ onPick }: { onPick?: () => void }) {
   const { scanner, scanning, symbol, setSymbol, offline } = useDesk();
+  const [posOpen, togglePos] = useOpen("railPositions");
+  const [scanOpen, toggleScan] = useOpen("railScanner");
   const [list, setList] = useState<List>("opportunity");
   const counts = useMemo(() => ({
     opportunity: scanner.filter((r) => r.list === "opportunity").length,
@@ -54,13 +74,11 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
 
   return (
     <aside className="flex h-full min-h-0 flex-col bg-panel" aria-label="Positions and scanner">
-      <Positions onPick={onPick} />
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-hairline px-3">
-        <span className="text-[12px] font-medium text-fg-2">Scanner</span>
-        <span className="num flex items-center gap-1.5 text-[11px] text-fg-3">
-          {scanning && <Loader2 size={12} strokeWidth={1.5} className="animate-spin" />}
-        </span>
-      </div>
+      <Positions onPick={onPick} open={posOpen} onToggle={togglePos} fill={!scanOpen} />
+      <SectionHead label="Scanner" open={scanOpen} onToggle={toggleScan}>
+        {scanning ? <Loader2 size={12} strokeWidth={1.5} className="animate-spin" /> : counts.universe || null}
+      </SectionHead>
+      {scanOpen && <>
       <div role="tablist" aria-label="Scanner list" className="grid shrink-0 grid-cols-3 border-b border-hairline">
         {LISTS.map((l) => (
           <button key={l.key} role="tab" type="button" aria-selected={list === l.key} onClick={() => setList(l.key)}
@@ -77,20 +95,18 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
           onRowClick={(r) => { setSymbol(r.symbol); onPick?.(); }}
           empty={offline ? "No symbols" : scanning ? "Scanning…" : list === "opportunity" ? "Nothing has reached the entry zone." : list === "radar" ? "No symbol has a clear bias yet." : "No symbols watched."} />
       </div>
+      </>}
     </aside>
   );
 }
 
 // Open positions (from Kite) with the call the chart gives for each. Kept short: the scanner below gets the room.
-function Positions({ onPick }: { onPick?: () => void }) {
+function Positions({ onPick, open, onToggle, fill }: { onPick?: () => void; open: boolean; onToggle: () => void; fill: boolean }) {
   const { calls, symbol, setSymbol } = useDesk();
   return (
-    <section className="max-h-[40%] shrink-0 overflow-auto border-b border-hairline" aria-label="Open positions">
-      <div className="flex h-9 items-center justify-between border-b border-hairline px-3">
-        <span className="text-[12px] font-medium text-fg-2">Open positions</span>
-        <span className="num text-[11px] text-fg-3">{calls.length}</span>
-      </div>
-      {calls.length ? (
+    <section className={cn("flex shrink-0 flex-col overflow-hidden", open && (fill ? "min-h-0 flex-1" : "max-h-[40%]"))} aria-label="Open positions">
+      <SectionHead label="Open positions" open={open} onToggle={onToggle}>{calls.length}</SectionHead>
+      {!open ? null : calls.length ? (<div className="min-h-0 overflow-auto border-b border-hairline">
         <ul>
           {calls.map((c) => (
             <li key={c.symbol}>
@@ -105,9 +121,9 @@ function Positions({ onPick }: { onPick?: () => void }) {
               </button>
             </li>
           ))}
-        </ul>
+        </ul></div>
       ) : (
-        <p className="px-3 py-2.5 text-[11px] leading-snug text-fg-3">
+        <p className="border-b border-hairline px-3 py-2.5 text-[11px] leading-snug text-fg-3">
           No open positions
         </p>
       )}
