@@ -11,6 +11,8 @@ from app.broker import BrokerAccount, BrokerNotConnected
 from app.broker.base import AccountFunds, AccountStatus, BrokerOrder, BrokerPosition, Fill, Holding
 from app.calls.desk import CheckIn, CheckInAnswer, SyncResult, TradeDesk
 from app.calls.manage import PositionCall
+from app.report import build_report
+from app.report.report import Report
 from app.core.models import ParamSpec
 from app.risk.gate import RiskGate, style_of
 from app.risk.psychology import EMOTIONS, Emotions, Flag, GuardStatus, PsychParams, behaviour_flags
@@ -170,3 +172,31 @@ def journal(g: RiskGate = Depends(deps.fresh_gate)):
                                adopted=r.adopted, kite_avg_price=r.kite_avg_price))
     rows.sort(key=lambda x: x.opened_at, reverse=True)
     return Journal(entries=rows, emotions=list(EMOTIONS))
+
+
+# ---------- report ----------
+
+@router.get("/report", response_model=Report)
+def report(d: TradeDesk = Depends(deps.desk), a: BrokerAccount = Depends(deps.account)):
+    """Portfolio value, P&L, CAGR, alpha and drawdown against the Nifty 50, sector allocation and the call scorecard.
+    How each number is worked out: app/report/report.py."""
+    from app.cloud.store import get_store
+    d.refresh()
+    g, store, data = d.gate, get_store(), deps.data_provider()
+    kite = None
+    try:
+        if a.status().connected:
+            f = a.funds()
+            kite = {"holdings": a.holdings(), "cash": f.cash if f else 0.0}
+    except BrokerNotConnected:
+        kite = None
+    f, pos = g.funds(), g.positions()
+
+    def sector_of(sym: str) -> str | None:
+        isin = store.isin_for(sym)
+        return (store.instrument(isin) or {}).get("sector") if isin else None
+
+    return build_report(records=list(g.records.values()), capital=g.capital, app_value=f.equity,
+                        app_unrealised=sum(p.pnl for p in pos), app_positions=[(p.symbol, p.quantity * p.ltp) for p in pos],
+                        kite=kite, history=lambda s: data.history(s, "1d", 1300), calls=store.calls(limit=300, months=12),
+                        sector_of=sector_of)

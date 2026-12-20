@@ -102,14 +102,15 @@ class Store(ABC):
         self.put(item)
         return strip_keys(item)
 
-    def calls(self, limit: int = 50) -> list[dict[str, Any]]:
-        """Newest first, from this month and last month."""
-        first = datetime.now(timezone.utc).date().replace(day=1)
+    def calls(self, limit: int = 50, months: int = 2) -> list[dict[str, Any]]:
+        """Newest first, from this month and the `months` - 1 before it."""
+        m = datetime.now(timezone.utc).date().replace(day=1)
         out: list[dict[str, Any]] = []
-        for m in (first, (first - timedelta(days=1)).replace(day=1)):
+        for _ in range(months):
             out += self.query(f"CALL#{m:%Y-%m}", newest_first=True, limit=limit - len(out))
             if len(out) >= limit:
                 break
+            m = (m - timedelta(days=1)).replace(day=1)
         return [strip_keys(c) for c in out]
 
     # ---- alerts ----

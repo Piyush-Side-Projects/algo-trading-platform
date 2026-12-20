@@ -11,7 +11,8 @@
 4. Daily analysis (Weekly as the higher timeframe) and the 7-stage model -> Universe / Radar / Opportunity. Radar and
    Opportunity stocks also get a 4H read; with no 4H data the row says "Daily-only". Badges: sector, results soon,
    F&O ban.
-5. Save the scan; write a call + alert for each new Opportunity (de-duplicated per stock and setup, so a retried job
+5. Nifty 50 daily closes (Yahoo ^NSEI) for the Report benchmark.
+6. Save the scan; write a call + alert for each new Opportunity (de-duplicated per stock and setup, so a retried job
    never alerts twice); a digest alert; a data alert when sources failed.
 
 Candles are stored per ISIN as Parquet (S3); everything else is state in DynamoDB.
@@ -163,6 +164,16 @@ class EveningJob:
         self.store.set_quality(isin, "1d", q)
         return q
 
+    def update_index(self) -> None:
+        """Nifty 50 daily closes (Yahoo ^NSEI) for the Report's benchmark: full history once, then the last month."""
+        from app.report.report import NIFTY
+        stored = self.candles.load(NIFTY, "1d")
+        try:
+            self.candles.save(NIFTY, "1d", self.src.yahoo("^NSEI", "1d", None if len(stored) < 200 else "1mo"))
+            self.notes["nifty50"] = "ok"
+        except yahoo.YahooError as e:
+            self.notes["nifty50"] = f"not checked: {e}"
+
     def update_hourly(self, c: dict, daily_last: str | None) -> dict:
         isin, sym = c["isin"], c["symbol"]
         stored = self.candles.load(isin, "1h")
@@ -213,6 +224,7 @@ class EveningJob:
     def run(self, refresh_universe: bool = False) -> dict:
         self.bhav = _try(self.src.bhavcopy, self.today, label="bhavcopy", notes=self.notes) or {}
         cands = self.candidates()
+        self.update_index()
         dq = {}
         for c in cands:  # daily bars for every candidate (one bhavcopy), so next week's filter has data
             try:

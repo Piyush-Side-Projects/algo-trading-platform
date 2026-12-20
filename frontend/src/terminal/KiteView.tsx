@@ -1,4 +1,4 @@
-// Kite account, read-only: positions, holdings, today's orders and fills. Empty until the Kite login is wired;
+// Portfolio (Kite account, read-only): positions, holdings, today's orders and fills. Empty until the Kite login is wired;
 // nothing here is made up and nothing is sent to Kite.
 import { LogIn } from "lucide-react";
 import DataTable, { columnHelper, type ColMeta } from "@/components/DataTable";
@@ -56,7 +56,7 @@ export default function KiteView() {
   return (
     <div className="h-full overflow-auto p-4">
       <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-[14px] font-semibold">Kite account</h2>
+        <h2 className="text-[14px] font-semibold">Portfolio</h2>
         {kite?.funds ? <div className="num text-[12px] text-fg-2">Cash <span className="text-fg">₹{showMoney ? px(kite.funds.cash) : mask(px(kite.funds.cash))}</span></div>
           : !connected && !offline && kite?.status.login_url && (
             <a href={kite.status.login_url} className="flex h-7 items-center gap-1.5 rounded-sm border border-hairline px-2.5 text-[12px] text-fg hover:bg-elevated">

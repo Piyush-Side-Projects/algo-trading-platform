@@ -310,3 +310,22 @@ export interface CheckIn { id: string; plan_id: string | null; symbol: string; p
 export interface SyncResult {
   connected: boolean; message: string; new_fills: number; check_ins: CheckIn[]; booked: CheckIn[]; adopted: string[]; closed_outside: string[];
 }
+
+// ---- Report ----
+export interface ReportMetrics {
+  source: "kite" | "app";
+  portfolio_value: number | null;
+  unrealised_pnl: number | null;
+  realised_pnl: number | null;
+  cagr_pct: number | null;
+  alpha_pct: number | null;
+  portfolio_return_pct: number | null;
+  nifty_return_pct: number | null;
+  max_drawdown_pct: number | null;
+  days: number;
+}
+export interface CurvePoint { date: string; portfolio: number; nifty: number | null }
+export interface SectorSlice { sector: string; value: number; pct: number; symbols: string[] }
+export interface CallOutcome { symbol: string; as_of: string; entry: number | null; stop: number | null; target: number | null; outcome: "hit" | "miss" | "open"; closed_on: string | null }
+export interface Scorecard { total: number; hits: number; misses: number; open: number; hit_rate_pct: number | null; miss_rate_pct: number | null; calls: CallOutcome[] }
+export interface Report { metrics: ReportMetrics; curve: CurvePoint[]; sectors: SectorSlice[]; scorecard: Scorecard; notes: string[] }

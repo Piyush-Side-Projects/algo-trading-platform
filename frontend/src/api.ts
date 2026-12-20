@@ -1,6 +1,6 @@
 // Backend calls. Read-only towards Kite: nothing here places, modifies or cancels an order.
 import type { AnalysisParamSpecs, AnalysisResult, Candle, CheckIn, Funds, GateRisk, GuardStatus, Health, Journal, KiteSnapshot,
-  ModelStatus, PositionCall, Quote, SyncResult, TiltInfo } from "./types";
+  ModelStatus, PositionCall, Quote, Report, SyncResult, TiltInfo } from "./types";
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, { headers: { "Content-Type": "application/json" }, ...init });
@@ -34,4 +34,5 @@ export const api = {
     req<CheckIn>(`/check-ins/${id}`, { method: "POST", body: JSON.stringify({ emotion, note }) }),
   positionCalls: () => req<PositionCall[]>("/calls/positions"),
   journal: () => req<Journal>("/journal"),
+  report: () => req<Report>("/report"),
 };
