@@ -23,8 +23,16 @@ def evening(event, context):
     from app.cloud.store import get_store
     from app.jobs.evening import EveningJob
 
+    import time
+
+    from app.jobs.evening import RESERVE_S
+
     store = get_store()
-    result = EveningJob(store, get_candle_store()).run(refresh_universe=bool((event or {}).get("refresh_universe")))
+    # stop starting downloads RESERVE_S before the Lambda limit, so the scan is still saved ("partial": true)
+    left = context.get_remaining_time_in_millis() / 1000 if context else None
+    deadline = time.monotonic() + max(left - RESERVE_S, 30) if left else None
+    result = EveningJob(store, get_candle_store(), deadline=deadline).run(
+        refresh_universe=bool((event or {}).get("refresh_universe")))
     result["kite_alerts"] = _sync_kite_alerts(store)
     result["delivered"] = _deliver(store)
     logging.info("evening scan: %s", result)

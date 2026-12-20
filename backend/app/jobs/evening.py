@@ -16,12 +16,20 @@
    never alerts twice); a digest alert; a data alert when sources failed.
 
 Candles are stored per ISIN as Parquet (S3); everything else is state in DynamoDB.
+
+The first run backfills years of history for ~200 stocks, so downloads run in parallel threads, Yahoo is skipped for
+the rest of the run after repeated failures (it blocks some cloud servers), and the job watches a time budget: when
+the Lambda is close to its 15-minute limit it stops downloading, still saves a scan from what it has, and returns
+"partial": true so the caller runs it again (the next run continues where this one stopped).
 Every series carries a data-quality flag: {"status": "ok" | "stale" | "missing", "source", "last", "note"}.
 """
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
@@ -39,6 +47,30 @@ from app.scan.scanner import classify
 log = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
 SPLIT_GAP = 0.35
+WORKERS = 8                 # parallel downloads (I/O bound)
+YAHOO_TRIP = 8              # consecutive Yahoo failures that switch Yahoo off for the rest of the run
+RESERVE_S = 150             # seconds kept back for the analysis and saving the scan
+
+
+class _Serialized:
+    """Calls into the state store one at a time: boto3 resources (DynamoStore) aren't thread-safe."""
+
+    def __init__(self, inner) -> None:
+        self._inner, self._lock = inner, threading.Lock()
+
+    def __getattr__(self, name):
+        attr = getattr(self._inner, name)
+        if not callable(attr):
+            return attr
+
+        def call(*a, **kw):
+            with self._lock:
+                return attr(*a, **kw)
+        return call
+
+
+class OutOfTime(Exception):
+    """The run's download budget is spent; the next run continues."""
 
 
 @dataclass
@@ -71,13 +103,44 @@ def _try(fn, *args, label: str, notes: dict[str, str]):
 
 
 class EveningJob:
-    def __init__(self, store: Store, candles: CandleStore, today: date | None = None, sources: Sources | None = None) -> None:
-        self.store, self.candles, self.src = store, candles, sources or Sources()
+    def __init__(self, store: Store, candles: CandleStore, today: date | None = None, sources: Sources | None = None,
+                 deadline: float | None = None, workers: int = WORKERS) -> None:
+        """deadline: time.monotonic() value after which no new downloads start (None = no limit)."""
+        self.store, self.candles, self.src = _Serialized(store), candles, sources or Sources()
+        self.deadline, self.workers = deadline, workers
+        self._yahoo_fails, self._yahoo_off, self._lock = 0, "", threading.Lock()
+        self.skipped: set[str] = set()
         self.today = today or datetime.now(IST).date()
         self.provider = StoredDataProvider(store, candles)
         self.bhav: dict[str, BhavRow] = {}
         self.notes: dict[str, str] = {}
         self.rules = uni.FilterRules(settings.min_turnover_cr, settings.min_price, settings.min_history_days)
+
+    # ---------- outside fetches ----------
+    def yahoo(self, sym: str, interval: str, rng: str | None = "__default__") -> list[Candle]:
+        """self.src.yahoo with the time budget and a breaker: after YAHOO_TRIP failures in a row, stop asking."""
+        if self.deadline is not None and time.monotonic() > self.deadline:
+            raise OutOfTime()
+        if self._yahoo_off:
+            raise yahoo.YahooError(self._yahoo_off)
+        try:
+            out = self.src.yahoo(sym, interval) if rng == "__default__" else self.src.yahoo(sym, interval, rng)
+        except yahoo.YahooError as e:
+            with self._lock:
+                self._yahoo_fails += 1
+                if self._yahoo_fails >= YAHOO_TRIP and not self._yahoo_off:
+                    self._yahoo_off = f"skipped: Yahoo failed {YAHOO_TRIP} times in a row ({e})"
+                    self.notes["yahoo"] = self._yahoo_off
+            raise
+        with self._lock:
+            self._yahoo_fails = 0
+        return out
+
+    def _parallel(self, fn, items: list[dict]) -> list:
+        if self.workers <= 1 or len(items) <= 1:
+            return [fn(i) for i in items]
+        with ThreadPoolExecutor(max_workers=self.workers) as pool:
+            return list(pool.map(fn, items))
 
     # ---------- universe ----------
     def candidates(self) -> list[dict]:
@@ -109,6 +172,11 @@ class EveningJob:
         due = force or not prev or (self.today - date.fromisoformat(prev["refreshed"])).days >= settings.universe_refresh_days
         if not due and prev.get("candidates") == cands:
             return prev
+        if any(k.endswith(":1d") for k in self.skipped):
+            # history isn't fully loaded yet: filtering now would drop stocks for "< 200 days" and keep them out for
+            # a week. Use the last universe if there is one, else filter this run only without saving it.
+            if prev:
+                return prev
         self.sync_instruments(cands)
         surv = _try(self.src.surveillance, label="asm_gsm", notes=self.notes)
         series = {s: r.series for s, r in self.bhav.items()} if self.bhav else None
@@ -118,7 +186,8 @@ class EveningJob:
                  "checks": {"series": "ok" if series is not None else "not checked: no bhavcopy today",
                             "asm_gsm": self.notes.get("asm_gsm", "not checked")},
                  "rules": vars(self.rules)}
-        self.store.save_universe(state)
+        if not any(k.endswith(":1d") for k in self.skipped):
+            self.store.save_universe(state)
         return state
 
     # ---------- candles ----------
@@ -132,7 +201,7 @@ class EveningJob:
         gap = bool(stored) and (self.today - ist_date(stored[-1].ts)).days > 7
         if len(stored) < self.rules.min_history_days or gap:
             try:
-                stored = self.candles.save(isin, "1d", self.src.yahoo(sym, "1d"), replace=not gap)
+                stored = self.candles.save(isin, "1d", self.yahoo(sym, "1d"), replace=not gap)
                 source, note = "yahoo", "history backfilled from Yahoo (split-adjusted)"
             except yahoo.YahooError as e:
                 note = f"backfill failed: {e}"
@@ -141,7 +210,7 @@ class EveningJob:
             jump = abs(new.open / last.close - 1) if last and last.close else 0
             if jump > SPLIT_GAP:
                 try:
-                    stored = self.candles.save(isin, "1d", self.src.yahoo(sym, "1d"), replace=True)
+                    stored = self.candles.save(isin, "1d", self.yahoo(sym, "1d"), replace=True)
                     source, note = "yahoo", f"{jump:.0%} gap: split/bonus suspected, adjusted history refetched"
                 except yahoo.YahooError as e:
                     stored = self.candles.save(isin, "1d", [new])
@@ -150,7 +219,7 @@ class EveningJob:
                 stored = self.candles.save(isin, "1d", [new])
         elif not new and not self.notes.get("bhavcopy", "").startswith(("ok", "not published")):
             try:  # NSE unreachable: take Yahoo's last few daily bars instead
-                stored = self.candles.save(isin, "1d", self.src.yahoo(sym, "1d", "5d"))
+                stored = self.candles.save(isin, "1d", self.yahoo(sym, "1d", "5d"))
                 source, note = "yahoo", "NSE unreachable; Yahoo daily bar used"
             except yahoo.YahooError as e:
                 note = f"NSE and Yahoo both failed ({e})"
@@ -169,8 +238,10 @@ class EveningJob:
         from app.report.report import NIFTY
         stored = self.candles.load(NIFTY, "1d")
         try:
-            self.candles.save(NIFTY, "1d", self.src.yahoo("^NSEI", "1d", None if len(stored) < 200 else "1mo"))
+            self.candles.save(NIFTY, "1d", self.yahoo("^NSEI", "1d", None if len(stored) < 200 else "1mo"))
             self.notes["nifty50"] = "ok"
+        except OutOfTime:
+            self.notes["nifty50"] = "not checked: out of time, next run"
         except yahoo.YahooError as e:
             self.notes["nifty50"] = f"not checked: {e}"
 
@@ -183,7 +254,7 @@ class EveningJob:
             rng = "5d" if gap <= 4 else "60d" if gap <= 55 else None
         note = ""
         try:
-            stored = self.candles.save(isin, "1h", self.src.yahoo(sym, "1h", rng))
+            stored = self.candles.save(isin, "1h", self.yahoo(sym, "1h", rng))
         except yahoo.YahooError as e:
             note = f"Yahoo 1h failed: {e}"
         if not stored:
@@ -201,9 +272,9 @@ class EveningJob:
         from app.api.routes import analysis  # the same code path as the UI's /api/analysis
         return analysis(AnalysisRequest(symbol=sym, interval=interval, bars=250), self.provider)
 
-    def scan_member(self, m: dict, dq: dict, results, fo_ban) -> dict:
+    def scan_member(self, m: dict, dq: dict, results, fo_ban, hq: dict | None = None) -> dict:
         sym = m["symbol"]
-        hq = self.update_hourly(m, dq.get("last"))
+        hq = hq if hq is not None else self.update_hourly(m, dq.get("last"))
         base = {"isin": m["isin"], "sector": m.get("sector"), "badges": uni.badges(sym, m.get("sector"), self.today, results, fo_ban)}
         if dq["status"] == "missing":
             return {"symbol": sym, "list": "universe", "reason": "No daily data.", "data": {"1d": dq, "4h": hq}, **base}
@@ -220,35 +291,60 @@ class EveningJob:
                     row["h4"] = {"note": f"4H read failed ({e}): Daily-only call."}
         return row
 
+    def _daily(self, c: dict) -> dict:
+        """Daily bars for one candidate; never raises (one bad stock must not stop the run)."""
+        try:
+            return self.update_daily(c)
+        except OutOfTime:
+            self.skipped.add(c["symbol"] + ":1d")
+            q = self.store.quality(c["isin"], "1d")
+            return q or {"status": "missing", "source": "", "last": None, "note": "not loaded yet: out of time, next run"}
+        except Exception as e:
+            log.exception("daily update failed for %s", c["symbol"])
+            return {"status": "missing", "source": "", "last": None, "note": f"error: {e}"}
+
+    def _hourly(self, m: dict, daily_last: str | None) -> dict:
+        try:
+            return self.update_hourly(m, daily_last)
+        except OutOfTime:
+            self.skipped.add(m["symbol"] + ":1h")
+            stored = self.candles.load(m["isin"], "1h")
+            return {"status": "stale" if stored else "missing", "source": "yahoo",
+                    "last": ist_date(stored[-1].ts).isoformat() if stored else None,
+                    "note": "not updated: out of time, next run"}
+        except Exception as e:
+            log.exception("hourly update failed for %s", m["symbol"])
+            return {"status": "missing", "source": "yahoo", "last": None, "note": f"error: {e}"}
+
     # ---------- run ----------
     def run(self, refresh_universe: bool = False) -> dict:
         self.bhav = _try(self.src.bhavcopy, self.today, label="bhavcopy", notes=self.notes) or {}
         cands = self.candidates()
         self.update_index()
-        dq = {}
-        for c in cands:  # daily bars for every candidate (one bhavcopy), so next week's filter has data
-            try:
-                dq[c["isin"]] = self.update_daily(c)
-            except Exception as e:
-                log.exception("daily update failed for %s", c["symbol"])
-                dq[c["isin"]] = {"status": "missing", "source": "", "last": None, "note": f"error: {e}"}
+        dq = dict(zip([c["isin"] for c in cands], self._parallel(self._daily, cands)))
         uni_state = self.refresh_universe(cands, force=refresh_universe)
         results = _try(self.src.results, label="results_calendar", notes=self.notes)
         fo_ban = _try(self.src.fo_ban, self.today, label="fo_ban", notes=self.notes)
         if fo_ban is None and self.notes["fo_ban"].startswith("not published"):
             fo_ban = set()  # no file = no stocks in ban (holiday / none listed)
 
+        members = uni_state["members"]
+        hqs = dict(zip([m["isin"] for m in members],
+                       self._parallel(lambda m: self._hourly(m, dq.get(m["isin"], {}).get("last")), members)))
         rows: list[dict] = []
-        for m in uni_state["members"]:
+        for m in members:
             try:
-                rows.append(self.scan_member(m, dq.get(m["isin"], {"status": "missing"}), results, fo_ban))
+                rows.append(self.scan_member(m, dq.get(m["isin"], {"status": "missing"}), results, fo_ban, hqs.get(m["isin"])))
             except Exception as e:
                 log.exception("scan failed for %s", m["symbol"])
                 rows.append({"symbol": m["symbol"], "isin": m["isin"], "list": "universe", "reason": f"Scan error: {e}"})
         counts = {k: sum(1 for r in rows if r.get("list") == k) for k in ("opportunity", "radar", "universe")}
         bad = [r["symbol"] for r in rows if any((q or {}).get("status") != "ok" for q in (r.get("data") or {}).values())]
         as_of = self.today.isoformat()
-        summary = {"counts": counts, "sources": self.notes, "data_issues": len(bad), "members": len(uni_state["members"]),
+        partial = bool(self.skipped)
+        if partial:
+            self.notes["time_budget"] = f"partial: {len(self.skipped)} download(s) left for the next run"
+        summary = {"partial": partial, "counts": counts, "sources": self.notes, "data_issues": len(bad), "members": len(uni_state["members"]),
                    "excluded": len(uni_state["excluded"]), "universe_refreshed": uni_state["refreshed"],
                    "finished": datetime.now(IST).isoformat(timespec="seconds")}
         self.store.save_scan(as_of, rows, summary)

@@ -393,3 +393,32 @@ def test_scanner_lists():
     assert classify(_res(112.0, direction="bearish"))["reason"].startswith("Bearish")
     assert classify(_res(112.0, bias_ok=False))["list"] == "universe"
     assert classify(_res(112.0, first_failed="risk"))["list"] == "universe"
+
+
+def test_evening_job_out_of_time_saves_partial_scan_and_next_run_finishes():
+    import time as _t
+
+    feeds = FakeFeeds()
+    store, candles = MemoryStore(), MemoryCandleStore()
+    late = EveningJob(store, candles, today=feeds.today(), sources=feeds.sources(), deadline=_t.monotonic() - 1).run()
+    assert late["partial"] is True and "time_budget" in late["sources"]
+    assert store.latest_scan()[0] is not None  # a scan is saved even when out of time
+    done = EveningJob(store, candles, today=feeds.today(), sources=feeds.sources()).run()
+    assert done["partial"] is False and done["members"] == 3
+
+
+def test_evening_job_stops_calling_yahoo_after_repeated_failures(monkeypatch):
+    from app.jobs import evening as ev
+
+    monkeypatch.setattr(ev, "YAHOO_TRIP", 2)
+    feeds = FakeFeeds()
+    calls = []
+
+    def blocked(sym, interval, rng=None):
+        calls.append(sym)
+        raise yahoo.YahooError("403 Forbidden")
+    src = feeds.sources()
+    src.yahoo = blocked
+    out = EveningJob(MemoryStore(), MemoryCandleStore(), today=feeds.today(), sources=src, workers=1).run()
+    assert len(calls) == ev.YAHOO_TRIP
+    assert out["sources"]["yahoo"].startswith("skipped")
