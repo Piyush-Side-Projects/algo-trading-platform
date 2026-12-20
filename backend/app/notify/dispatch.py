@@ -15,7 +15,10 @@ log = logging.getLogger(__name__)
 
 
 def deliver_pending(store: Store, ui_origin: str, tg_transport=None, push_sender=None, limit: int = 50) -> dict:
+    from app.api.settings_routes import channel_allows, load
+
     out = {"sent": 0, "telegram": 0, "push": 0, "errors": []}
+    prefs = load(store)  # Settings: channel and alert-type switches (the bell always gets every alert)
     try:
         telegram.check_link(store, transport=tg_transport)  # pick up a pending "/start <code>"
     except (MissingSecret, telegram.TelegramError) as e:
@@ -24,12 +27,15 @@ def deliver_pending(store: Store, ui_origin: str, tg_transport=None, push_sender
         if a.get("sent") or not store.update_if("ALERT", a["sk"], "sent", None, now_iso()):
             continue
         out["sent"] += 1
+        kind = a.get("kind", "")
         try:
-            out["telegram"] += telegram.send_alert(store, a, ui_origin, transport=tg_transport)
+            if channel_allows(prefs, "telegram", kind):
+                out["telegram"] += telegram.send_alert(store, a, ui_origin, transport=tg_transport)
         except (MissingSecret, telegram.TelegramError) as e:
             out["errors"].append(f"telegram: {e}")
         try:
-            out["push"] += push.send_alert(store, a, ui_origin, sender=push_sender)
+            if channel_allows(prefs, "push", kind):
+                out["push"] += push.send_alert(store, a, ui_origin, sender=push_sender)
         except Exception as e:  # a push failure must not stop Telegram for the rest
             log.exception("push failed")
             out["errors"].append(f"push: {e}")

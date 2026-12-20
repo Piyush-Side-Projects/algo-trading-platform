@@ -1,10 +1,10 @@
-// Bell in the top bar: unread count, the alert list (newest first), and where alerts reach you (this device, Telegram).
+// Bell in the top bar: unread count and the alert list (newest first). Where alerts go is set in Settings.
 // Alerts come from the backend (/api/alerts): evening digest, buy-zone calls, Kite login link, fills, stop / T1 / target.
 import { useCallback, useEffect, useState } from "react";
 import { Bell, BellRing } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { disablePush, enablePush, pushState, type PushState } from "./push";
+import { openSettings } from "../settings/store";
 
 interface Alert { id: string; kind: string; title: string; body: string; symbol?: string | null; read: boolean; created: string; link?: string }
 interface Telegram { linked: boolean; name?: string | null; error?: string }
@@ -89,7 +89,10 @@ export default function AlertBell() {
           {items.map((a) => <AlertRow key={a.id} a={a} />)}
         </ol>
 
-        <DeliverySettings />
+        <button type="button" onClick={() => { setOpen(false); openSettings(); }}
+          className="shrink-0 border-t border-hairline bg-canvas px-3 py-2.5 text-left text-[12px] text-fg-2 transition-colors hover:text-fg">
+          Notification settings
+        </button>
       </PopoverContent>
     </Popover>
   );
@@ -113,66 +116,5 @@ function AlertRow({ a }: { a: Alert }) {
     <li>
       {a.link ? <a href={a.link} className={cn(cls, "transition-colors hover:bg-elevated")}>{body}</a> : <div className={cls}>{body}</div>}
     </li>
-  );
-}
-
-// Where alerts reach you besides the bell. Each control names what happens when tapped.
-function DeliverySettings() {
-  const [push, setPush] = useState<PushState | null>(null);
-  const [tg, setTg] = useState<Telegram | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    pushState().then(setPush).catch(() => setPush("unsupported"));
-    get<Telegram>("/telegram/status").then(setTg).catch(() => setTg(null));
-  }, []);
-
-  const togglePush = async () => {
-    setBusy(true); setError("");
-    try { setPush(push === "on" ? await disablePush() : await enablePush()); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
-  };
-
-  return (
-    <div className="shrink-0 space-y-2 border-t border-hairline bg-canvas px-3 py-2.5 text-[12px]">
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-fg-2">This device</span>
-        {push === "on" || push === "off" ? (
-          <button type="button" onClick={togglePush} disabled={busy}
-            className={cn("h-6 rounded-sm px-2 transition-colors disabled:opacity-60",
-              push === "on" ? "border border-hairline text-fg-2 hover:text-fg" : "bg-cta text-canvas hover:bg-cta/90")}>
-            {push === "on" ? "Turn off notifications" : "Allow notifications"}
-          </button>
-        ) : (
-          <span className="text-right text-fg-3">
-            {push === "denied" ? "Notifications blocked in browser settings"
-              : push === "unsupported" ? "This browser can't show notifications" : push === null ? "…" : "See below"}
-          </span>
-        )}
-      </div>
-      {push === "needs-home-screen" && (
-        <p className="leading-snug text-fg-2">
-          On iPhone and iPad, notifications only work from the Home Screen app: tap Share, then Add to Home Screen, open the app from that icon and allow notifications here.
-        </p>
-      )}
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-fg-2">Telegram</span>
-        {tg?.linked ? (
-          <span className="text-bull">Linked{tg.name ? ` to ${tg.name}` : ""}</span>
-        ) : (
-          <a href="/api/telegram/link" target="_blank" rel="noreferrer"
-            onClick={() => window.setTimeout(() => get<Telegram>("/telegram/status").then(setTg).catch(() => undefined), 15_000)}
-            className="h-6 rounded-sm border border-hairline px-2 leading-6 text-fg-2 transition-colors hover:text-fg">Connect Telegram</a>
-        )}
-      </div>
-      {tg?.error && !tg.linked && (
-        <p className="leading-snug text-fg-3">
-          {/not set/.test(tg.error) ? "Telegram isn't set up yet: add the bot token from @BotFather (steps in docs/AWS.md)." : tg.error}
-        </p>
-      )}
-      {error && <p className="leading-snug text-bear">{error}</p>}
-    </div>
   );
 }

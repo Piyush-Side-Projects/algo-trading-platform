@@ -22,6 +22,7 @@ export const api = {
   analysisParams: () => req<AnalysisParamSpecs>("/analysis/params"),
   analysis: (body: AnalysisBody) => req<AnalysisResult>("/analysis", { method: "POST", body: JSON.stringify(body) }),
   gateRisk: () => req<GateRisk>("/risk"),
+  setRisk: (params: Record<string, number>) => req<GateRisk>("/risk", { method: "PUT", body: JSON.stringify(params) }),
   modelStatus: () => req<ModelStatus>("/risk/model-status"),
   guard: () => req<GuardStatus>("/risk/guard"),
   tilt: () => req<TiltInfo>("/risk/tilt"),

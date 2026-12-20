@@ -112,3 +112,29 @@ def test_routes(monkeypatch):
     sub = {"endpoint": "https://fcm.googleapis.com/x", "keys": {"p256dh": "a", "auth": "b"}}
     assert c.post("/api/push/subscribe", json={"subscription": sub, "device": "phone"}).status_code == 200
     assert c.post("/api/push/subscribe", json={"subscription": {"endpoint": "nope"}}).status_code == 400
+
+
+def test_settings_switch_channels_and_alert_types_but_the_bell_keeps_everything():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.settings_routes import router
+    from app.cloud.store import get_store
+    store, tg = MemoryStore(), FakeTelegram()
+    store.put({"pk": "TELEGRAM", "sk": "STATE", "chat_id": 555})
+    push.subscribe(store, {"endpoint": "https://web.push.apple.com/a", "keys": {"p256dh": "x", "auth": "y"}})
+    app = FastAPI()
+    app.dependency_overrides[get_store] = lambda: store
+    app.include_router(router)
+    c = TestClient(app)
+    s = c.get("/api/settings").json()
+    assert s["theme"] == "light" and s["push_enabled"] and s["telegram_enabled"] and s["alerts"]["management"]
+    s.update(telegram_enabled=False, theme="dark")
+    s["alerts"]["digest"] = False
+    assert c.put("/api/settings", json=s).json()["theme"] == "dark"
+    assert c.get("/api/settings").json()["telegram_enabled"] is False  # saved
+    store.add_alert("manage_move_stop", "TCS: change the stop-loss", "…", symbol="TCS")
+    store.add_alert("digest", "Evening scan", "No setups today.")
+    out = dispatch.deliver_pending(store, UI, tg_transport=tg, push_sender=lambda i, d: 201)
+    assert out["sent"] == 2 and out["telegram"] == 0 and out["push"] == 1  # Telegram off; digest not pushed
+    assert len(store.alerts()) == 2  # both still in the bell
