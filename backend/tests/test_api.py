@@ -46,3 +46,16 @@ def test_risk_settings_round_trip():
     client.put("/api/risk", json={**p, "max_position_pct": 50})
     assert client.get("/api/account/funds").json()["equity"] == 1_000_000
     assert client.get("/api/risk/model-status").json()["risk_pct_now"] == 0.5
+
+
+def test_watchlist_before_first_evening_run_is_empty_not_an_error():
+    # On AWS the stored provider has no candles until the evening job runs; the UI must not read that as offline.
+    from app.data import get_provider
+
+    app.dependency_overrides[deps.data_provider] = lambda: get_provider("stored")
+    try:
+        r = TestClient(app).get("/api/watchlist")
+    finally:
+        app.dependency_overrides.pop(deps.data_provider, None)
+    assert r.status_code == 200
+    assert r.json() == []
