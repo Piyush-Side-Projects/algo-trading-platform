@@ -106,14 +106,17 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
 // NSE open / pre-open / closed, from the clock and the bundled holiday calendar (no API calls).
 function MarketBadge() {
   const m = useMarketStatus();
-  const dot = m.phase === "open" ? "bg-bull" : m.phase === "pre_open" ? "bg-warn" : "bg-fg-3";
+  const tone = m.phase === "open" ? "bg-bull-tint text-bull" : m.phase === "pre_open" ? "bg-warn-tint text-warn" : "bg-bear-tint text-bear";
+  const dot = m.phase === "open" ? "bg-bull" : m.phase === "pre_open" ? "bg-warn" : "bg-bear";
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span className="flex h-7 items-center gap-1.5 text-[12px] text-fg-2" aria-label={`${m.label}: ${m.reason}`}>
+        <span className={cn("flex h-7 items-center gap-1.5 rounded-sm px-2 text-[12px] font-medium", tone)} aria-label={`${m.label}: ${m.reason}`}>
           <span className={cn("size-1.5 rounded-full", dot)} aria-hidden />
-          <span className={m.phase === "open" ? "text-fg" : undefined}>{m.phase === "pre_open" ? "Pre-open" : m.phase === "open" ? "Open" : "Closed"}</span>
-          <span className="hidden text-fg-3 min-[1280px]:inline">{m.reason}</span>
+          {m.label}
+          <span className="hidden items-center gap-1.5 font-normal opacity-80 min-[1280px]:flex">
+            <span className="h-3 w-px bg-current opacity-40" aria-hidden />{m.reason}
+          </span>
         </span>
       </TooltipTrigger>
       <TooltipContent side="bottom">

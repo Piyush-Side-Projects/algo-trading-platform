@@ -45,7 +45,7 @@ export function marketStatus(nowMs: number): MarketStatus {
   });
   if (!tradingDay(d)) return closed(holidayOn(d) ?? "Weekend", nextOpenDay(d));
   if (minute < PRE_OPEN) return closed("Opens 9:15", d);
-  if (minute < OPEN) return { phase: "pre_open", label: "Pre-open", reason: "Opens 9:15", next: null, calendarKnown, changesAt: at(d, OPEN) };
+  if (minute < OPEN) return { phase: "pre_open", label: "Market pre-open", reason: "Opens 9:15", next: null, calendarKnown, changesAt: at(d, OPEN) };
   if (minute < CLOSE) return { phase: "open", label: "Market open", reason: "Closes 15:30", next: null, calendarKnown, changesAt: at(d, CLOSE) };
   return closed("Closed for the day", nextOpenDay(d));
 }
