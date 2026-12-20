@@ -170,19 +170,19 @@ def _daily(n: int, close: float, vol: int) -> list[Candle]:
 
 
 def test_universe_hard_filters():
-    cands = [{"symbol": s, "isin": f"IN{s}"} for s in ("GOOD", "THIN", "CHEAP", "IPO", "TTOT", "ASM")]
+    cands = [{"symbol": s, "isin": f"IN{s}"} for s in ("GOOD", "THIN", "CHEAP", "IPO", "NEW", "TTOT", "ASM")]
     big = 300_000  # x ₹1,000 = ₹30 crore a day
     daily = {"INGOOD": _daily(250, 1000, big), "INTHIN": _daily(250, 1000, 100_000), "INCHEAP": _daily(250, 80, 10_000_000),
-             "INIPO": _daily(120, 1000, big), "INTTOT": _daily(250, 1000, big), "INASM": _daily(250, 1000, big)}
+             "INIPO": _daily(40, 1000, big), "INNEW": _daily(70, 1000, big), "INTTOT": _daily(250, 1000, big), "INASM": _daily(250, 1000, big)}
     inp = uni.FilterInputs(series={"TTOT": "BE"}, surveillance={"ASM"})
     members, excluded = uni.apply_filters(cands, daily, inp, uni.FilterRules())
-    assert [m["symbol"] for m in members] == ["GOOD"] and members[0]["turnover_cr"] == 30.0
+    assert [m["symbol"] for m in members] == ["GOOD", "NEW"] and members[0]["turnover_cr"] == 30.0  # 70 bars is enough
     why = {e["symbol"]: " ".join(e["reasons"]) for e in excluded}
     assert "turnover" in why["THIN"] and "price" in why["CHEAP"] and "daily bars" in why["IPO"]
     assert "trade-to-trade" in why["TTOT"] and "ASM" in why["ASM"]
     # sources down: those two filters are skipped, not applied to everyone
     members, _ = uni.apply_filters(cands, daily, uni.FilterInputs(series=None, surveillance=None), uni.FilterRules())
-    assert {m["symbol"] for m in members} == {"GOOD", "TTOT", "ASM"}
+    assert {m["symbol"] for m in members} == {"GOOD", "NEW", "TTOT", "ASM"}
 
 
 def test_badges():
@@ -452,6 +452,23 @@ def test_evening_job_builds_daily_history_from_nse_files_when_yahoo_is_blocked()
     assert len(candles.load(SYMS["TCS"], "1d")) >= 200
     assert out["members"] == 3  # history from NSE is enough for the filters
     assert store.get("BHAV#INGESTED", "STATE")["days"]
+
+
+def test_new_listing_stays_in_universe_with_a_reason_and_rule_change_refilters():
+    feeds = FakeFeeds()
+    store, candles = MemoryStore(), MemoryCandleStore()
+    EveningJob(store, candles, today=feeds.today(), sources=feeds.sources()).run()
+    # a recent IPO: only 80 sessions, so no Weekly trend yet
+    isin = SYMS["TCS"]
+    candles.save(isin, "1d", candles.load(isin, "1d")[-80:], replace=True)
+    job = EveningJob(store, candles, today=feeds.today(), sources=feeds.sources())
+    m = next(x for x in store.universe()["members"] if x["isin"] == isin)
+    row = job.scan_member(m, {"status": "ok"}, {}, set(), {"status": "missing"})
+    assert row["list"] == "universe" and row["reason"].startswith("New listing: 80 sessions") and row["new_listing"]
+    # changed filter rules refilter the stored universe at once instead of waiting a week
+    u = store.universe()
+    store.save_universe({**u, "rules": {**u["rules"], "min_history_days": 200}})
+    assert job.refresh_universe(job.candidates())["rules"]["min_history_days"] == 60
 
 
 def test_universe_not_saved_when_most_stocks_lack_history():

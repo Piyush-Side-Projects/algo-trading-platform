@@ -55,6 +55,8 @@ YAHOO_PARALLEL = 2          # Yahoo rate-limits (429) quickly, so at most this m
 NSE_WORKERS = 4             # parallel NSE archive downloads
 HISTORY_DAYS = 430          # calendar days of NSE daily files for the first load (~300 sessions)
 HISTORY_TARGET = 260        # sessions a stock should have before the NSE backfill stops for it
+YAHOO_BACKFILL_BELOW = 200  # stored daily bars under which Yahoo is asked for the full history
+WEEKLY_TREND_SESSIONS = 130  # about 6 months: fewer Daily bars than this rarely form a Weekly trend
 
 
 class _Serialized:
@@ -187,11 +189,12 @@ class EveningJob:
 
     def refresh_universe(self, cands: list[dict], force: bool = False) -> dict:
         prev = self.store.universe()
-        due = force or not prev or not prev.get("members") or (self.today - date.fromisoformat(prev["refreshed"])).days >= settings.universe_refresh_days
+        due = (force or not prev or not prev.get("members") or prev.get("rules") != vars(self.rules)
+               or (self.today - date.fromisoformat(prev["refreshed"])).days >= settings.universe_refresh_days)
         if not due and prev.get("candidates") == cands:
             return prev
         if any(k.endswith(":1d") or k.startswith("nse:") for k in self.skipped):
-            # history isn't fully loaded yet: filtering now would drop stocks for "< 200 days" and keep them out for
+            # history isn't fully loaded yet: filtering now would drop stocks for too little history and keep them out for
             # a week. Use the last universe if there is one, else filter this run only without saving it.
             if prev:
                 return prev
@@ -289,7 +292,7 @@ class EveningJob:
         source, note = "nse", ""
         # gap check: a new NSE bar more than a week after the last stored bar means missing history
         gap = bool(stored) and (self.today - ist_date(stored[-1].ts)).days > 7
-        if len(stored) < self.rules.min_history_days or gap:
+        if len(stored) < YAHOO_BACKFILL_BELOW or gap:
             try:
                 stored = self.candles.save(isin, "1d", self.yahoo(sym, "1d"), replace=not gap)
                 source, note = "yahoo", "history backfilled from Yahoo (split-adjusted)"
@@ -381,7 +384,12 @@ class EveningJob:
         base = {"isin": m["isin"], "sector": m.get("sector"), "badges": uni.badges(sym, m.get("sector"), self.today, results, fo_ban)}
         if dq["status"] == "missing":
             return {"symbol": sym, "list": "universe", "reason": "No daily data.", "data": {"1d": dq, "4h": hq}, **base}
-        row = {**classify(self.analyse(sym, "1d")), **base, "data": {"1d": dq, "4h": hq}}
+        res = self.analyse(sym, "1d")
+        row = {**classify(res), **base, "data": {"1d": dq, "4h": hq}}
+        if row["list"] == "universe" and len(res.candles) < WEEKLY_TREND_SESSIONS and res.htf_trend not in ("bullish", "bearish"):
+            row["reason"] = (f"New listing: {len(res.candles)} sessions of history. The Weekly trend needs about "
+                             f"{WEEKLY_TREND_SESSIONS // 5} weeks before a call.")
+            row["new_listing"] = True
         if row["list"] != "universe":
             if hq["status"] == "missing":
                 row["h4"] = {"note": "4H data missing: Daily-only call."}

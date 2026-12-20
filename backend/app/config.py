@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     universe_refresh_days: int = 7  # hard filters are re-applied weekly
     min_turnover_cr: float = 25.0  # 20-day average daily turnover, crore (suggested range 25-50)
     min_price: float = 100.0
-    min_history_days: int = 200
+    min_history_days: int = 60  # about 3 months of Daily bars, so recent IPOs are scanned too
 
     # Cloudflare Access check (app/cloud/auth.py). On AWS, require_auth is on and every /api request must carry a
     # valid Access login token for one of access_emails; locally it is off. All three values are comma-separated.
