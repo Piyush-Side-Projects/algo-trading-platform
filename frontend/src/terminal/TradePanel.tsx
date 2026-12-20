@@ -1,70 +1,156 @@
-// Right panel: [Call] | [7-Stage], with the gate verdict bar always at the foot.
+// Right panel on the Chart tab: the call for the open stock in plain words (what to do, the order, how many shares
+// and why), the risk checks, and the gate verdict bar at the foot.
 import { useMemo } from "react";
-import { Check, CircleDashed, ExternalLink, Loader2, OctagonX, ShieldCheck, X } from "lucide-react";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Check, ChevronRight, CircleDashed, ExternalLink, Loader2, OctagonX, ShieldCheck, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { PositionCall } from "../types";
+import type { PositionCall, StageSetup } from "../types";
 import { mask, useShowMoney } from "../format";
 import { useDesk } from "./desk";
 import { ActionTag, Readiness } from "./bits";
 import type { ScanRow } from "./scanner";
 
 const ICON = { size: 14, strokeWidth: 1.5 } as const;
-const fmt = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const KITE_URL = "https://kite.zerodha.com/";
+const MIN_RR = 2; // backend StageParams.min_rr: reward to the final target must be at least 2x the risk
+const CLOSED: Record<string, string> = { stopped: "hit its stop", final: "reached its final target", t1_then_be: "hit target 1, then breakeven" };
+const fmt = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fromBuy = (p: number, buy: number) => { const v = ((p - buy) / buy) * 100; return `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`; };
 
-export interface GateRule { key: string; title: string; ok: boolean | null; detail: string; blocked: string } // blocked = verdict text when it fails
-interface Sizing {
-  entry: number; stop: number; t1: number | null; target: number | null; perShare: number; shares: number; cappedBy: string | null;
-  riskPct: number; riskAmount: number; positionPct: number; capital: number; rr: number | null;
+type Action = "buy" | "limit" | "wait" | "none";
+const ACTION_TAG: Record<Action, { label: string; tone: string }> = {
+  buy: { label: "Buy now", tone: "border-bull/40 bg-bull-tint text-bull" },
+  limit: { label: "Limit buy", tone: "border-cta/40 bg-cta-tint text-fg" },
+  wait: { label: "Wait", tone: "border-warn/40 bg-warn-tint text-warn" },
+  none: { label: "No trade", tone: "border-hairline bg-elevated text-fg-2" },
+};
+
+export interface Plan {
+  action: Action;
+  say: string; // the one line of what to do
+  buy: number | null; stop: number | null; t1: number | null; target: number | null;
+  rr: number | null;
 }
 
+// What the setup means today, for a long-only cash delivery account.
+function readPlan(s: StageSetup | null, ltp: number): Plan {
+  const none = (say: string, a: Action = "none"): Plan => ({ action: a, say, buy: null, stop: s?.stop ?? null, t1: s?.t1 ?? null, target: s?.final ?? null, rr: null });
+  if (!s) return none("No setup on the daily chart.");
+  if (s.direction !== "bullish") return none("Down setup. Cash delivery is long only: don't buy.");
+  const rrFrom = (buy: number) => { const t = s.final ?? s.t1; return t != null && s.stop != null && buy > s.stop ? (t - buy) / (buy - s.stop) : null; };
+  const order = (action: Action, buy: number, say: string): Plan => ({ action, say, buy, stop: s.stop, t1: s.final != null ? s.t1 : null, target: s.final ?? s.t1, rr: rrFrom(buy) });
+
+  if (s.passed === 7 && s.entry != null && s.stop != null) {
+    if (s.outcome && CLOSED[s.outcome]) return none(`This setup already ${CLOSED[s.outcome]}. Wait for the next one.`);
+    if (s.outcome === "t1_open") return none("Already past target 1. Too late to enter.");
+    const buy = ltp > 0 ? ltp : s.entry; // buying now means paying today's price, not the old fill
+    if (buy <= s.stop) return none("Price is below the stop. The setup failed.");
+    const rr = rrFrom(buy);
+    if (rr != null && rr < MIN_RR) return none(`Price ran up. Reward is now ${rr.toFixed(1)}x the risk, under ${MIN_RR}x: don't chase.`);
+    return order("buy", buy, "Buy at today's price, then set the stop-loss on Kite.");
+  }
+  if (s.plan_ready && s.limit_entry != null) {
+    return order("limit", s.limit_entry, "It fills only if price pulls back to it. Set the stop-loss on Kite once it fills.");
+  }
+  if (s.ote_state === "missed" || s.ote_state === "shallow") return none("Price moved on without pulling back. Missed: don't chase.");
+  if (s.ote_state === "invalidated") return none("Price fell through the swing low. The setup failed.");
+  return none(plainFail(s), "wait");
+}
+
+// The first failed step, in plain words.
+function plainFail(s: StageSetup): string {
+  switch (s.first_failed) {
+    case "bias": return "Trend is not clear on the higher timeframe.";
+    case "levels": return "No clear levels to trade against yet.";
+    case "time": return "Signal came at the wrong time of day.";
+    case "trap": return "Waiting for a dip below support that closes back above it.";
+    case "confirmation": return "Waiting for a strong move up after the dip.";
+    case "entry": return "Buy zone has no support inside it.";
+    case "risk": return `Reward is under ${MIN_RR}x the risk. Skip it.`;
+    default: return "Waiting for the setup.";
+  }
+}
+
+// The reasons behind the call, one per step, in plain words.
+interface Reason { key: string; ok: boolean | null; text: string }
+function reasons(s: StageSetup): Reason[] {
+  const by = Object.fromEntries(s.stages.map((x) => [x.stage, x.status]));
+  const swept = s.levels.find((l) => l.name === "swept level")?.price;
+  const z = s.zone;
+  const rr = s.r_final ?? s.r_t1;
+  const ref = s.entry ?? s.limit_entry;
+  const text: Record<string, [string, string]> = { // [passed, failed]
+    bias: ["Uptrend on the higher timeframe, price in the cheap half, target above", "Trend not clear on the higher timeframe"],
+    levels: [`Key levels marked: ${s.levels.filter((l) => l.name !== "swept level").slice(0, 2).map((l) => fmt(l.price)).join(", ")}`, "No clear levels"],
+    trap: [swept != null ? `Dipped below ${fmt(swept)} and closed back above it` : "Dipped below support and closed back above it", "No dip below support that closed back above"],
+    confirmation: ["Strong move up broke the last swing high", "No strong move up after the dip"],
+    entry: [z ? `Pulled back into the buy zone ${fmt(z[0])}–${fmt(z[1])}` : "Pulled back into the buy zone",
+      s.plan_ready && z ? `Waiting for a pullback to ${fmt(z[0])}–${fmt(z[1])}` : "Buy zone missed or has no support inside"],
+    risk: [rr != null ? `Reward ${rr.toFixed(1)}x the risk${ref != null ? ` buying at ${fmt(ref)}` : ""} (${MIN_RR}x needed)` : "Reward meets the minimum", `Reward under ${MIN_RR}x the risk`],
+  };
+  // Daily candles always pass the time step, so it only shows when it fails. Steps after the first failure aren't
+  // checked and stay out, except a ready limit plan, whose reward is already known before the fill.
+  const out: Reason[] = [];
+  for (const x of s.stages) {
+    const [yes, no] = text[x.stage] ?? [x.title, x.title];
+    if (x.stage === "entry" && s.plan_ready) out.push({ key: x.stage, ok: null, text: no });
+    else if (x.stage === "risk" && s.plan_ready) out.push({ key: x.stage, ok: true, text: yes });
+    else if (by[x.stage] === "pass" && x.stage !== "time") out.push({ key: x.stage, ok: true, text: yes });
+    else if (by[x.stage] === "fail") out.push({ key: x.stage, ok: false, text: no });
+  }
+  return out;
+}
+
+interface Sizing {
+  equity: number; riskPct: number; riskBudget: number; perShare: number; byRisk: number; byCap: number; shares: number; capPct: number;
+  capital: number; loss: number; profit: number | null; cuts: string[];
+}
+
+export interface GateRule { key: string; title: string; ok: boolean | null; detail: string; blocked: string } // blocked = verdict text when it fails
+
 // Client-side mirror of the backend RiskGate rules (app/risk/gate.py), so the block reason shows before the trade.
-function useGate(row: ScanRow | undefined, held: boolean) {
+function useCall(row: ScanRow | undefined, held: boolean) {
   const { gate, tilt, guard, funds, model } = useDesk();
   return useMemo(() => {
+    const plan = readPlan(row?.setup ?? null, row?.ltp ?? 0);
     const fullRisk = gate?.params.risk_pct ?? 1;
-    // 7-stage trades risk the reduced rollout % until live expectancy matches the backtest.
-    const riskCap = model ? Math.min(fullRisk, model.risk_pct_now) : fullRisk;
-    const posCap = gate?.params.max_position_pct ?? 50;
+    const capPct = gate?.params.max_position_pct ?? 50;
     const equity = funds?.equity ?? 0;
-    const s = row?.setup;
+    // Risk per trade: the rule, lowered by the live rollout, the no-sizing-up-after-a-big-win cap and tilt.
+    const cuts: string[] = [];
+    let riskPct = fullRisk;
+    if (model && model.risk_pct_now < riskPct) { riskPct = model.risk_pct_now; cuts.push(`${riskPct}% while the model is new`); }
+    if (guard?.max_risk_pct_now != null && guard.max_risk_pct_now < riskPct) { riskPct = guard.max_risk_pct_now; cuts.push("no sizing up after a big win"); }
+    const tf = tilt?.status.risk_factor ?? 1;
+    if (tf < 1) { riskPct *= tf; cuts.push(`${tf}x today (${tilt?.status.risk_reasons.join("; ") || "tilt"})`); }
+
     let sizing: Sizing | null = null;
-    if (s?.entry != null && s.stop != null && equity > 0 && s.entry !== s.stop) {
-      const perShare = Math.abs(s.entry - s.stop);
-      const byRisk = Math.floor((equity * riskCap) / 100 / perShare);
-      const byCap = Math.floor((equity * posCap) / 100 / s.entry);
-      const shares = Math.min(byRisk, byCap); // whole shares, rounded down, capped by the position limit
-      const target = s.final ?? s.t1;
+    if (plan.buy != null && plan.stop != null && equity > 0 && plan.buy > plan.stop) {
+      const perShare = plan.buy - plan.stop;
+      const riskBudget = (equity * riskPct) / 100;
+      const byRisk = Math.floor(riskBudget / perShare);
+      const byCap = Math.floor((equity * capPct) / 100 / plan.buy);
+      const shares = Math.max(0, Math.min(byRisk, byCap));
       sizing = {
-        entry: s.entry, stop: s.stop, t1: s.final != null ? s.t1 : null, target, perShare, shares, cappedBy: byCap < byRisk ? "position cap" : null,
-        riskPct: (shares * perShare * 100) / equity, riskAmount: shares * perShare, positionPct: (shares * s.entry * 100) / equity,
-        capital: shares * s.entry, rr: target != null ? Math.abs(target - s.entry) / perShare : null,
+        equity, riskPct, riskBudget, perShare, byRisk, byCap, shares, capPct, capital: shares * plan.buy, loss: shares * perShare,
+        profit: plan.target != null ? shares * (plan.target - plan.buy) : null, cuts,
       };
     }
     const st = gate?.status, g = guard, t = tilt?.status;
-    const passed = s?.passed ?? 0;
+    const ready = plan.action === "buy" || plan.action === "limit";
     const rules: GateRule[] = [
-      { key: "stages", title: "All 7 stages passed", blocked: s ? `stage ${passed + 1} (${s.first_failed ?? "next"}) failed` : "no 7-stage setup", ok: !!s && passed === 7,
-        detail: s ? (passed === 7 ? `Rules version ${row?.rulesVersion}.` : `${passed} of 7: ${s.first_failed ?? "next stage"} failed. ${s.blocker ?? ""}`) : "No sweep to evaluate on 1D." },
-      { key: "long", title: "Long setup (cash delivery)", blocked: "short setup: cash delivery is long only", ok: s ? s.direction === "bullish" : null,
-        detail: s ? (s.direction === "bullish" ? "Buy setup." : "Bearish setup: no overnight shorts in cash delivery.") : "…" },
-      { key: "held", title: "No open position in this symbol", blocked: "already holding it: manage the open trade", ok: !held,
-        detail: held ? "The position's call is above." : "Nothing held." },
-      { key: "risk", title: `Risk ≤ ${riskCap}% of equity`, blocked: `risk above ${riskCap}%`, ok: sizing ? sizing.riskPct <= riskCap + 1e-9 : null,
-        detail: sizing ? `${sizing.riskPct.toFixed(2)}% at ${sizing.shares} shares.${riskCap < fullRisk ? ` Rollout risk (full ${fullRisk}%).` : ""}` : "Needs an entry and a stop." },
-      { key: "cap", title: `Position ≤ ${posCap}% of equity`, blocked: `position above ${posCap}%`, ok: sizing ? sizing.positionPct <= posCap + 1e-9 : null,
-        detail: sizing ? `${sizing.positionPct.toFixed(1)}% in one position${sizing.cappedBy ? ", shares cut to the cap (risk below 1R)" : ""}.` : "Needs an entry and a stop." },
-      { key: "day", title: "Daily loss limit", blocked: "daily loss limit hit", ok: st ? st.day_r > -st.daily_limit_r : null, detail: st ? `${st.day_r.toFixed(2)}R of −${st.daily_limit_r}R.` : "…" },
-      { key: "week", title: "Weekly loss limit", blocked: "weekly loss limit hit", ok: st ? st.week_r > -st.weekly_limit_r : null, detail: st ? `${st.week_r.toFixed(2)}R of −${st.weekly_limit_r}R.` : "…" },
-      { key: "pause", title: "Break after losses", blocked: "break after losses", ok: g ? !g.blocked : null,
-        detail: g?.blocked ? g.reason : `${g?.losses_in_a_row_today ?? 0} losses in a row today, ${g?.new_trades_today ?? 0} new trades.` },
+      { key: "setup", title: "Setup ready to buy", ok: ready, blocked: ready ? "" : plan.action === "wait" ? "setup not ready" : "no trade on this setup", detail: plan.say },
+      { key: "held", title: "Not already holding it", blocked: "already holding it: manage the open trade", ok: !held, detail: held ? "Manage the open position above." : "" },
+      { key: "size", title: "At least 1 share fits the risk", blocked: "stop too far for the risk allowed", ok: sizing ? sizing.shares > 0 : null,
+        detail: sizing && sizing.shares === 0 ? `One share risks ₹${fmt(sizing.perShare)}, more than the ₹${fmt(sizing.riskBudget)} allowed.` : "" },
+      { key: "day", title: "Daily loss limit", blocked: "daily loss limit hit", ok: st ? st.day_r > -st.daily_limit_r : null, detail: st ? `${st.day_r.toFixed(2)}R of −${st.daily_limit_r}R today.` : "" },
+      { key: "week", title: "Weekly loss limit", blocked: "weekly loss limit hit", ok: st ? st.week_r > -st.weekly_limit_r : null, detail: st ? `${st.week_r.toFixed(2)}R of −${st.weekly_limit_r}R this week.` : "" },
+      { key: "pause", title: "No break after losses", blocked: "break after losses", ok: g ? !g.blocked : null, detail: g?.blocked ? g.reason : "" },
       { key: "tilt", title: "No tilt cooldown", blocked: "tilt cooldown", ok: t ? !t.blocked : null,
-        detail: t?.blocked ? t.reason : `Tilt score ${t?.tilt_score ?? 0} of 7${t?.cooldown_until ? `, cooldown until ${new Date(t.cooldown_until).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}` : ""}.` },
+        detail: t?.blocked ? `${t.reason}${t.cooldown_until ? ` Until ${new Date(t.cooldown_until).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}.` : ""}` : "" },
     ];
     if (st?.blocked && st.reason) rules.push({ key: "limits", title: "Loss limits", blocked: "loss limits", ok: false, detail: st.reason });
     const failed = rules.filter((r) => r.ok === false);
-    return { rules, failed, sizing, equity, riskCap, fullRisk, model };
+    return { plan, rules, failed, sizing };
   }, [gate, tilt, guard, funds, model, row, held]);
 }
 
@@ -72,8 +158,9 @@ export default function TradePanel() {
   const { scanner, scanning, symbol, calls } = useDesk();
   const row = scanner.find((r) => r.symbol === symbol);
   const pos = calls.find((c) => c.symbol === symbol);
-  const g = useGate(row, !!pos);
-  const blocked = g.failed.length > 0;
+  const call = useCall(row, !!pos);
+  const blocked = call.failed.length > 0;
+  const n = call.sizing?.shares ?? 0;
 
   // No verdict until the scan has loaded and a stock is open: a "Blocked" shown while loading would be wrong.
   if (!pos && (!symbol || (!row && scanning))) {
@@ -87,31 +174,26 @@ export default function TradePanel() {
 
   return (
     <aside className="flex h-full min-h-0 flex-col bg-panel" aria-label="Call panel">
-      <Tabs defaultValue="call" className="min-h-0 flex-1 gap-0">
-        <TabsList variant="line" className="h-9 w-full shrink-0 justify-start rounded-none border-b border-hairline px-1">
-          <TabsTrigger value="call" className="flex-none px-2.5 text-[12px]">Call</TabsTrigger>
-          <TabsTrigger value="stages" className="flex-none px-2.5 text-[12px]">7-Stage</TabsTrigger>
-        </TabsList>
-        <TabsContent value="call" className="min-h-0 overflow-auto">
-          {pos && <PositionCallCard c={pos} />}
-          <EntryCall g={g} row={row} symbol={symbol} />
-        </TabsContent>
-        <TabsContent value="stages" className="min-h-0 overflow-auto"><Stages row={row} /></TabsContent>
-      </Tabs>
+      <div className="min-h-0 flex-1 overflow-auto">
+        {pos && <PositionCallCard c={pos} />}
+        <EntryCall call={call} row={row} symbol={symbol} />
+      </div>
 
       {/* Signature element: the gate verdict. Green only when every rule passes. */}
       <div className={cn("shrink-0 border-t px-3 py-2.5", blocked ? "border-bear/40 bg-bear-tint" : "border-bull/40 bg-bull-tint")} role="status" aria-live="polite">
         <div className={cn("flex items-center gap-2 text-[13px] font-medium", blocked ? "text-bear" : "text-bull")}>
           {blocked ? <OctagonX {...ICON} /> : <ShieldCheck {...ICON} />}
-          {blocked ? `Blocked: ${g.failed[0].blocked}` : "Gate clear"}
+          {blocked ? `Blocked: ${call.failed[0].blocked}` : "Gate clear"}
         </div>
-        {blocked && <p className="mt-0.5 text-[11px] leading-snug text-fg-2">{g.failed[0].detail}{g.failed.length > 1 ? ` (+${g.failed.length - 1} more)` : ""}</p>}
+        {blocked && call.failed[0].key !== "setup" && call.failed[0].detail && (
+          <p className="mt-0.5 text-[11px] leading-snug text-fg-2">{call.failed[0].detail}{call.failed.length > 1 ? ` (+${call.failed.length - 1} more)` : ""}</p>
+        )}
         {blocked ? (
           <button type="button" disabled className="mt-2 h-7 w-full rounded-sm bg-elevated text-[12px] text-fg-3">Don't take this trade</button>
         ) : (
           <a href={KITE_URL} target="_blank" rel="noreferrer"
             className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-sm bg-cta-fill text-[12px] font-medium text-[var(--on-accent)] transition-opacity hover:opacity-90">
-            Buy {g.sizing?.shares ?? ""} on Kite <ExternalLink size={12} strokeWidth={1.5} />
+            {call.plan.action === "limit" ? `Place limit buy for ${n} on Kite` : `Buy ${n} on Kite`} <ExternalLink size={12} strokeWidth={1.5} />
           </a>
         )}
       </div>
@@ -119,73 +201,150 @@ export default function TradePanel() {
   );
 }
 
-
 function PositionCallCard({ c }: { c: PositionCall }) {
   const [showMoney] = useShowMoney();
+  const pnl = fmt((c.ltp - c.avg_price) * c.quantity);
   return (
     <section className="border-b border-hairline p-3" aria-label="Open position call">
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-[13px] font-semibold">Open position{c.adopted && <span className="font-normal text-fg-2"> held before the app</span>}</span>
+        <span className="text-[13px] font-semibold">You hold {c.quantity}{c.entry_quantity !== c.quantity ? ` of ${c.entry_quantity}` : ""} shares</span>
         <ActionTag a={c.action} />
       </div>
       <p className="text-[13px] font-medium text-fg">{c.headline}</p>
       <p className="mt-0.5 text-[11px] leading-snug text-fg-2">{c.detail}</p>
-      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12px]">
-        <Row k="Held" v={`${c.quantity}${c.entry_quantity !== c.quantity ? ` of ${c.entry_quantity}` : ""}`} />
-        <Row k="Open" v={c.open_r != null ? `${c.open_r >= 0 ? "+" : ""}${c.open_r.toFixed(2)}R` : "–"} tone={c.open_r == null ? undefined : c.open_r >= 0 ? "text-bull" : "text-bear"} />
-        <Row k={c.adopted ? "Taken over at" : "Avg"} v={fmt(c.avg_price)} />
-        {c.adopted && c.kite_avg_price != null && <Row k="Kite avg" v={fmt(c.kite_avg_price)} />}
-        <Row k="LTP" v={fmt(c.ltp)} />
-        {c.stop != null && <Row k="Stop" v={fmt(c.stop)} tone="text-bear" />}
-        {c.initial_stop != null && c.stop !== c.initial_stop && <Row k="Initial stop" v={fmt(c.initial_stop)} />}
-        {c.t1 != null && <Row k="T1" v={`${fmt(c.t1)}${c.t1_hit ? " hit" : ""}`} tone="text-bull" />}
-        {c.target != null && <Row k="Target" v={fmt(c.target)} tone="text-bull" />}
-        <Row k="P&L" v={`₹${showMoney ? fmt((c.ltp - c.avg_price) * c.quantity) : mask(fmt((c.ltp - c.avg_price) * c.quantity))}`} />
+      <dl className="mt-3 flex flex-col gap-1.5 text-[12px]">
+        <Row k={c.adopted ? "Taken over at" : "Bought at"} v={fmt(c.avg_price)} />
+        {c.adopted && c.kite_avg_price != null && <Row k="Kite average" v={fmt(c.kite_avg_price)} />}
+        <Row k="Price now" v={fmt(c.ltp)} />
+        {c.stop != null && <Row k="Stop-loss" v={fmt(c.stop)} note={c.initial_stop != null && c.stop !== c.initial_stop ? `was ${fmt(c.initial_stop)}` : undefined} tone="text-bear" />}
+        {c.t1 != null && <Row k="Target 1" v={fmt(c.t1)} note={c.t1_hit ? "hit" : "sell half"} tone="text-bull" />}
+        {c.target != null && <Row k="Final target" v={fmt(c.target)} tone="text-bull" />}
+        <Row k="Profit now" v={`₹${showMoney ? pnl : mask(pnl)}`} note={c.open_r != null ? `${c.open_r >= 0 ? "+" : ""}${c.open_r.toFixed(2)}R` : undefined}
+          tone={c.open_r == null ? undefined : c.open_r >= 0 ? "text-bull" : "text-bear"} />
       </dl>
     </section>
   );
 }
 
-function EntryCall({ g, row, symbol }: { g: ReturnType<typeof useGate>; row: ScanRow | undefined; symbol: string }) {
+function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; row: ScanRow | undefined; symbol: string }) {
   const [showMoney] = useShowMoney();
-  const rs = (n: number) => { const t = Math.round(n).toLocaleString("en-IN"); return `₹${showMoney ? t : mask(t)}`; };
-  const s = g.sizing;
-  const ready = g.failed.length === 0;
-  return (
-    <section className="p-3" aria-label="Entry call">
-      <div className="mb-2 flex items-center justify-between">
-        <span className="text-[13px] font-semibold">Entry call <span className="font-normal text-fg-2">{symbol} 1D</span></span>
-        {row && <Readiness score={row.score} />}
-      </div>
-      <p className={cn("text-[12px]", ready ? "text-bull" : "text-fg-2")}>
-        {ready ? "Ready: buy in the entry zone with the stop below." : row?.list === "opportunity" ? "In the entry zone, but a gate rule blocks it." : row?.list === "radar" ? "On radar: waiting for the setup to complete." : "No setup yet."}
-      </p>
-      {s ? (
-        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12px]">
-          <Row k="Entry" v={fmt(s.entry)} />
-          <Row k="Stop" v={fmt(s.stop)} tone="text-bear" />
-          {s.t1 != null && <Row k="T1 (half)" v={fmt(s.t1)} tone="text-bull" />}
-          <Row k="Target" v={s.target != null ? fmt(s.target) : "–"} tone="text-bull" />
-          <Row k="Size" v={`${s.shares} sh`} />
-          <Row k="R:R" v={s.rr != null ? `1:${s.rr.toFixed(1)}` : "–"} />
-          <Row k="Risk" v={`${rs(s.riskAmount)} (${s.riskPct.toFixed(2)}%)`} />
-          <Row k="Capital" v={rs(s.capital)} />
-        </dl>
-      ) : null}
-      {s && g.model && !g.model.full_risk && <p className="mt-1.5 text-[11px] text-warn">{g.model.note}</p>}
+  const rs = (v: number) => { const t = Math.round(v).toLocaleString("en-IN"); return `₹${showMoney ? t : mask(t)}`; };
+  const { plan: p, sizing: z } = call;
+  const tag = ACTION_TAG[p.action];
+  const s = row?.setup ?? null;
+  const why = s ? reasons(s) : [];
+  const failed = call.rules.filter((r) => r.key !== "setup" && r.ok === false);
+  const order = p.buy != null && p.stop != null;
+  const ltp = row?.ltp ?? 0;
+  // With no order (wait / no trade) the setup's own levels still show, at its planned 70.5% buy, without shares.
+  const ref = order ? p.buy : s?.direction === "bullish" ? (s.entry ?? s.limit_entry) : null;
+  const stop = order ? p.stop : s?.stop ?? null;
+  const lv = !order && ref != null && stop != null && ref > stop;
+  const t1 = order ? p.t1 : s?.final != null ? s.t1 : null;
+  const fin = order ? p.target : s ? (s.final ?? s.t1) : null;
+  const rrText = (t: number) => `1 : ${((t - ref!) / (ref! - stop!)).toFixed(1)}`;
 
-      <div className="mt-4 mb-1 text-[12px] font-medium text-fg-2">Gate rules</div>
-      <ul>
-        {g.rules.map((r) => (
-          <li key={r.key} className="flex gap-2 border-t border-hairline py-1.5">
-            <StatusIcon s={r.ok === null ? "na" : r.ok ? "ok" : "fail"} />
-            <div className="min-w-0">
-              <div className={cn("text-[12px]", r.ok === false ? "text-bear" : "text-fg")}>{r.title}</div>
-              <div className="text-[11px] leading-snug text-fg-3">{r.detail}</div>
-            </div>
-          </li>
-        ))}
-      </ul>
+  return (
+    <section className="flex flex-col gap-4 p-3" aria-label="Entry call">
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[14px] font-semibold">{symbol} <span className="text-[12px] font-normal text-fg-2">Daily</span></span>
+          <span className="flex items-center gap-2 text-[11px]">
+            {row && <Readiness score={row.score} />}
+            <span className={cn("inline-flex h-5 items-center rounded-sm border px-1.5 font-medium", tag.tone)}>{tag.label}</span>
+          </span>
+        </div>
+        <p className="mt-1.5 text-[13px] leading-snug text-fg">
+          {order && z && z.shares > 0 ? <>{p.action === "limit" ? "Place a limit buy for" : "Buy"} <b className="num font-semibold">{z.shares}</b> shares at <span className="num">{fmt(p.buy!)}</span>. <span className="text-fg-2">{p.say}</span></> : p.say}
+        </p>
+      </div>
+
+      {(order || lv) && (
+        <dl className="flex flex-col gap-1.5 text-[12px]" aria-label="Order">
+          {ltp > 0 && <Row k="Price now" v={fmt(ltp)} />}
+          {order ? <Row k={p.action === "limit" ? "Limit price" : "Buy at"} v={fmt(ref!)} note={p.action === "buy" ? "today" : undefined} strong />
+            : <Row k="Planned buy" v={fmt(ref!)} />}
+          {s?.zone && <Row k="Buy zone" v={`${fmt(s.zone[0])}–${fmt(s.zone[1])}`} />}
+          <Row k="Stop-loss" v={fmt(stop!)} note={fromBuy(stop!, ref!)} tone="text-bear" />
+          <Row k="Risk per share" v={`₹${fmt(ref! - stop!)}`} />
+          {t1 != null && <Row k="Target 1" v={fmt(t1)} note={`${fromBuy(t1, ref!)}, sell half`} tone="text-bull" />}
+          {fin != null && <Row k={t1 != null ? "Final target" : "Target"} v={fmt(fin)} note={fromBuy(fin, ref!)} tone="text-bull" />}
+          {t1 != null && <Row k="Risk : Reward, T1" v={rrText(t1)} />}
+          {fin != null && <Row k={t1 != null ? "Risk : Reward, final" : "Risk : Reward"} v={rrText(fin)} strong />}
+          {!order && fin != null && ltp > stop! && ltp > ref! && <Row k="Risk : Reward, buying today" v={`1 : ${((fin - ltp) / (ltp - stop!)).toFixed(1)}`} />}
+          {order && <Row k="Shares" v={z ? String(z.shares) : "–"} strong />}
+        </dl>
+      )}
+
+      {order && z && z.shares > 0 && (
+        <dl className="flex flex-col gap-1.5 border-t border-hairline pt-3 text-[12px]" aria-label="Money">
+          <Row k="Money needed" v={rs(z.capital)} note={`${((z.capital * 100) / z.equity).toFixed(0)}% of account`} />
+          <Row k="Risk (loss at stop)" v={rs(z.loss)} note={`1R, ${((z.loss * 100) / z.equity).toFixed(2)}% of account`} tone="text-bear" />
+          {t1 != null && <Row k="Profit at T1" v={rs(z.shares * (t1 - ref!))} note={`+${((t1 - ref!) / (ref! - stop!)).toFixed(1)}R`} tone="text-bull" />}
+          {fin != null && <Row k={t1 != null ? "Profit at final" : "Profit at target"} v={rs(z.shares * (fin - ref!))} note={`+${((fin - ref!) / (ref! - stop!)).toFixed(1)}R`} tone="text-bull" />}
+        </dl>
+      )}
+
+      {order && z && (
+        <div className="rounded-sm bg-elevated px-2.5 py-2 text-[11px] leading-relaxed text-fg-2" aria-label="How the shares are worked out">
+          <div className="num">{rs(z.equity)} × {+z.riskPct.toFixed(2)}% = {rs(z.riskBudget)} risk</div>
+          <div className="num">{rs(z.riskBudget)} ÷ ₹{fmt(z.perShare)} a share = {z.byRisk} shares</div>
+          {z.byCap < z.byRisk && <div>Cut to {z.byCap} by the {z.capPct}% largest-position rule</div>}
+          {z.cuts.length > 0 && <div className="text-warn">Risk lowered: {z.cuts.join(", ")}</div>}
+        </div>
+      )}
+
+      {why.length > 0 && (
+        <div>
+          <div className="label mb-1">Why</div>
+          <ul>
+            {why.map((r) => (
+              <li key={r.key} className="flex gap-2 py-1">
+                <StatusIcon s={r.ok === null ? "na" : r.ok ? "ok" : "fail"} />
+                <span className={cn("text-[12px] leading-snug", r.ok === false ? "text-bear" : r.ok ? "text-fg" : "text-fg-3")}>{r.text}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div>
+        <div className="label mb-1">Risk checks</div>
+        {failed.length ? (
+          <ul>
+            {failed.map((r) => (
+              <li key={r.key} className="flex gap-2 py-1">
+                <StatusIcon s="fail" />
+                <div className="min-w-0 text-[12px] leading-snug"><span className="text-bear">{r.title}</span>{r.detail && <span className="block text-[11px] text-fg-3">{r.detail}</span>}</div>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="flex gap-2 py-1 text-[12px]"><StatusIcon s="ok" />Loss limits, breaks and tilt all clear</p>}
+        <details className="group mt-1">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-[11px] text-fg-3 hover:text-fg-2">
+            <ChevronRight size={12} strokeWidth={1.5} className="transition-transform group-open:rotate-90" />All checks and steps
+          </summary>
+          <ul className="mt-1">
+            {call.rules.map((r) => (
+              <li key={r.key} className="flex gap-2 py-1">
+                <StatusIcon s={r.ok === null ? "na" : r.ok ? "ok" : "fail"} />
+                <div className="min-w-0 text-[12px] leading-snug">{r.title}{r.detail && <span className="block text-[11px] text-fg-3">{r.detail}</span>}</div>
+              </li>
+            ))}
+          </ul>
+          {row && row.stages.length > 0 && (
+            <ol className="mt-2 border-t border-hairline pt-2">
+              <li className="mb-1 flex items-center justify-between text-[11px] text-fg-3">Model steps<Readiness score={row.score} /></li>
+              {row.stages.map((c) => (
+                <li key={c.stage} className="flex gap-2 py-1">
+                  <StatusIcon s={c.status} />
+                  <div className="min-w-0 text-[12px] leading-snug">{c.title}<span className="block text-[11px] text-fg-3">{c.detail}</span></div>
+                </li>
+              ))}
+            </ol>
+          )}
+        </details>
+      </div>
     </section>
   );
 }
@@ -196,43 +355,14 @@ function StatusIcon({ s }: { s: "pass" | "fail" | "skipped" | "ok" | "na" }) {
   return <CircleDashed {...ICON} className="mt-px shrink-0 text-fg-3" aria-label="not checked" />;
 }
 
-function Stages({ row }: { row: ScanRow | undefined }) {
-  if (!row) return <p className="p-3 text-[12px] text-fg-3">Scanning this symbol…</p>;
-  const st = row.setup;
+function Row({ k, v, note, tone, strong }: { k: string; v: string; note?: string; tone?: string; strong?: boolean }) {
   return (
-    <div className="p-3">
-      <div className="mb-3 flex items-center justify-between">
-        <div>
-          <div className="text-[13px] font-semibold">{row.symbol} <span className="font-normal text-fg-2">1D</span></div>
-          <div className="text-[11px] text-fg-3">
-            7-stage model, rules <span className="num">{row.rulesVersion}</span>
-            {st && <>, last sweep <span className={st.direction === "bullish" ? "text-bull" : "text-bear"}>{st.direction}</span></>}
-          </div>
-        </div>
-        <Readiness score={row.score} />
-      </div>
-      {row.stages.length ? (
-        <ol className="flex flex-col">
-          {row.stages.map((c) => (
-            <li key={c.stage} className="flex gap-2 border-t border-hairline py-2">
-              <StatusIcon s={c.status} />
-              <div className="min-w-0">
-                <div className={cn("text-[12px]", c.status === "pass" ? "text-fg" : c.status === "fail" ? "text-bear" : "text-fg-3")}>{c.title}</div>
-                <div className="text-[11px] leading-snug text-fg-3">{c.detail}</div>
-              </div>
-            </li>
-          ))}
-        </ol>
-      ) : <p className="text-[12px] text-fg-3">No sweep yet</p>}
-      {row.blocker && row.score < 7 && <p className="mt-2 rounded-sm bg-warn-tint px-2 py-1.5 text-[11px] text-warn">{row.blocker}</p>}
-    </div>
-  );
-}
-
-function Row({ k, v, tone }: { k: string; v: string; tone?: string }) {
-  return (
-    <div className="flex items-baseline justify-between gap-2">
-      <dt className="text-fg-3">{k}</dt><dd className={cn("num text-fg", tone)}>{v}</dd>
+    <div className="flex items-baseline gap-2">
+      <dt className="text-fg-2">{k}</dt>
+      <dd className="ml-auto flex items-baseline gap-2">
+        {note && <span className="num text-[11px] text-fg-3">{note}</span>}
+        <span className={cn("num text-fg", strong && "font-semibold", tone)}>{v}</span>
+      </dd>
     </div>
   );
 }

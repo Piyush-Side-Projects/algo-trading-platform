@@ -267,7 +267,8 @@ export interface AmdResult { parent: string | null; periods: AmdPeriod[]; curren
 export interface StageResult { stage: string; title: string; status: "pass" | "fail" | "skipped"; detail: string }
 export interface StageSetup {
   id: number; sweep_index: number; direction: Direction; stages: StageResult[]; passed: number; first_failed: string | null; blocker: string | null;
-  levels: { name: string; price: number }[]; ote_id: number | null; entry_index: number | null; entry: number | null; stop: number | null; t1: number | null;
+  levels: { name: string; price: number }[]; ote_id: number | null; entry_index: number | null; entry: number | null; limit_entry: number | null;
+  zone: [number, number] | null; ote_state: string | null; plan_ready: boolean; stop: number | null; t1: number | null;
   final: number | null; r_t1: number | null; r_final: number | null; outcome: string | null; result_r: number | null; cash_note: string | null; note: string;
 }
 export interface RolloutStats { setups: number; target: number; wins: number; losses: number; scratches: number; win_rate: number | null; expectancy_r: number | null; total_r: number; max_drawdown_r: number; ready: boolean; note: string }
