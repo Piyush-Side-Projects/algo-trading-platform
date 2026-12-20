@@ -44,7 +44,7 @@ function layersFor(on: Set<Overlay>): Layers {
 const trendTone = (t: Trend | null | undefined) => (t === "bullish" ? "text-bull" : t === "bearish" ? "text-bear" : "text-fg-2");
 
 export default function ChartWorkspace() {
-  const { analysis: data, analysisError, symbol, interval, setInterval } = useDesk();
+  const { analysis: data, analysisError, symbol, interval, setInterval, offline } = useDesk();
   const [theme] = useTheme();
   const [on, setOn] = useState<Set<Overlay>>(() => new Set(DEFAULT_ON));
   const [hover, setHover] = useState<number | null>(null);
@@ -71,7 +71,7 @@ export default function ChartWorkspace() {
             ))}
             {chg !== null && <dd className={chg >= 0 ? "text-bull" : "text-bear"}>{chg >= 0 ? "+" : ""}{chg.toFixed(2)}%</dd>}
           </dl>
-        ) : <span className="text-[12px] text-fg-3">{analysisError || "Loading chart…"}</span>}
+        ) : <span className="text-[12px] text-fg-3">{offline ? "Backend not connected" : analysisError || "Loading chart…"}</span>}
         {data && (
           <div className="ml-auto flex items-center gap-3 text-[11px]">
             <span><span className="label mr-1 text-[10px]">Ext</span><span className={trendTone(data.external.trend)}>{data.external.trend}</span></span>
