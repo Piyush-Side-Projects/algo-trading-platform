@@ -1,5 +1,0 @@
-# Cloudflare Pages project for the UI. Deployed by .github/workflows/deploy-pages.yml.
-# Secrets (API token, Access service token) live in GitHub/Cloudflare settings, never here.
-name = "algo-trading-ui"
-pages_build_output_dir = "dist"
-compatibility_date = "2026-12-01"

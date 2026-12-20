@@ -1,0 +1,55 @@
+name: Run backend job now
+
+# Runs one of the scheduled Lambdas on demand (Actions > Run backend job now > Run workflow) and shows its result
+# in the run summary. Same AWS login as "Deploy backend to AWS".
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "evening = data load + scan, morning = Kite login link alert, market = fills check"
+        type: choice
+        options: [evening, morning, market]
+        default: evening
+      refresh_universe:
+        description: "Evening only: re-run the weekly Nifty 200 filters now"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: ap-south-1
+  NAME: algo-trading
+
+jobs:
+  run:
+    name: Run ${{ inputs.job }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HAS_ROLE: ${{ secrets.AWS_ROLE_ARN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: AWS login (OIDC role)
+        if: env.HAS_ROLE == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: AWS login (access keys)
+        if: env.HAS_ROLE != 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Invoke
+        env:
+          JOB: ${{ inputs.job }}
+          REFRESH: ${{ inputs.refresh_universe }}
+        run: |
+          payload='{}'
+          if [ "$JOB" = "evening" ] && [ "$REFRESH" = "true" ]; then payload='{"refresh_universe": true}'; fi
+          infra/run-job.sh "$JOB" "$payload"

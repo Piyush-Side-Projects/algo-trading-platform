@@ -64,7 +64,7 @@ jobs:
     needs: check
     if: needs.check.outputs.ok == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -207,6 +207,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run deploy-pages.yml --ref main -f ref=main
+
+      - name: First data load (only while nothing has been scanned yet)
+        run: |
+          as_of=$(aws dynamodb get-item --table-name "$NAME-state" \
+            --key '{"pk":{"S":"SCAN#LATEST"},"sk":{"S":"STATE"}}' --query 'Item.as_of.S' --output text)
+          if [ -n "$as_of" ] && [ "$as_of" != "None" ]; then
+            echo "Latest scan is from $as_of; the schedule keeps it fresh."
+            exit 0
+          fi
+          infra/run-job.sh evening '{"refresh_universe": true}'
 
       - name: Summary
         env:
