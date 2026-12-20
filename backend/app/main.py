@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.cloud_routes import router as cloud_router
 from app.api.desk_routes import router as desk_router
 from app.api.kite_routes import router as kite_router
+from app.api.notify_routes import router as notify_router
 from app.api.routes import router
 from app.cloud.auth import AccessAuthMiddleware
 from app.config import settings
@@ -17,3 +18,4 @@ app.include_router(router)
 app.include_router(desk_router)
 app.include_router(cloud_router)
 app.include_router(kite_router)
+app.include_router(notify_router)

@@ -62,6 +62,10 @@ Resources:
         - DynamoDBCrudPolicy: {TableName: !Ref StateTable}
         - S3ReadPolicy: {BucketName: !Ref CandlesBucket}
         - SSMParameterReadPolicy: {ParameterName: !Sub "${AWS::StackName}/*"}
+        - Statement:  # the app creates its own web-push key once (SecureString, never overwritten)
+            - Effect: Allow
+              Action: ssm:PutParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/push/*"
 
   ApiLogs:
     Type: AWS::Logs::LogGroup
