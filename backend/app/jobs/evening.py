@@ -128,7 +128,7 @@ class EveningJob:
         self._yahoo_slots = threading.Semaphore(YAHOO_PARALLEL)
         self.skipped: set[str] = set()
         self.today = today or datetime.now(IST).date()
-        self.provider = StoredDataProvider(store, candles)
+        self.provider = StoredDataProvider(store, candles, fetch_missing=False)
         self.bhav: dict[str, BhavRow] = {}
         self.notes: dict[str, str] = {}
         self.rules = uni.FilterRules(settings.min_turnover_cr, settings.min_price, settings.min_history_days)

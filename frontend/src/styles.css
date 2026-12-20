@@ -188,3 +188,13 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Sutra loader (brand/SutraMark.tsx SutraLoader): the same draw-then-knot loop as the start-up loader in index.html. */
+.sutra-loader .sutra-thread { stroke-dasharray: 64; stroke-dashoffset: 64; animation: sutra-draw 1.4s cubic-bezier(.65, 0, .35, 1) infinite; }
+.sutra-loader .sutra-knot { opacity: 0; animation: sutra-knot 1.4s ease infinite; }
+@keyframes sutra-draw { 0% { stroke-dashoffset: -64; } 55%, 80% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 0; } }
+@keyframes sutra-knot { 0%, 50% { opacity: 0; } 60%, 85% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .sutra-loader .sutra-thread { animation: none; stroke-dashoffset: 0; }
+  .sutra-loader .sutra-knot { animation: none; opacity: 1; }
+}

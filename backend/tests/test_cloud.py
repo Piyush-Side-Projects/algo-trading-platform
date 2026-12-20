@@ -491,3 +491,53 @@ def test_nifty50_history_comes_from_nse_index_files():
     out = EveningJob(MemoryStore(), candles, today=feeds.today(), sources=src).run()
     assert out["sources"]["nifty50"] == "ok"
     assert len(candles.load(NIFTY, "1d")) >= 200
+
+
+def _bars(days_ago_last: int, n: int = 30) -> list[Candle]:
+    end = datetime.now(timezone.utc) - timedelta(days=days_ago_last)
+    return [Candle(ts=end - timedelta(days=n - 1 - i), open=100, high=101, low=99, close=100 + i, volume=1000) for i in range(n)]
+
+
+def test_stock_outside_the_universe_is_loaded_on_demand(monkeypatch):
+    # An open position that the evening job never stores (e.g. a small cap) still gets its full chart.
+    from app.data.stored import StoredDataProvider
+
+    calls: list[tuple] = []
+    def fake(sym, interval, rng=None, **_):
+        calls.append((sym, interval, rng))
+        return _bars(0)
+    monkeypatch.setattr(yahoo, "fetch", fake)
+    store, candles = MemoryStore(), MemoryCandleStore()
+    p = StoredDataProvider(store, candles)
+    assert len(p.history("UNIMECH", "1d", 250)) == 30
+    assert calls == [("UNIMECH", "1d", None)]  # full history the first time
+    assert len(candles.load("UNIMECH", "1d")) == 30  # saved, so the next read is from S3
+    p.history("UNIMECH", "1d")
+    assert len(calls) == 1  # fresh: no second download
+
+
+def test_stale_on_demand_stock_is_topped_up_and_job_never_fetches(monkeypatch):
+    from app.data.stored import StoredDataProvider
+
+    calls: list[tuple] = []
+    def fake(sym, interval, rng=None, **_):
+        calls.append((sym, interval, rng))
+        return _bars(0, 5)
+    monkeypatch.setattr(yahoo, "fetch", fake)
+    store, candles = MemoryStore(), MemoryCandleStore()
+    candles.save("ARIS", "1d", _bars(10))
+    assert len(StoredDataProvider(store, candles).history("ARIS", "1d")) == 35
+    assert calls == [("ARIS", "1d", "1mo")]
+    candles.save("KOPRAN", "1d", _bars(10))
+    StoredDataProvider(store, candles, fetch_missing=False).history("KOPRAN", "1d")  # the evening job's provider
+    assert len(calls) == 1
+
+
+def test_on_demand_yahoo_failure_keeps_the_old_error(monkeypatch):
+    from app.data.stored import StoredDataProvider
+
+    def boom(*a, **k):
+        raise yahoo.YahooError("refused")
+    monkeypatch.setattr(yahoo, "fetch", boom)
+    with pytest.raises(ValueError, match="No 1d data stored"):
+        StoredDataProvider(MemoryStore(), MemoryCandleStore()).history("NOPE", "1d")

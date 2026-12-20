@@ -64,6 +64,11 @@ data "aws_iam_policy_document" "api" {
     actions   = ["ssm:PutParameter"]
     resources = ["${local.ssm_arn}/push/*"]
   }
+  statement {
+    sid       = "CandlesOnDemand" # bars for a stock outside the universe (an open position), loaded when it is opened
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.candles.arn}/*"]
+  }
 }
 
 data "aws_iam_policy_document" "jobs" {

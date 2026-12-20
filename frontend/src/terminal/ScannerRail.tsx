@@ -1,10 +1,11 @@
 // Left rail: open positions with their current call, then the scanner lists that drive entry calls.
 // Opportunity = in the buy zone, Radar = in range and waiting, Universe = everything watched (sorted by 7-stage readiness).
 import { useMemo, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Loader2 } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import DataTable, { columnHelper, type ColMeta } from "@/components/DataTable";
 import { cn } from "@/lib/utils";
 import { useDesk } from "./desk";
+import { SutraLoader } from "../brand/SutraMark";
 import { ActionTag, Readiness } from "./bits";
 import type { List, ScanRow } from "./scanner";
 
@@ -76,7 +77,7 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
     <aside className="flex h-full min-h-0 flex-col bg-panel" aria-label="Positions and scanner">
       <Positions onPick={onPick} open={posOpen} onToggle={togglePos} fill={!scanOpen} />
       <SectionHead label="Scanner" open={scanOpen} onToggle={toggleScan}>
-        {scanning ? <Loader2 size={12} strokeWidth={1.5} className="animate-spin" /> : counts.universe || null}
+        {scanning ? (scanOpen ? null : <SutraLoader size={14} label="Loading scan" />) : counts.universe || null}
       </SectionHead>
       {scanOpen && <>
       <div role="tablist" aria-label="Scanner list" className="grid shrink-0 grid-cols-3 border-b border-hairline">
@@ -91,9 +92,7 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {scanning && !scanner.length ? (
-          <p role="status" className="flex items-center justify-center gap-2 px-3 py-8 text-[12px] text-fg-3">
-            <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />Loading scan
-          </p>
+          <div className="flex justify-center px-3 py-10"><SutraLoader label="Loading scan" /></div>
         ) : scanError ? (
           <div role="alert" className="flex flex-col items-center gap-2 px-3 py-8 text-center">
             <p className="text-[12px] text-fg-2">Couldn't load the scan.</p>
