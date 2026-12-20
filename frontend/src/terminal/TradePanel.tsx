@@ -1,6 +1,6 @@
 // Right panel: [Call] | [7-Stage], with the gate verdict bar always at the foot.
 import { useMemo } from "react";
-import { Check, CircleDashed, ExternalLink, OctagonX, ShieldCheck, X } from "lucide-react";
+import { Check, CircleDashed, ExternalLink, Loader2, OctagonX, ShieldCheck, X } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import type { PositionCall } from "../types";
@@ -69,11 +69,21 @@ function useGate(row: ScanRow | undefined, held: boolean) {
 }
 
 export default function TradePanel() {
-  const { scanner, symbol, calls } = useDesk();
+  const { scanner, scanning, symbol, calls } = useDesk();
   const row = scanner.find((r) => r.symbol === symbol);
   const pos = calls.find((c) => c.symbol === symbol);
   const g = useGate(row, !!pos);
   const blocked = g.failed.length > 0;
+
+  // No verdict until the scan has loaded and a stock is open: a "Blocked" shown while loading would be wrong.
+  if (!pos && (!symbol || (!row && scanning))) {
+    return (
+      <aside className="flex h-full min-h-0 items-center justify-center bg-panel" aria-label="Call panel">
+        {scanning ? <Loader2 size={16} strokeWidth={1.5} className="animate-spin text-fg-3" aria-label="Loading call" />
+          : <p className="px-6 text-center text-[12px] text-fg-3">Pick a stock to see its call.</p>}
+      </aside>
+    );
+  }
 
   return (
     <aside className="flex h-full min-h-0 flex-col bg-panel" aria-label="Call panel">

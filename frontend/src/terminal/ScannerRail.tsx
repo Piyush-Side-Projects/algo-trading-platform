@@ -61,7 +61,7 @@ function SectionHead({ label, open, onToggle, children }: { label: string; open:
 }
 
 export default function ScannerRail({ onPick }: { onPick?: () => void }) {
-  const { scanner, scanning, symbol, setSymbol, offline } = useDesk();
+  const { scanner, scanning, scanError, retryScan, symbol, setSymbol, offline } = useDesk();
   const [posOpen, togglePos] = useOpen("railPositions");
   const [scanOpen, toggleScan] = useOpen("railScanner");
   const [list, setList] = useState<List>("opportunity");
@@ -85,15 +85,26 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
             className={cn("relative flex h-9 flex-col items-center justify-center text-[12px] text-fg-2 transition-colors hover:text-fg",
               list === l.key && "text-fg after:absolute after:inset-x-2 after:bottom-0 after:h-px after:bg-cta")}>
             <span>{l.label}</span>
-            <span className={cn("num text-[10px]", l.key === "opportunity" && counts.opportunity > 0 ? "text-bull" : "text-fg-3")}>{counts[l.key]}</span>
+            <span className={cn("num text-[10px]", l.key === "opportunity" && counts.opportunity > 0 ? "text-bull" : "text-fg-3")}>{scanning || scanError ? "–" : counts[l.key]}</span>
           </button>
         ))}
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-        <DataTable className="table-fixed" dense data={rows} columns={columns} rowKey={(r) => r.symbol} selectedKey={symbol}
+        {scanning && !scanner.length ? (
+          <p role="status" className="flex items-center justify-center gap-2 px-3 py-8 text-[12px] text-fg-3">
+            <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />Loading scan
+          </p>
+        ) : scanError ? (
+          <div role="alert" className="flex flex-col items-center gap-2 px-3 py-8 text-center">
+            <p className="text-[12px] text-fg-2">Couldn't load the scan.</p>
+            <p className="text-[11px] text-fg-3">{scanError}</p>
+            <button type="button" onClick={retryScan}
+              className="mt-1 h-7 rounded-sm border border-hairline px-3 text-[12px] text-fg transition-colors hover:bg-elevated">Try again</button>
+          </div>
+        ) : <DataTable className="table-fixed" dense data={rows} columns={columns} rowKey={(r) => r.symbol} selectedKey={symbol}
           initialSort={[{ id: "score", desc: true }]}
           onRowClick={(r) => { setSymbol(r.symbol); onPick?.(); }}
-          empty={offline ? "No symbols" : scanning ? "Scanning…" : list === "opportunity" ? "Nothing has reached the entry zone." : list === "radar" ? "No symbol has a clear bias yet." : "No symbols watched."} />
+          empty={offline ? "No symbols" : scanning ? "Scanning…" : list === "opportunity" ? "Nothing has reached the entry zone." : list === "radar" ? "No symbol has a clear bias yet." : "No symbols watched."} />}
       </div>
       </>}
     </aside>

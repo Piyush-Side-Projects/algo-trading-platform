@@ -2,8 +2,27 @@
 import type { AnalysisParamSpecs, AnalysisResult, Candle, CheckIn, Funds, GateRisk, GuardStatus, Health, Journal, KiteSnapshot,
   ModelStatus, PositionCall, Quote, Report, SyncResult, TiltInfo } from "./types";
 
+// Reads are retried when the backend is busy or starting (Lambda cold starts and throttling answer 429 / 502-504, or
+// the connection drops), so a page load never gives up on the first try. Writes are never retried.
+const RETRY_STATUS = new Set([429, 502, 503, 504]);
+const RETRY_MS = [700, 1500, 3000, 5000];
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function send(path: string, init?: RequestInit): Promise<Response> {
+  const read = !init?.method || init.method === "GET";
+  for (let i = 0; ; i++) {
+    try {
+      const res = await fetch(`/api${path}`, { headers: { "Content-Type": "application/json" }, ...init });
+      if (!read || i >= RETRY_MS.length || !RETRY_STATUS.has(res.status)) return res;
+    } catch (e) {
+      if (!read || i >= RETRY_MS.length) throw e;
+    }
+    await wait(RETRY_MS[i]);
+  }
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api${path}`, { headers: { "Content-Type": "application/json" }, ...init });
+  const res = await send(path, init);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(typeof body.detail === "string" ? body.detail : `HTTP ${res.status}`);
