@@ -11,6 +11,8 @@ queries the app makes, so nothing ever needs a table Scan:
   INSTRUMENT#<ISIN>          META                     symbol, name, sector, series, Kite / Upstox ids
   SYMBOL#<SYMBOL>            ISIN                     symbol -> ISIN lookup
   UNIVERSE                   STATE                    weekly filter result (members, exclusions, refresh date)
+  EXTRA                      <SYMBOL>                 a stock outside the universe that was opened (an open position):
+                                                      the evening job loads and updates its daily bars too
   QUALITY#<ISIN>             <interval>               data-quality flag of a candle series
   DAY#<YYYY-MM-DD>           RISK                     daily counters (R lost, trades), atomic increments
   DESK                       <ts>#<kind>              the trade desk's events: Kite fills with their plan, adopted
@@ -155,6 +157,13 @@ class Store(ABC):
     # ---- universe and data quality ----
     def save_universe(self, state: dict[str, Any]) -> None:
         self.put({**state, "pk": "UNIVERSE", "sk": "STATE"})
+
+    def add_extra(self, symbol: str) -> None:
+        """Remember a stock outside the universe that the app needs bars for (once; a conditional put)."""
+        self.put({"pk": "EXTRA", "sk": symbol.upper(), "added": now_iso()}, only_if_new=True)
+
+    def extras(self) -> list[str]:
+        return [i["sk"] for i in self.query("EXTRA")]
 
     def universe(self) -> dict[str, Any] | None:
         item = self.get("UNIVERSE", "STATE")

@@ -128,7 +128,7 @@ class EveningJob:
         self._yahoo_slots = threading.Semaphore(YAHOO_PARALLEL)
         self.skipped: set[str] = set()
         self.today = today or datetime.now(IST).date()
-        self.provider = StoredDataProvider(store, candles, fetch_missing=False)
+        self.provider = StoredDataProvider(store, candles, remember_missing=False)
         self.bhav: dict[str, BhavRow] = {}
         self.notes: dict[str, str] = {}
         self.rules = uni.FilterRules(settings.min_turnover_cr, settings.min_price, settings.min_history_days)
@@ -175,6 +175,23 @@ class EveningJob:
         for r in rows:
             self.store.save_instrument(r["isin"], symbol=r["symbol"], name=r.get("name") or None, sector=r.get("sector") or None)
         return [{k: r.get(k, "") for k in ("symbol", "isin", "name", "sector")} for r in rows]
+
+    def extra_candidates(self, cands: list[dict]) -> list[dict]:
+        """Stocks outside the universe that the app opened (open positions): daily bars only, never scanned or
+        filtered. ISIN from today's bhavcopy, else the stored lookup; one that can't be found yet waits a day."""
+        have = {c["symbol"] for c in cands}
+        out = []
+        for sym in self.store.extras():
+            if sym in have:
+                continue
+            isin = (self.bhav[sym].isin if sym in self.bhav else None) or self.store.isin_for(sym)
+            if not isin:
+                self.notes.setdefault("extras", "")
+                self.notes["extras"] = (self.notes["extras"] + f" {sym}: no ISIN yet;").strip()
+                continue
+            self.store.save_instrument(isin, symbol=sym)
+            out.append({"symbol": sym, "isin": isin, "name": "", "sector": ""})
+        return out
 
     def sync_instruments(self, cands: list[dict]) -> None:
         sym_isin = {s: r.isin for s, r in self.bhav.items() if r.isin} | {c["symbol"]: c["isin"] for c in cands}
@@ -423,9 +440,11 @@ class EveningJob:
     def run(self, refresh_universe: bool = False) -> dict:
         self.bhav = _try(self.src.bhavcopy, self.today, label="bhavcopy", notes=self.notes) or {}
         cands = self.candidates()
-        self.backfill_from_nse(cands)
+        extras = self.extra_candidates(cands)
+        self.backfill_from_nse(cands + extras)
         self.update_index()
         dq = dict(zip([c["isin"] for c in cands], self._parallel(self._daily, cands)))
+        self._parallel(self._daily, extras)
         uni_state = self.refresh_universe(cands, force=refresh_universe)
         results = _try(self.src.results, label="results_calendar", notes=self.notes)
         fo_ban = _try(self.src.fo_ban, self.today, label="fo_ban", notes=self.notes)
