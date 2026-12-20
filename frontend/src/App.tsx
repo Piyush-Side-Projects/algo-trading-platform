@@ -1,6 +1,6 @@
 // Trading cockpit: 44px top bar, positions + scanner rail (260px), center workspace, call panel (320px). See DESIGN.md.
 import { useEffect, useState } from "react";
-import { BookOpenCheck, CandlestickChart, NotebookPen, Wallet } from "lucide-react";
+import { CandlestickChart, NotebookPen, Wallet } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { DeskProvider, useDesk } from "./terminal/desk";
@@ -43,14 +43,14 @@ export default function App() {
 }
 
 function Cockpit() {
-  const { offline, refreshAccount } = useDesk();
+  const { refreshAccount } = useDesk();
   const [view, setView] = useState<View>("chart");
   const wide = useMinWidth(1280);
   const mid = useMinWidth(900);
   const [leftDrawer, setLeftDrawer] = useState(false);
   const [rightDrawer, setRightDrawer] = useState(false);
-  // On iPad widths the rail stays docked only beside the chart; the account and journal views get the full width.
-  const leftDocked = mid && (wide || view === "chart"), rightDocked = wide;
+  // The rail stays put whichever view is open, so the workspace tabs never move.
+  const leftDocked = mid, rightDocked = wide;
 
   // Gate, tilt, positions and calls: refresh whenever the view changes.
   useEffect(() => { refreshAccount(); }, [view, refreshAccount]);
@@ -84,12 +84,6 @@ function Cockpit() {
               </button>
             ))}
           </nav>
-          {offline && (
-            <div className="flex shrink-0 items-center gap-2 border-b border-bear/40 bg-bear-tint px-3 py-2 text-[12px] text-fg">
-              <BookOpenCheck size={14} strokeWidth={1.5} className="text-bear" />
-              Can't reach the backend. Start it with <code className="num text-fg-2">uvicorn app.main:app --reload</code> in <code className="num text-fg-2">backend/</code>.
-            </div>
-          )}
           <div className="min-h-0 flex-1">
             {view === "chart" ? <ChartWorkspace /> : view === "kite" ? <KiteView /> : <JournalView />}
           </div>

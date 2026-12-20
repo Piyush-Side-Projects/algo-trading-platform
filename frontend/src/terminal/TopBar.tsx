@@ -2,7 +2,7 @@
 import { Eye, EyeOff, ListFilter, Moon, PanelRight, PlugZap, Sun, Unplug } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { useShowMoney } from "../format";
+import { mask, money, useShowMoney } from "../format";
 import { useTheme } from "../theme";
 import AlertBell from "../notify/AlertBell";
 import { useDesk } from "./desk";
@@ -13,12 +13,15 @@ const ICON = { size: 15, strokeWidth: 1.5 } as const;
 export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpen, leftDocked, rightDocked }: {
   onToggleLeft: () => void; onToggleRight: () => void; leftOpen: boolean; rightOpen: boolean; leftDocked: boolean; rightDocked: boolean;
 }) {
-  const { quotes, symbol, setSymbol, gate, health, offline } = useDesk();
+  const { quotes, symbol, setSymbol, gate, health, offline, funds, kite } = useDesk();
   const [showMoney, setShowMoney] = useShowMoney();
   const [theme, setTheme] = useTheme();
   const q = quotes.find((x) => x.symbol === symbol);
   // Kite is read-only: "live" means today's login is done and orders, positions and fills are being read.
   const kiteLive = !!health?.broker_connected;
+  // Kite's net when logged in, else the capital the gate sizes calls from.
+  const eqNum = kite?.funds?.net ?? funds?.equity ?? null;
+  const equity = eqNum != null ? money(eqNum) : null;
 
   return (
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-hairline bg-panel px-3">
@@ -31,7 +34,8 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
         <span className="sr-only">Symbol</span>
         <select value={symbol} onChange={(e) => setSymbol(e.target.value)}
           className="h-7 rounded-sm border border-hairline bg-canvas pr-6 pl-2 text-[13px] font-semibold text-fg outline-none focus-visible:border-cta">
-          {quotes.map((x) => <option key={x.symbol} value={x.symbol}>{x.symbol}</option>)}
+          {quotes.length ? quotes.map((x) => <option key={x.symbol} value={x.symbol}>{x.symbol}</option>)
+            : <option value={symbol}>{symbol || "No symbols"}</option>}
         </select>
         {q && (
           <span className="num hidden items-baseline gap-2 text-[12px] min-[1100px]:flex">
@@ -50,7 +54,7 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
         <AlertBell />
 
         {offline ? (
-          <span className="flex items-center gap-1.5 rounded-sm bg-bear-tint px-2 py-1 text-[12px] text-bear">Backend offline</span>
+          <span className="flex h-7 items-center gap-1.5 rounded-sm bg-bear-tint px-2 text-[12px] text-bear"><Unplug {...ICON} />Backend not connected</span>
         ) : (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -76,19 +80,19 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
           <TooltipTrigger asChild>
             <button type="button" onClick={() => setShowMoney(!showMoney)} aria-pressed={showMoney}
               className="flex h-7 items-center gap-1.5 rounded-sm px-2 text-[12px] text-fg-2 transition-colors hover:bg-elevated hover:text-fg">
-              {showMoney ? <Eye {...ICON} /> : <EyeOff {...ICON} />}<span className="num">₹</span>
+              {showMoney ? <Eye {...ICON} /> : <EyeOff {...ICON} />}
+              <span className="num">₹{equity != null ? (showMoney ? equity : mask(equity)) : ""}</span>
             </button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">Think in R, not money. Rupee P&L is {showMoney ? "shown" : "hidden"}.</TooltipContent>
+          <TooltipContent side="bottom">Account value. Amounts are {showMoney ? "shown" : "hidden"}: think in R, not money.</TooltipContent>
         </Tooltip>
 
         <Tooltip>
           <TooltipTrigger asChild>
             <button type="button" onClick={() => setTheme(theme === "light" ? "dark" : "light")}
               aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
-              className="flex h-7 items-center gap-1.5 rounded-sm px-2 text-[12px] text-fg-2 transition-colors hover:bg-elevated hover:text-fg">
+              className="grid size-7 place-items-center rounded-sm text-fg-2 transition-colors hover:bg-elevated hover:text-fg">
               {theme === "light" ? <Moon {...ICON} /> : <Sun {...ICON} />}
-              <span className="hidden min-[1100px]:inline">{theme === "light" ? "Dark" : "Light"}</span>
             </button>
           </TooltipTrigger>
           <TooltipContent side="bottom">Switch to the {theme === "light" ? "dark" : "light"} theme. Kept in this browser.</TooltipContent>

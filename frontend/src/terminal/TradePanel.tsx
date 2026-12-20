@@ -4,7 +4,7 @@ import { Check, CircleDashed, ExternalLink, OctagonX, ShieldCheck, X } from "luc
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import type { PositionCall } from "../types";
-import { useShowMoney } from "../format";
+import { mask, useShowMoney } from "../format";
 import { useDesk } from "./desk";
 import { ActionTag, Readiness } from "./bits";
 import type { ScanRow } from "./scanner";
@@ -130,7 +130,7 @@ function PositionCallCard({ c }: { c: PositionCall }) {
         {c.initial_stop != null && c.stop !== c.initial_stop && <Row k="Initial stop" v={fmt(c.initial_stop)} />}
         {c.t1 != null && <Row k="T1" v={`${fmt(c.t1)}${c.t1_hit ? " hit" : ""}`} tone="text-bull" />}
         {c.target != null && <Row k="Target" v={fmt(c.target)} tone="text-bull" />}
-        {showMoney && <Row k="P&L" v={`₹${fmt((c.ltp - c.avg_price) * c.quantity)}`} />}
+        <Row k="P&L" v={`₹${showMoney ? fmt((c.ltp - c.avg_price) * c.quantity) : mask(fmt((c.ltp - c.avg_price) * c.quantity))}`} />
       </dl>
       <p className="mt-2 text-[11px] text-fg-3">Read from the {c.as_of ? "latest close" : "chart"}. The app does not change orders on Kite: do this there.</p>
     </section>

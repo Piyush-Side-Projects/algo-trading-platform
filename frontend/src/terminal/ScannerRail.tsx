@@ -43,7 +43,7 @@ const columns = [
 
 
 export default function ScannerRail({ onPick }: { onPick?: () => void }) {
-  const { scanner, scanning, symbol, setSymbol } = useDesk();
+  const { scanner, scanning, symbol, setSymbol, offline } = useDesk();
   const [list, setList] = useState<List>("opportunity");
   const counts = useMemo(() => ({
     opportunity: scanner.filter((r) => r.list === "opportunity").length,
@@ -56,9 +56,9 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
     <aside className="flex h-full min-h-0 flex-col bg-panel" aria-label="Positions and scanner">
       <Positions onPick={onPick} />
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-hairline px-3">
-        <span className="text-[12px] font-medium text-fg-2">NSE scanner</span>
+        <span className="text-[12px] font-medium text-fg-2">Scanner</span>
         <span className="num flex items-center gap-1.5 text-[11px] text-fg-3">
-          {scanning && <Loader2 size={12} strokeWidth={1.5} className="animate-spin" />}1D
+          {scanning && <Loader2 size={12} strokeWidth={1.5} className="animate-spin" />}
         </span>
       </div>
       <div role="tablist" aria-label="Scanner list" className="grid shrink-0 grid-cols-3 border-b border-hairline">
@@ -75,7 +75,7 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
         <DataTable className="table-fixed" dense data={rows} columns={columns} rowKey={(r) => r.symbol} selectedKey={symbol}
           initialSort={[{ id: "score", desc: true }]}
           onRowClick={(r) => { setSymbol(r.symbol); onPick?.(); }}
-          empty={scanning ? "Scanning…" : list === "opportunity" ? "Nothing has reached the entry zone." : list === "radar" ? "No symbol has a clear bias yet." : "No symbols watched."} />
+          empty={offline ? "Backend not connected" : scanning ? "Scanning…" : list === "opportunity" ? "Nothing has reached the entry zone." : list === "radar" ? "No symbol has a clear bias yet." : "No symbols watched."} />
       </div>
     </aside>
   );
@@ -83,8 +83,7 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
 
 // Open positions (from Kite) with the call the chart gives for each. Kept short: the scanner below gets the room.
 function Positions({ onPick }: { onPick?: () => void }) {
-  const { calls, kite, symbol, setSymbol } = useDesk();
-  const connected = !!kite?.status.connected;
+  const { calls, symbol, setSymbol } = useDesk();
   return (
     <section className="max-h-[40%] shrink-0 overflow-auto border-b border-hairline" aria-label="Open positions">
       <div className="flex h-9 items-center justify-between border-b border-hairline px-3">
@@ -109,7 +108,7 @@ function Positions({ onPick }: { onPick?: () => void }) {
         </ul>
       ) : (
         <p className="px-3 py-2.5 text-[11px] leading-snug text-fg-3">
-          {connected ? "No open positions. New trades on Kite show up here with their call." : "Kite not connected, so no positions are read yet."}
+          No open positions
         </p>
       )}
     </section>

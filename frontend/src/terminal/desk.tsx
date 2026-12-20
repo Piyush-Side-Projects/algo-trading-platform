@@ -75,8 +75,10 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [checkIns, setCheckIns] = useState<CheckIn[]>([]);
 
   useEffect(() => {
-    api.health().then(setHealth).catch(() => setOffline(true));
-    api.watchlist().then((q) => { setQuotes(q); setSymbol((s) => s || q[0]?.symbol || ""); }).catch(() => setOffline(true));
+    // Only a failed health check means the backend is unreachable; an empty or failing watchlist just leaves the
+    // scanner and symbol list empty.
+    api.health().then((h) => { setHealth(h); setOffline(false); }).catch(() => setOffline(true));
+    api.watchlist().then((q) => { setQuotes(q); setSymbol((s) => s || q[0]?.symbol || ""); }).catch(() => setQuotes([]));
     api.analysisParams().then(setSpecs).catch(() => {});
   }, []);
 
