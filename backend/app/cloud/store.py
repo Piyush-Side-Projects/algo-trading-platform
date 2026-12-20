@@ -13,9 +13,9 @@ queries the app makes, so nothing ever needs a table Scan:
   UNIVERSE                   STATE                    weekly filter result (members, exclusions, refresh date)
   QUALITY#<ISIN>             <interval>               data-quality flag of a candle series
   DAY#<YYYY-MM-DD>           RISK                     daily counters (R lost, trades), atomic increments
-  JOURNAL#<YYYY-MM>          TRADE#<ts>#<id>          trade journal and R-multiples   (filled from Kite fills later)
-  PLAN#<ISIN>                ACTIVE / PLAN#<ts>       active trade plan and its history (later)
-  TILT#<YYYY-MM-DD>          STATE                    tilt / cooldown state (later)
+  DESK                       <ts>#<kind>              the trade desk's events: Kite fills with their plan, adopted
+                                                      holdings, check-in answers, gate settings (app/calls/desk.py
+                                                      replays them into trades, journal, R results and tilt state)
 
 Writes that must not happen twice (an alert for the same setup, a counter bump on a retried job) use DynamoDB
 conditional writes or atomic ADDs, so a retry or a double tap can't repeat them.

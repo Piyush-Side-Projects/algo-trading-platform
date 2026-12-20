@@ -70,6 +70,7 @@ class Holding(BaseModel):
     average_price: float
     last_price: float
     pnl: float
+    sold_today: int = 0  # shares of it sold today (Kite's used_quantity), still listed until settlement
 
 
 class AccountFunds(BaseModel):

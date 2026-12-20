@@ -1,9 +1,11 @@
 """What runs against Kite on a schedule. Read-only plus price alerts; no orders are ever placed or changed.
 
 - morning(): 8:30 AM IST, an alert (bell now, Telegram and push next) with the link to start the day's Kite login.
-- poll(): every 5 minutes in market hours. New fills become a journal entry waiting for the feelings check-in and a
-  "fill" alert; open positions / holdings that match an entry call get management alerts (stop level hit, T1 reached:
-  sell half and move the stop to breakeven, final target reached). Each alert is sent once (conditional writes).
+- poll(): every 5 minutes in market hours, through the trade desk (app/calls/desk.py): new fills are booked (saved in
+  DynamoDB) with a "fill" alert that asks for the check-in and says where to set the stop-loss; holdings from before
+  the app are adopted; then every open position's management call from the chart becomes an alert when it asks for
+  a change: move the stop-loss (breakeven at T1, trail under a new higher low), book the partial, or exit. The app
+  never changes the stop-loss or GTT on Kite itself; the alert says what to change. Each alert is sent once.
 - sync_price_alerts(): after the evening scan, Kite price alerts at each Radar stock's buy zone ("LTP <= top of the
   zone"), so Kite itself pings the phone when price arrives. Only alerts named "algo …" are touched; Piyush's own
   alerts are left alone and counted against the 500-alert limit.
@@ -64,51 +66,48 @@ def sync_price_alerts(store: Store, kite: KiteClient, rows: list[dict]) -> dict:
     return out
 
 
-def _latest_entry_calls(store: Store) -> dict[str, dict]:
-    out: dict[str, dict] = {}
-    for c in store.calls(limit=200):  # newest first
-        if c.get("kind") == "entry" and c["symbol"] not in out:
-            out[c["symbol"]] = c
-    return out
+def _rs(x: float | None) -> str:
+    return f"₹{(x or 0):,.2f}"
 
 
-def poll(store: Store, kite: KiteClient, now: datetime | None = None) -> dict:
+def poll(store: Store, desk, now: datetime | None = None) -> dict:
+    """desk: app.calls.desk.TradeDesk reading the Kite account."""
     now = now or datetime.now(timezone.utc)
-    fills = 0
-    for t in kite.trades() or []:
-        if not store.once(f"fill#{t['trade_id']}", days=400):
-            continue
-        fills += 1
-        side = "Bought" if t.get("transaction_type") == "BUY" else "Sold"
-        ts = str(t.get("fill_timestamp") or t.get("exchange_timestamp") or now.isoformat())
-        store.put({"pk": f"JOURNAL#{now.astimezone(IST):%Y-%m}", "sk": f"TRADE#{ts}#{t['trade_id']}", "trade_id": str(t["trade_id"]),
-                   "order_id": str(t.get("order_id")), "symbol": t["tradingsymbol"], "side": t.get("transaction_type"),
-                   "quantity": int(t.get("quantity") or 0), "price": float(t.get("average_price") or 0), "product": t.get("product"),
-                   "filled_at": ts, "check_in": "pending"})
-        store.add_alert("fill", f"{side} {t.get('quantity')} {t['tradingsymbol']} at ₹{float(t.get('average_price') or 0):,.2f}",
-                        "Open the app for the new-trade check-in (how you feel, and the plan).", symbol=t["tradingsymbol"],
-                        dedupe=f"fill#{t['trade_id']}")
-
-    held: dict[str, float] = {}
-    for p in (kite.positions() or {}).get("net", []):
-        if int(p.get("quantity") or 0) > 0:
-            held[p["tradingsymbol"]] = float(p["last_price"])
-    for h in kite.holdings() or []:
-        if int(h.get("quantity") or 0) + int(h.get("t1_quantity") or 0) > 0:
-            held.setdefault(h["tradingsymbol"], float(h["last_price"]))
-    calls = _latest_entry_calls(store)
+    res = desk.sync()
+    if not res.connected:
+        return {"skipped": res.message}
+    g = desk.gate
+    for ci in res.booked:
+        side = "Bought" if ci.side == "BUY" else "Sold"
+        plan = g.plans.get(ci.plan_id or "")
+        body = "Open the app for the new-trade check-in (how you feel, and the plan)."
+        if plan and ci.phase == "before":
+            body = f"Set the stop-loss (SL or GTT) at {_rs(plan.stop)} on Kite. " + body
+        store.add_alert("fill", f"{side} {ci.quantity} {ci.symbol} at {_rs(ci.price)}", body, symbol=ci.symbol, dedupe=f"fill#{ci.id}")
+    day = now.astimezone(IST).date().isoformat()
+    for sym in res.adopted:
+        plan = g.open_plan_for(sym)
+        if plan:
+            store.add_alert("adopted", f"Now tracking {sym}", f"Held before the app, taken over at {_rs(plan.entry)}. "
+                            f"Set the stop-loss (SL or GTT) at {_rs(plan.stop)} on Kite; target {_rs(plan.targets[-1].price)}.",
+                            symbol=sym, dedupe=f"adopt#{sym}#{day}")
+    for sym in res.closed_outside:
+        store.add_alert("closed_outside", f"{sym} is no longer on Kite", "Booked out at the last price. Add a note in the journal.",
+                        symbol=sym, dedupe=f"closed#{sym}#{day}")
     mgmt = 0
-    for sym, ltp in held.items():
-        c = calls.get(sym)
-        if not c or not c.get("stop") or not c.get("t1"):
+    for c in desk.calls():
+        if not c.plan_id or c.action in ("hold", "no_plan"):
             continue
-        checks = [("stop", ltp <= c["stop"], f"{sym} at its stop level ₹{c['stop']:,.2f}",
-                   f"Last price ₹{ltp:,.2f}. The plan says exit: the setup is invalid below the stop."),
-                  ("t1", ltp >= c["t1"], f"{sym} reached T1 ₹{c['t1']:,.2f}",
-                   f"Last price ₹{ltp:,.2f}. Plan: sell half and move the stop to breakeven (₹{c.get('entry') or 0:,.2f})."),
-                  ("final", bool(c.get("final")) and ltp >= (c.get("final") or 0), f"{sym} reached the final target ₹{(c.get('final') or 0):,.2f}",
-                   f"Last price ₹{ltp:,.2f}. Plan: close the rest.")]
-        for kind, hit, title, body in checks:
-            if hit and store.add_alert(f"manage_{kind}", title, body, symbol=sym, dedupe=f"{kind}#{c['id']}"):
-                mgmt += 1
-    return {"new_fills": fills, "management_alerts": mgmt, "held": len(held)}
+        if c.action == "move_stop":
+            title, key = f"{c.symbol}: change the stop-loss to {_rs(c.stop)} on Kite", f"stop#{c.plan_id}#{c.stop}"
+            body = f"{c.detail} Update the SL or GTT order on Kite; the app does not change it for you."
+        elif c.action == "book_partial":
+            title, key = f"{c.symbol}: {c.headline}", f"t1#{c.plan_id}"
+            body = f"{c.detail} Sell {c.book_quantity} on Kite, then change the stop-loss to {_rs(c.stop)}."
+        else:  # exit
+            title, key = f"{c.symbol}: {c.headline}", f"exit#{c.plan_id}#{c.exit_reason}"
+            body = f"{c.detail} Sell on Kite and cancel the open SL or GTT order."
+        if store.add_alert(f"manage_{c.action}", title, body, symbol=c.symbol, dedupe=key):
+            mgmt += 1
+    return {"new_fills": res.new_fills, "adopted": len(res.adopted), "closed_outside": len(res.closed_outside),
+            "management_alerts": mgmt}

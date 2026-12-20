@@ -95,7 +95,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const connected = !!kite?.status.connected;
   useEffect(() => {
     if (!connected) return;
-    const tick = () => api.sync().then((r) => { if (r.new_fills) refreshAccount(); else setCheckIns(r.check_ins); }).catch(() => {});
+    const tick = () => api.sync().then((r) => { if (r.new_fills || r.adopted?.length || r.closed_outside?.length) refreshAccount(); else setCheckIns(r.check_ins); }).catch(() => {});
     tick();
     const t = window.setInterval(tick, SYNC_MS);
     return () => window.clearInterval(t);

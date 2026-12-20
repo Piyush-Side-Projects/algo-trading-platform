@@ -82,6 +82,8 @@ class TradeRecord(BaseModel):
     tilt_manual: list[str] = []  # ticked on the journal row: physical_tension, arguing_with_chart
     triggers: list[str] = []  # hidden triggers noted on the journal row
     tag: str | None = None  # "plan" | "tilt", set once calm
+    adopted: bool = False  # a holding bought before the app, taken over at the price of that day (not a new trade)
+    kite_avg_price: float | None = None  # Kite's average buy price of an adopted holding
 
 
 def _day(t: datetime):
@@ -113,7 +115,7 @@ def guard_status(records: list[TradeRecord], now: datetime, p, base_risk_amount:
             break
     wins = [r for r in closed if (r.result_r or 0) >= p.big_win_r]
     big = max((r.result_r for r in wins), default=None)
-    opened_today = sum(1 for r in records if r.opened_at and _day(r.opened_at) == today)
+    opened_today = sum(1 for r in records if r.opened_at and not r.adopted and _day(r.opened_at) == today)
     open_recs = [r for r in records if r.status == "open"]
     open_risk = sum((r.risk_pct or 0) for r in open_recs) / p.risk_pct if p.risk_pct else 0.0
     reason, cap = "", None

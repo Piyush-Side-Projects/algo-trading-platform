@@ -11,7 +11,15 @@ const jc = columnHelper<JournalEntry>();
 const d = (ts: string | null) => (ts ? new Date(ts).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "–");
 const columns = [
   jc.accessor("opened_at", { header: "Opened", cell: (c) => d(c.getValue()) }),
-  jc.accessor("symbol", { header: "Symbol", cell: (c) => <span className="font-medium text-fg">{c.getValue()}</span> }),
+  jc.accessor("symbol", {
+    header: "Symbol",
+    cell: (c) => (
+      <span className="font-medium text-fg">
+        {c.getValue()}
+        {c.row.original.adopted && <span className="ml-1.5 font-normal text-fg-3" title={`Held before the app. Kite average ${c.row.original.kite_avg_price ?? "–"}; R counted from the day it was taken over.`}>held before</span>}
+      </span>
+    ),
+  }),
   jc.accessor((r) => r.result_r ?? -999, {
     id: "r", header: "R", meta: { numeric: true },
     cell: (c) => { const r = c.row.original.result_r; return r == null ? <span className="text-fg-3">open</span> : <span className={r >= 0 ? "text-bull" : "text-bear"}>{r >= 0 ? "+" : ""}{r.toFixed(2)}</span>; },
