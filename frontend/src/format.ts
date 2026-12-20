@@ -17,5 +17,9 @@ export function useShowMoney(): [boolean, (v: boolean) => void] {
     window.addEventListener("rupee-pnl", on);
     return () => window.removeEventListener("rupee-pnl", on);
   }, []);
-  return [v, (x: boolean) => { localStorage.setItem(KEY, x ? "1" : "0"); window.dispatchEvent(new Event("rupee-pnl")); }];
+  return [v, (x: boolean) => {
+    localStorage.setItem(KEY, x ? "1" : "0");
+    window.dispatchEvent(new Event("rupee-pnl"));
+    import("./settings/store").then((m) => m.saveSettings({ hide_amounts: !x }));
+  }];
 }

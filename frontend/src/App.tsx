@@ -11,6 +11,7 @@ import TradePanel from "./terminal/TradePanel";
 import KiteView from "./terminal/KiteView";
 import JournalView from "./terminal/JournalView";
 import CheckInDialog from "./terminal/CheckInDialog";
+import SettingsPanel from "./settings/SettingsPanel";
 
 type View = "chart" | "kite" | "journal";
 const VIEWS: { key: View; label: string; icon: typeof CandlestickChart }[] = [
@@ -101,6 +102,7 @@ function Cockpit() {
         )}
       </div>
       <CheckInDialog />
+      <SettingsPanel />
     </div>
   );
 }

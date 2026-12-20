@@ -1,5 +1,5 @@
-// 44px single-row top bar: symbol, NSE market status, day/week R-loss meter, alert bell, Kite status, rupee P&L toggle, theme.
-import { Eye, EyeOff, ListFilter, Moon, PanelRight, PlugZap, Sun, Unplug } from "lucide-react";
+// 44px single-row top bar: symbol, NSE market status, day/week R-loss meter, alert bell, Kite status, account value (hideable), theme, settings.
+import { Eye, EyeOff, ListFilter, Moon, PanelRight, PlugZap, Settings, Sun, Unplug } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { mask, money, useShowMoney } from "../format";
@@ -7,6 +7,7 @@ import { useTheme } from "../theme";
 import AlertBell from "../notify/AlertBell";
 import { useDesk } from "./desk";
 import { useMarketStatus } from "./market";
+import { openSettings } from "../settings/store";
 
 const ICON = { size: 15, strokeWidth: 1.5 } as const;
 
@@ -96,6 +97,16 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
             </button>
           </TooltipTrigger>
           <TooltipContent side="bottom">Switch to the {theme === "light" ? "dark" : "light"} theme. Kept in this browser.</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button type="button" onClick={openSettings} aria-label="Settings"
+              className="grid size-7 place-items-center rounded-sm text-fg-2 transition-colors hover:bg-elevated hover:text-fg">
+              <Settings {...ICON} />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Settings</TooltipContent>
         </Tooltip>
 
         {!rightDocked && <button type="button" onClick={onToggleRight} aria-label="Toggle trade panel" aria-pressed={rightOpen}

@@ -18,5 +18,6 @@ export function useTheme(): [Theme, (t: Theme) => void] {
     document.documentElement.dataset.theme = x;
     localStorage.setItem(KEY, x);
     window.dispatchEvent(new Event("theme-change"));
+    import("./settings/store").then((m) => m.saveSettings({ theme: x }));
   }];
 }
