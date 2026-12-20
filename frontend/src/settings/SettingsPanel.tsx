@@ -5,6 +5,7 @@ import { LogIn } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { disablePush, enablePush, pushState, type PushState } from "../notify/push";
+import { install, useInstall } from "../notify/install";
 import { useDesk } from "../terminal/desk";
 import { saveSettings, useSettings, type AlertTypes } from "./store";
 
@@ -43,7 +44,7 @@ export default function SettingsView() {
           </Line>
         </Section>
         <Notifications />
-        <Section title="Alert types" note="Every alert stays in the bell; these choose what is also sent to your phone.">
+        <Section title="Alert types">
           {ALERTS.map((a) => (
             <Line key={a.key} label={a.label} hint={a.hint}>
               <Switch on={s?.alerts[a.key] ?? true} disabled={!s} onChange={(v) => saveSettings({ alerts: { [a.key]: v } as unknown as AlertTypes })} label={a.label} />
@@ -75,17 +76,18 @@ function Notifications() {
   };
   return (
     <Section title="Notifications">
+      <HomeScreen onInstalled={() => pushState().then(setPush).catch(() => undefined)} />
       <Line label="Push notifications" hint="To every phone, iPad or browser that allowed them">
         <Switch on={s?.push_enabled ?? true} disabled={!s} onChange={(v) => saveSettings({ push_enabled: v })} label="Push notifications" />
       </Line>
-      <Line label="This device" hint={push === "needs-home-screen" ? "On iPhone and iPad: Share, Add to Home Screen, then allow here" : push === "denied" ? "Blocked in the browser's settings" : push === "unsupported" ? "This browser can't show notifications" : undefined}>
+      <Line label="Notifications on this device" hint={push === "needs-home-screen" ? "Add the app to the Home Screen, then open it from there" : push === "denied" ? "Blocked in the browser's settings" : push === "unsupported" ? "This browser can't show notifications" : undefined}>
         {push === "on" || push === "off" ? (
           <button type="button" onClick={togglePush} disabled={busy}
             className={cn("h-7 rounded-sm px-2.5 text-[12px] transition-colors disabled:opacity-60",
               push === "on" ? "border border-hairline text-fg-2 hover:text-fg" : "bg-cta-fill text-[var(--on-accent)] hover:bg-cta-fill/90")}>
             {push === "on" ? "Turn off here" : "Allow notifications"}
           </button>
-        ) : <span className="text-[12px] text-fg-3">{push === null ? "…" : "Not available"}</span>}
+        ) : <span className="text-[12px] text-fg-3">{push === null ? "…" : push === "needs-home-screen" ? "After adding" : push === "denied" ? "Blocked" : "Not available"}</span>}
       </Line>
       <Line label="Telegram" hint={tg?.linked ? `Linked${tg.name ? ` to ${tg.name}` : ""}` : tg?.error && /not set/.test(tg.error) ? "Bot token not set up yet" : "Not linked"}>
         {tg?.linked ? (
@@ -97,6 +99,30 @@ function Notifications() {
       </Line>
       {error && <p className="px-4 pb-2 text-[12px] text-bear">{error}</p>}
     </Section>
+  );
+}
+
+// The app on the Home Screen: one button on every phone. Chrome / Edge / Samsung (Android, desktop) open their install
+// prompt; iPhone / iPad and other browsers have no prompt, so the button shows the two steps instead.
+function HomeScreen({ onInstalled }: { onInstalled: () => void }) {
+  const state = useInstall();
+  const [steps, setSteps] = useState(false);
+  const how = state === "ios" ? "In Safari, tap Share, then Add to Home Screen" : "Open the browser menu, then Install app or Add to Home screen";
+  const tap = async () => {
+    if (state === "prompt") { if ((await install()) === "installed") onInstalled(); }
+    else setSteps((s) => !s);
+  };
+  return (
+    <Line label="Home Screen app" hint={state === "installed" ? "Opened from the Home Screen" : steps ? how : "Opens like an app and gets notifications"}>
+      {state === "installed" ? (
+        <span className="text-[12px] text-bull">Installed</span>
+      ) : (
+        <button type="button" onClick={tap} aria-expanded={state === "prompt" ? undefined : steps}
+          className="h-7 rounded-sm bg-cta-fill px-2.5 text-[12px] text-[var(--on-accent)] transition-colors hover:bg-cta-fill/90">
+          Add to Home Screen
+        </button>
+      )}
+    </Line>
   );
 }
 
