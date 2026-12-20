@@ -1,9 +1,10 @@
-// 44px single-row top bar: symbol, HTF/MTF/LTF switcher, day/week R-loss meter, Kite status, rupee P&L toggle, theme.
+// 44px single-row top bar: symbol, HTF/MTF/LTF switcher, day/week R-loss meter, alert bell, Kite status, rupee P&L toggle, theme.
 import { Eye, EyeOff, ListFilter, Moon, PanelRight, PlugZap, Sun, Unplug } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useShowMoney } from "../format";
 import { useTheme } from "../theme";
+import AlertBell from "../notify/AlertBell";
 import { TIMEFRAMES, useDesk } from "./desk";
 
 const ICON = { size: 15, strokeWidth: 1.5 } as const;
@@ -53,20 +54,27 @@ export default function TopBar({ onToggleLeft, onToggleRight, leftOpen, rightOpe
       <div className="ml-auto flex items-center gap-4">
         {gate && <LossMeters day={gate.status.day_r} dayLimit={gate.status.daily_limit_r} week={gate.status.week_r} weekLimit={gate.status.weekly_limit_r} />}
 
+        <AlertBell />
+
         {offline ? (
           <span className="flex items-center gap-1.5 rounded-sm bg-bear-tint px-2 py-1 text-[12px] text-bear">Backend offline</span>
         ) : (
           <Tooltip>
             <TooltipTrigger asChild>
-              <span className={cn("flex h-7 items-center gap-1.5 rounded-sm border px-2 text-[12px]",
-                kiteLive ? "border-transparent bg-bull-tint text-bull" : "border-hairline text-fg-2")}>
-                {kiteLive ? <PlugZap {...ICON} /> : <Unplug {...ICON} />}
-                <span className="hidden min-[1100px]:inline">{kiteLive ? "Kite live" : "Kite not connected"}</span>
-              </span>
+              {kiteLive ? (
+                <span className="flex h-7 items-center gap-1.5 rounded-sm border border-transparent bg-bull-tint px-2 text-[12px] text-bull">
+                  <PlugZap {...ICON} /><span className="hidden min-[1100px]:inline">Kite live</span>
+                </span>
+              ) : (
+                <a href={health?.broker_connected === false ? "/api/kite/login" : undefined}
+                  className="flex h-7 items-center gap-1.5 rounded-sm border border-hairline px-2 text-[12px] text-fg-2 transition-colors hover:text-fg">
+                  <Unplug {...ICON} /><span className="hidden min-[1100px]:inline">Kite not connected</span>
+                </a>
+              )}
             </TooltipTrigger>
             <TooltipContent side="bottom">
               {kiteLive ? "Reading orders, positions and fills from Kite. Trades are placed by you on Kite."
-                : `Kite login not wired yet, so no orders or positions are read. Prices: ${health?.data_provider ?? "…"}. The app never places orders.`}
+                : "No Kite login today, so no orders or positions are read. Tap to log in on Zerodha (once a day). The app never places orders."}
             </TooltipContent>
           </Tooltip>
         )}
