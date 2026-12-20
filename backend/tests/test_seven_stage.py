@@ -104,3 +104,12 @@ def test_api():
     b = c.post("/api/analysis/seven-stage/backtest", json={"interval": "1d", "symbols": ["SBIN", "TCS"], "bars": 300}).json()
     assert b["stats"]["target"] == 50 and len(b["rules_version"]) == 8
     assert c.get("/api/risk/model-status").json()["risk_pct_now"] == 0.5
+
+
+def test_waiting_pullback_is_a_ready_limit_plan():
+    s = _run(rest=[(1520, 1528, 1512, 1515)]).setups[0]  # leg done, price not back in the zone yet
+    assert s.first_failed == "entry" and s.entry is None and s.ote_state == "waiting"
+    assert s.limit_entry == 1486.55 and s.zone[0] < s.limit_entry < s.zone[1] and s.stop < s.limit_entry
+    assert s.plan_ready
+    assert not _run(rest=[(1520, 1528, 1512, 1515)], min_rr=10).setups[0].plan_ready  # R:R too small: no order
+    assert not _run().setups[0].plan_ready  # already filled: not a pending limit order
