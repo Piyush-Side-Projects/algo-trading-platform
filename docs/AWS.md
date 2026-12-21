@@ -65,6 +65,7 @@ GitHub repo > **Settings** > **Secrets and variables** > **Actions** > **New rep
 | `AWS_SECRET_ACCESS_KEY` | the secret access key from step 2 | yes |
 | `KITE_API_KEY`, `KITE_API_SECRET` | from your Kite Connect app (see Kite below) | when you want Kite |
 | `TELEGRAM_BOT_TOKEN` | from @BotFather (see Telegram below) | when you want Telegram |
+| `UPSTOX_ACCESS_TOKEN` | Upstox Analytics Token: account.upstox.com/developer/apps > Analytics tab > Generate (valid 1 year) | for 4H candles and live prices |
 | `BUDGET_EMAIL` | email for the $2 budget alarm | no: defaults to the first of `ACCESS_ALLOWED_EMAILS` |
 
 The Cloudflare secrets already there (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `ACCESS_ALLOWED_EMAILS`) are
@@ -74,7 +75,7 @@ reused to find the Access app's audience tag and to point the UI's `/api` at the
 GitHub > **Actions** > **Deploy backend to AWS** > **Run workflow** (`main`). After that it runs by itself on every
 merge to `main` that touches `backend/` or `infra/`. Each run:
 1. creates the Terraform state bucket `algo-trading-tfstate-<account id>` if it doesn't exist (private, versioned);
-2. copies the Kite and Telegram secrets into SSM Parameter Store (only the ones you set; GitHub never prints them);
+2. copies the Kite, Telegram and Upstox secrets into SSM Parameter Store (only the ones you set; GitHub never prints them);
 3. builds the Lambda package and runs `terraform apply` (DynamoDB table, candles bucket, 4 Lambdas, schedules, IAM
    roles, log groups, budget alarm, and the GitHub deploy role for step 5);
 4. fails if the API answers without a Cloudflare login, then points the UI's `/api` at the Lambda.
@@ -146,8 +147,8 @@ new alerts go to Telegram and to every phone / iPad / desktop that allowed notif
   turnover. The first load builds about 300 sessions of daily history from the archived daily files (works from AWS).
   They aren't split-adjusted, so a stock's series starts after its last >35% overnight gap (split / bonus).
 - **NSE index close files** (`ind_close_all_DDMMYYYY.csv`): Nifty 50 daily bars for the Report benchmark.
-- **Upstox historical candles** (`api.upstox.com/v3/historical-candle`, no login needed; an Analytics Token in
-  `UPSTOX_TOKEN` is sent if set): 1h bars for 4H (about 8 months on first load, then the last few days) and
+- **Upstox historical candles and live prices** (`api.upstox.com/v3`): needs the Upstox Analytics Token (read-only,
+  valid a year) as GitHub secret `UPSTOX_ACCESS_TOKEN`; without it Upstox answers AWS with 403. Used for 1h bars for 4H (about 8 months on first load, then the last few days) and
   split-adjusted daily history for backfills and splits. Hourly comes one quarter per request; calls are spaced under
   Upstox's limits (500 a minute, 2,000 per 30 minutes). After 8 failures in a row the job stops asking for that run;
   series then carry `status: stale | missing` and calls say "Daily-only". Yahoo was dropped: it answers AWS with 429.

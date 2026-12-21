@@ -1,11 +1,12 @@
 // Shared state for the cockpit: symbol and timeframe, the chart's analysis, scanner rows, gate status, Kite account,
 // position calls and the new-trade check-ins.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, type AnalysisBody } from "../api";
+import { api, type AnalysisBody, type LiveQuote } from "../api";
 import type { AnalysisParamSpecs, AnalysisResult, CheckIn, Funds, GateRisk, GuardStatus, Health, KiteSnapshot, ModelStatus,
   PositionCall, Quote, TiltInfo } from "../types";
 import { defaults } from "./layers";
 import { fromStored, scan, withDetail, type ScanRow } from "./scanner";
+import { useMarketStatus } from "./market";
 
 // Chart timeframes for the open stock (the scanner always reads 1D): Weekly for structure, Daily for the setup,
 // 4H for the entry.
@@ -17,6 +18,7 @@ export const TIMEFRAMES = [
 const SCAN_INTERVAL = "1d";
 const BARS: Record<string, number> = { "1w": 200, "1d": 250, "4h": 300 };
 const SYNC_MS = 60_000; // read new Kite fills once a minute while connected
+const LIVE_MS = 15_000; // live prices refresh while the market is open and the app is on screen
 
 type Groups = Omit<AnalysisBody, "symbol" | "interval" | "bars" | "htf">;
 function defaultBody(s: AnalysisParamSpecs): Groups {
@@ -35,6 +37,7 @@ interface Desk {
   analysisError: string;
   analysisLoading: boolean;
   scanner: ScanRow[];
+  live: Record<string, LiveQuote>; // live last prices by symbol (open positions, the open stock, Radar and Opportunity)
   selectedRow: ScanRow | undefined; // the open stock's scan row; for a stock outside the scan, built from its own Daily analysis
   scanning: boolean; // the scan (stored or local) is still loading
   scanError: string; // the stored scan could not be read; no fallback rows are shown
@@ -191,10 +194,37 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       .catch(() => live && setExtra(null));
     return () => { live = false; };
   }, [symbol, body, inScan]);
-  const selectedRow = scanner.find((r) => r.symbol === symbol) ?? (extra?.symbol === symbol ? extra : undefined);
+  const selectedBase = scanner.find((r) => r.symbol === symbol) ?? (extra?.symbol === symbol ? extra : undefined);
+
+  // Live prices: while the market is open and the tab is visible, the last price of what's on screen refreshes every
+  // 15 seconds. Candles and calls still come from the evening scan; only LTP and change move.
+  const market = useMarketStatus();
+  const [live, setLive] = useState<Record<string, LiveQuote>>({});
+  const watched = useMemo(() => [...new Set([symbol, ...calls.map((c) => c.symbol),
+    ...scanner.filter((r) => r.list !== "universe").map((r) => r.symbol)].filter(Boolean))].sort().join(","), [symbol, calls, scanner]);
+  useEffect(() => {
+    if (market.phase !== "open" || !watched || offline) return;
+    let stop = false;
+    const tick = () => {
+      if (document.visibilityState !== "visible") return;
+      api.quotes(watched.split(",")).then((r) => {
+        if (!stop) setLive((m) => ({ ...m, ...Object.fromEntries(r.quotes.map((q) => [q.symbol, q])) }));
+      }).catch(() => {});
+    };
+    tick();
+    const t = window.setInterval(tick, LIVE_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => { stop = true; window.clearInterval(t); document.removeEventListener("visibilitychange", tick); };
+  }, [market.phase, watched, offline]);
+  const withLive = useCallback((r: ScanRow): ScanRow => {
+    const q = live[r.symbol];
+    return q ? { ...r, ltp: q.ltp, changePct: q.change_pct ?? r.changePct } : r;
+  }, [live]);
+  const liveScanner = useMemo(() => scanner.map(withLive), [scanner, withLive]);
+  const selectedRow = selectedBase && withLive(selectedBase);
 
   const value: Desk = {
-    health, offline, quotes, symbol, setSymbol, interval, setInterval, analysis, analysisError, analysisLoading, scanner, selectedRow,
+    health, offline, quotes, symbol, setSymbol, interval, setInterval, analysis, analysisError, analysisLoading, scanner: liveScanner, live, selectedRow,
     scanning: scanning || (stored === null && !scanError && !offline), scanError, retryScan,
     gate, tilt, guard, funds, model, kite, calls, checkIns, answerCheckIn, refreshAccount,
   };

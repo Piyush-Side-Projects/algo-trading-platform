@@ -9,6 +9,7 @@ name: Deploy backend to AWS
 #   AWS_ROLE_ARN                                the github_deploy_role_arn output (OIDC, no stored keys; preferred)
 #   KITE_API_KEY, KITE_API_SECRET               optional: copied to SSM /algo-trading/kite/* on every run
 #   TELEGRAM_BOT_TOKEN                          optional: copied to SSM /algo-trading/telegram/bot_token
+#   UPSTOX_ACCESS_TOKEN                         Upstox Analytics Token (prices, 4H); copied to SSM /algo-trading/upstox/access_token
 #   BUDGET_EMAIL                                optional: budget alarm email (default: first of ACCESS_ALLOWED_EMAILS)
 # Optional repository variable UNIVERSE_INDEX: nifty500 (default, chosen by Piyush 2026-12-20) or nifty200.
 # Reused from the UI deploy: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, ACCESS_ALLOWED_EMAILS.
@@ -117,11 +118,12 @@ jobs:
           aws s3api put-bucket-encryption --bucket "$bucket" --server-side-encryption-configuration \
             '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
 
-      - name: Copy Kite and Telegram secrets into SSM
+      - name: Copy Kite, Telegram and Upstox secrets into SSM
         env:
           KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
           KITE_API_SECRET: ${{ secrets.KITE_API_SECRET }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
         run: |
           put() {  # name, value; only when the GitHub secret is set and the value changed
             [ -n "$2" ] || { echo "$1: no GitHub secret, left as is"; return 0; }
@@ -133,6 +135,7 @@ jobs:
           put kite/api_key "$KITE_API_KEY"
           put kite/api_secret "$KITE_API_SECRET"
           put telegram/bot_token "$TELEGRAM_BOT_TOKEN"
+          put upstox/access_token "$UPSTOX_ACCESS_TOKEN"
 
       - name: Look up the Access app audience
         id: aud

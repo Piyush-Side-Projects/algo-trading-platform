@@ -45,7 +45,8 @@ function layersFor(on: Set<Overlay>): Layers {
 const trendTone = (t: Trend | null | undefined) => (t === "bullish" ? "text-bull" : t === "bearish" ? "text-bear" : "text-fg-2");
 
 export default function ChartWorkspace() {
-  const { analysis, analysisError, analysisLoading, symbol, interval, setInterval, offline, scanning } = useDesk();
+  const { analysis, analysisError, analysisLoading, symbol, interval, setInterval, offline, scanning, live } = useDesk();
+  const q = live[symbol];
   const [theme] = useTheme();
   const [on, setOn] = useState<Set<Overlay>>(() => new Set(DEFAULT_ON));
   const [hover, setHover] = useState<number | null>(null);
@@ -74,6 +75,13 @@ export default function ChartWorkspace() {
               <div key={k} className="flex gap-1"><dt className="text-fg-3 uppercase">{k[0]}</dt><dd className="text-fg">{fmt(c[k])}</dd></div>
             ))}
             {chg !== null && <dd className={chg >= 0 ? "text-bull" : "text-bear"}>{chg >= 0 ? "+" : ""}{chg.toFixed(2)}%</dd>}
+            {q && (
+              <div className="flex gap-1" title="Live price, refreshed every 15 seconds while the market is open">
+                <dt className="text-fg-3">LTP</dt>
+                <dd className="text-fg">{fmt(q.ltp)}</dd>
+                {q.change_pct !== null && <dd className={q.change_pct >= 0 ? "text-bull" : "text-bear"}>{q.change_pct >= 0 ? "+" : ""}{q.change_pct.toFixed(2)}%</dd>}
+              </div>
+            )}
           </dl>
         ) : <span className="text-[12px] text-fg-3">{offline || analysisLoading ? "" : analysisError}</span>}
         {data && (
