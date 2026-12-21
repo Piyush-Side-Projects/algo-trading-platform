@@ -25,6 +25,7 @@ from typing import Callable, Literal
 from pydantic import BaseModel
 
 from app.core.models import Candle
+from app.report.edge import Edge, build_edge
 from app.risk.psychology import TradeRecord
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -83,6 +84,7 @@ class Report(BaseModel):
     curve: list[CurvePoint] = []
     sectors: list[SectorSlice] = []
     scorecard: Scorecard = Scorecard()
+    edge: Edge = Edge()
     notes: list[str] = []
 
 
@@ -203,8 +205,9 @@ def sectors(positions: list[tuple[str, float]], sector_of: Callable[[str], str |
 
 def build_report(*, records: list[TradeRecord], capital: float, app_value: float, app_unrealised: float,
                  app_positions: list[tuple[str, float]], kite: dict | None, history: Callable[[str], list[Candle]],
-                 calls: list[dict], sector_of: Callable[[str], str | None]) -> Report:
-    """`kite` = {"holdings": [Holding], "cash": float} when Kite is connected, else None."""
+                 calls: list[dict], sector_of: Callable[[str], str | None], risk: dict | None = None) -> Report:
+    """`kite` = {"holdings": [Holding], "cash": float} when Kite is connected, else None. `risk` = the inputs of
+    app/report/edge.build_edge other than records / curve / drawdown (risk per trade now, loss limits used, ...)."""
     notes: list[str] = []
 
     def closes(sym: str) -> dict[date, float]:
@@ -246,4 +249,6 @@ def build_report(*, records: list[TradeRecord], capital: float, app_value: float
             m.alpha_pct = round(m.portfolio_return_pct - m.nifty_return_pct, 2)
         points = [CurvePoint(date=d.isoformat(), portfolio=round(v / first_v * 100, 2) if first_v > 0 else 100.0,
                              nifty=round(nifty[d] / n0 * 100, 2) if n0 and d in nifty else None) for d, v in curve]
-    return Report(metrics=m, curve=points, sectors=sectors(held, sector_of), scorecard=scorecard(calls, history), notes=notes)
+    edge = build_edge(records=records, curve=curve, max_drawdown_pct=m.max_drawdown_pct, **risk) if risk else Edge()
+    return Report(metrics=m, curve=points, sectors=sectors(held, sector_of), scorecard=scorecard(calls, history), edge=edge,
+                  notes=notes)

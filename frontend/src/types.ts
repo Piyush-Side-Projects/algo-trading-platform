@@ -329,4 +329,14 @@ export interface CurvePoint { date: string; portfolio: number; nifty: number | n
 export interface SectorSlice { sector: string; value: number; pct: number; symbols: string[] }
 export interface CallOutcome { symbol: string; as_of: string; entry: number | null; stop: number | null; target: number | null; outcome: "hit" | "miss" | "open"; closed_on: string | null }
 export interface Scorecard { total: number; hits: number; misses: number; open: number; hit_rate_pct: number | null; miss_rate_pct: number | null; calls: CallOutcome[] }
-export interface Report { metrics: ReportMetrics; curve: CurvePoint[]; sectors: SectorSlice[]; scorecard: Scorecard; notes: string[] }
+export interface TradeAudit {
+  trades: number; target: number; wins: number; losses: number; win_rate_pct: number | null; avg_win_r: number | null; avg_loss_r: number | null;
+  expectancy_r: number | null; breakeven_win_rate_pct: number | null; early_exits: number; moved_stops: number;
+}
+export interface Runway {
+  risk_pct: number; losses_left_today: number; losses_left_week: number; daily_limit_r: number; weekly_limit_r: number; pause_after_losses: number; streak_shown: number;
+  streak_fall_pct: number; plan_streak: number | null; plan_streak_fall_pct: number | null;
+}
+export interface Recovery { current_drawdown_pct: number | null; recovery_needed_pct: number | null; max_drawdown_pct: number | null; max_recovery_pct: number | null }
+export interface Edge { audit: TradeAudit; runway: Runway | null; recovery: Recovery; r_curve: { date: string; r: number }[]; drawdown: { date: string; dd: number }[] }
+export interface Report { metrics: ReportMetrics; curve: CurvePoint[]; sectors: SectorSlice[]; scorecard: Scorecard; edge?: Edge; notes: string[] }

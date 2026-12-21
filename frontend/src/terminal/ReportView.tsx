@@ -1,8 +1,9 @@
 // Report: portfolio value and P&L, CAGR / alpha / drawdown against the Nifty 50, the equity curve against the index
-// (both rebased to 100), allocation by sector and the call scorecard. How each number is worked out: backend
+// (both rebased to 100), allocation by sector, the R curve and drawdown, the trade audit, recovery and loss-streak
+// runway (backend app/report/edge.py), and the call scorecard. How each number is worked out: backend
 // app/report/report.py. Amounts follow the hide-amounts switch.
 import { useEffect, useRef, useState } from "react";
-import { ColorType, CrosshairMode, LineSeries, createChart, type IChartApi, type Time } from "lightweight-charts";
+import { BaselineSeries, ColorType, CrosshairMode, LineSeries, createChart, type IChartApi, type Time } from "lightweight-charts";
 import { CircleCheck, CircleDashed, CircleX } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import DataTable, { columnHelper } from "@/components/DataTable";
@@ -11,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { mask, money, useShowMoney } from "../format";
 import { useTheme } from "../theme";
-import type { CallOutcome, CurvePoint, Report } from "../types";
+import type { CallOutcome, CurvePoint, Edge, Report } from "../types";
 import { useDesk } from "./desk";
 
 const EMPTY_RS = "00,00,000.00";
@@ -68,6 +69,8 @@ export default function ReportView() {
           {r && r.sectors.length ? <Sectors r={r} rs={rs} /> : <Empty h={260}>No open positions</Empty>}
         </Panel>
       </div>
+
+      <EdgeSection e={r?.edge} />
 
       <Panel title="Call scorecard">
         <Scorecard r={r} />
@@ -227,6 +230,154 @@ function Rate({ label, v, tone }: { label: string; v: number | null | undefined;
       <div className="text-[12px] text-fg-2">{label}</div>
       {v == null ? <div className="mt-1 text-[13px] leading-7 text-fg-3">No data yet</div>
         : <div className={cn("num mt-1 text-[20px] leading-7", tone)}>{v.toFixed(1)}%</div>}
+    </div>
+  );
+}
+
+// ---- Expectancy, drawdown, audit and runway ----
+const pct1 = (n: number, signed = true) => `${signed ? (n > 0 ? "+" : n < 0 ? "−" : "") : ""}${Math.abs(n).toFixed(1)}%`;
+const rv = (n: number, signed = false) => `${signed ? (n > 0 ? "+" : n < 0 ? "−" : "") : ""}${Math.abs(n).toFixed(2)}R`;
+
+function EdgeSection({ e }: { e: Edge | undefined }) {
+  return (
+    <>
+      <div className="mb-4 grid gap-4 min-[1180px]:grid-cols-2">
+        <Panel title="Cumulative R">
+          {e && e.r_curve.length >= 2 ? <ZeroChart points={e.r_curve.map((x) => ({ date: x.date, v: x.r }))} unit="R" label="Cumulative R" />
+            : <Empty h={200}>No closed trades yet</Empty>}
+        </Panel>
+        <Panel title="Drawdown">
+          {e && e.drawdown.length >= 2 ? <ZeroChart points={e.drawdown.map((x) => ({ date: x.date, v: x.dd }))} unit="%" label="Drawdown from peak" />
+            : <Empty h={200}>No data yet</Empty>}
+        </Panel>
+      </div>
+      <div className="mb-4 grid gap-4 min-[700px]:grid-cols-2 min-[1440px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(0,2fr)]">
+        <div className="min-w-0 min-[700px]:max-[1439px]:col-span-2"><Panel title={`Last ${e?.audit.target ?? 50} trades`}><Audit e={e} /></Panel></div>
+        <Panel title="Recovery"><RecoveryList e={e} /></Panel>
+        <Panel title="Loss-streak runway"><RunwayList e={e} /></Panel>
+      </div>
+    </>
+  );
+}
+
+function Audit({ e }: { e: Edge | undefined }) {
+  const a = e?.audit;
+  const has = !!a && a.trades > 0;
+  const neg = has && a!.expectancy_r != null && a!.expectancy_r < 0;
+  const fig = (label: string, v: string | null, tone?: string) => (
+    <div className="border-hairline px-4 py-3 max-[699px]:[&:nth-child(-n+2)]:border-b max-[699px]:[&:nth-child(odd)]:border-r min-[700px]:[&:not(:last-child)]:border-r">
+      <div className="text-[12px] text-fg-2">{label}</div>
+      {v == null ? <div className="mt-1 text-[13px] leading-7 text-fg-3">No data yet</div>
+        : <div className={cn("num mt-1 text-[20px] leading-7", tone ?? "text-fg")}>{v}</div>}
+    </div>
+  );
+  return (
+    <div>
+      <div className="grid grid-cols-2 border-b border-hairline min-[700px]:grid-cols-4">
+        {fig("Win rate", has && a!.win_rate_pct != null ? `${a!.win_rate_pct.toFixed(1)}%` : null)}
+        {fig("Average win", has && a!.avg_win_r != null ? rv(a!.avg_win_r, true) : null, "text-bull")}
+        {fig("Average loss", has && a!.avg_loss_r != null ? rv(-a!.avg_loss_r, true) : null, "text-bear")}
+        {fig("Expectancy per trade", has && a!.expectancy_r != null ? rv(a!.expectancy_r, true) : null,
+          !has || a!.expectancy_r == null || a!.expectancy_r === 0 ? undefined : a!.expectancy_r > 0 ? "text-bull" : "text-bear")}
+      </div>
+      <dl className="flex flex-col gap-1.5 px-4 py-3 text-[12px]">
+        <KV k="Trades in sample" v={a ? `${a.trades} of ${a.target}` : "0"} note={a && a.trades > 0 && a.trades < a.target ? "too few to judge" : undefined} />
+        <KV k="Break-even win rate" v={has && a!.breakeven_win_rate_pct != null ? `${a!.breakeven_win_rate_pct.toFixed(1)}%` : "–"}
+          note={has && a!.avg_win_r != null && a!.avg_loss_r != null ? `at ${a!.avg_win_r.toFixed(2)} : ${a!.avg_loss_r.toFixed(2)}` : undefined} />
+        <KV k="Wins / losses" v={has ? `${a!.wins} / ${a!.losses}` : "–"} />
+      </dl>
+      {neg && (
+        <div className="mx-4 mb-3 rounded-sm bg-warn-tint px-2.5 py-2 text-[12px] leading-snug text-warn" role="status">
+          Expectancy is negative. Check exits and stops before the entry: {a!.early_exits} early {a!.early_exits === 1 ? "exit" : "exits"}, {a!.moved_stops} moved {a!.moved_stops === 1 ? "stop" : "stops"} in these trades.
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RecoveryList({ e }: { e: Edge | undefined }) {
+  const r = e?.recovery;
+  return (
+    <dl className="flex flex-col gap-1.5 px-4 py-3 text-[12px]">
+      <KV k="Drawdown now" v={r?.current_drawdown_pct != null ? pct1(r.current_drawdown_pct) : "–"} tone={r?.current_drawdown_pct ? "text-bear" : undefined} />
+      <KV k="Gain to get back" v={r?.recovery_needed_pct != null ? pct1(r.recovery_needed_pct) : "–"} strong />
+      <div className="my-1 border-t border-hairline" />
+      <KV k="Worst drawdown" v={r?.max_drawdown_pct != null ? pct1(r.max_drawdown_pct) : "–"} tone={r?.max_drawdown_pct ? "text-bear" : undefined} />
+      <KV k="Gain it needed" v={r?.max_recovery_pct != null ? pct1(r.max_recovery_pct) : "–"} />
+    </dl>
+  );
+}
+
+function RunwayList({ e }: { e: Edge | undefined }) {
+  const w = e?.runway;
+  if (!w) return <Empty h={140}>No data yet</Empty>;
+  return (
+    <dl className="flex flex-col gap-1.5 px-4 py-3 text-[12px]">
+      <KV k="Risk per trade" v={`${w.risk_pct.toFixed(2)}%`} strong />
+      <KV k="Losses left today" v={String(w.losses_left_today)} note={`${w.daily_limit_r.toFixed(0)}R limit`} tone={w.losses_left_today === 0 ? "text-bear" : undefined} />
+      <KV k="Losses left this week" v={String(w.losses_left_week)} note={`${w.weekly_limit_r.toFixed(0)}R limit`} tone={w.losses_left_week === 0 ? "text-bear" : undefined} />
+      {w.pause_after_losses > 0 && <KV k="Step away after" v={`${w.pause_after_losses} losses`} note="in a row" />}
+      <div className="my-1 border-t border-hairline" />
+      <KV k={`${w.streak_shown} losses in a row`} v={pct1(-w.streak_fall_pct)} tone="text-bear" />
+      <KV k="Likely worst streak, 100 trades" v={w.plan_streak != null ? `${w.plan_streak} losses` : "–"}
+        note={w.plan_streak_fall_pct != null ? pct1(-w.plan_streak_fall_pct) : "needs 10 trades"} />
+    </dl>
+  );
+}
+
+function KV({ k, v, note, tone, strong }: { k: string; v: string; note?: string; tone?: string; strong?: boolean }) {
+  return (
+    <div className="flex items-baseline gap-2">
+      <dt className="text-fg-2">{k}</dt>
+      <dd className="ml-auto flex items-baseline gap-2">
+        {note && <span className="num text-[11px] text-fg-3">{note}</span>}
+        <span className={cn("num text-fg", strong && "font-semibold", tone)}>{v}</span>
+      </dd>
+    </div>
+  );
+}
+
+// A line around zero: above in the bull colour, below in the bear colour (cumulative R; drawdown sits at or below 0).
+function ZeroChart({ points, unit, label }: { points: { date: string; v: number }[]; unit: "R" | "%"; label: string }) {
+  const [theme] = useTheme();
+  const box = useRef<HTMLDivElement>(null);
+  const last = points[points.length - 1];
+  const [hover, setHover] = useState<{ v: number; date: string } | null>(null);
+  useEffect(() => {
+    const k = chartColors();
+    const tint = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    const c: IChartApi = createChart(box.current!, {
+      autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: k.muted, fontFamily: k.font, fontSize: 11, attributionLogo: true },
+      grid: { vertLines: { visible: false }, horzLines: { color: k.grid } },
+      rightPriceScale: { borderColor: k.border }, timeScale: { borderColor: k.border },
+      crosshair: { mode: CrosshairMode.Magnet }, handleScroll: false, handleScale: false,
+      localization: { priceFormatter: (p: number) => `${p.toFixed(unit === "R" ? 1 : 0)}${unit}` },
+    });
+    const s = c.addSeries(BaselineSeries, {
+      baseValue: { type: "price", price: 0 }, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4,
+      topLineColor: k.bull, topFillColor1: tint("--bull-tint"), topFillColor2: tint("--bull-tint"),
+      bottomLineColor: k.bear, bottomFillColor1: tint("--bear-tint"), bottomFillColor2: tint("--bear-tint"),
+    });
+    s.setData(points.map((x) => ({ time: x.date as Time, value: x.v })));
+    c.timeScale().fitContent();
+    const byDate = new Map(points.map((x) => [x.date, x]));
+    c.subscribeCrosshairMove((ev) => {
+      const pt = ev.time ? byDate.get(String(ev.time)) : undefined;
+      setHover(pt ? { v: pt.v, date: pt.date } : null);
+    });
+    return () => c.remove();
+  }, [points, theme, unit]);
+  const shown = hover ?? last;
+  const text = unit === "R" ? rv(shown.v, true) : pct1(shown.v);
+  return (
+    <div className="p-3">
+      <div className="mb-2 flex items-center gap-2 text-[12px]">
+        <span className="text-fg-2">{label}</span>
+        <span className={cn("num", shown.v > 0 ? "text-bull" : shown.v < 0 ? "text-bear" : "text-fg")}>{text}</span>
+        <span className="num ml-auto text-[11px] text-fg-3">{new Date(shown.date).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "2-digit" })}</span>
+      </div>
+      <div ref={box} className="h-[180px]" role="img" aria-label={`${label} ${text}`} />
     </div>
   );
 }
