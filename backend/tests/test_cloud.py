@@ -596,3 +596,34 @@ def test_results_calendar_outage_raises_no_data_alert():
     out = EveningJob(store, MemoryCandleStore(), today=feeds.today(), sources=src).run()
     assert out["sources"]["results_calendar"].startswith("not checked")
     assert not any(a["kind"] == "data" for a in store.alerts())  # the badge says "Results date not checked" instead
+
+
+def test_quotes_route_maps_symbols_through_isin(monkeypatch):
+    from app.api import cloud_routes
+
+    client, _ = make_app(require=False)
+    STORE.save_instrument("INE002A01018", symbol="RELIANCE")
+    cloud_routes._quotes.clear()
+    seen = []
+
+    def fake_ltp(keys):
+        seen.append(keys)
+        return {"NSE_EQ|INE002A01018": {"ltp": 1250.5, "prev_close": 1250.0}}
+    monkeypatch.setattr(upstox, "ltp", fake_ltp)
+    got = client.get("/api/quotes", params={"symbols": "reliance,NOPE"}).json()["quotes"]
+    assert got == [{"symbol": "RELIANCE", "ltp": 1250.5, "change_pct": 0.04}] and seen == [["NSE_EQ|INE002A01018"]]
+    client.get("/api/quotes", params={"symbols": "RELIANCE"})
+    assert len(seen) == 1  # served from the 10-second cache
+
+    def down(keys):
+        raise upstox.UpstoxError("HTTP Error 401: Invalid token")
+    monkeypatch.setattr(upstox, "ltp", down)
+    cloud_routes._quotes.clear()
+    assert client.get("/api/quotes", params={"symbols": "RELIANCE"}).status_code == 503
+
+
+def test_upstox_ltp_parses_quotes(monkeypatch):
+    monkeypatch.setattr(upstox, "MIN_GAP_S", 0)
+    monkeypatch.setattr(upstox, "_get", lambda url, timeout: {"status": "success", "data": {
+        "NSE_EQ:RELIANCE": {"last_price": 1250.5, "instrument_token": "NSE_EQ|INE002A01018", "ltq": 1, "volume": 9, "cp": 1240.0}}})
+    assert upstox.ltp(["NSE_EQ|INE002A01018"]) == {"NSE_EQ|INE002A01018": {"ltp": 1250.5, "prev_close": 1240.0}}

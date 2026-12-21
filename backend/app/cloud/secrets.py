@@ -3,7 +3,8 @@
 Parameters live under ALGO_SSM_PREFIX (Terraform sets "/algo-trading/"), e.g.
   /algo-trading/kite/api_key       Kite Connect app API key
   /algo-trading/kite/api_secret    Kite Connect app API secret
-  /algo-trading/telegram/bot_token (next PR)
+  /algo-trading/telegram/bot_token Telegram bot token
+  /algo-trading/upstox/access_token Upstox Analytics Token (prices and 4H candles)
 For local runs, an environment variable with the path upper-cased and "/" -> "_" wins, e.g. ALGO_KITE_API_KEY.
 """
 from __future__ import annotations

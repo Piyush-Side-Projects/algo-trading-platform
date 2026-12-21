@@ -2,8 +2,11 @@
 backfills. It replaces Yahoo, which answers 429 to AWS servers.
 
 - GET https://api.upstox.com/v3/historical-candle/{instrument_key}/{unit}/{interval}/{to_date}/{from_date}
-  The instrument key is "NSE_EQ|<ISIN>" for stocks and "NSE_INDEX|Nifty 50" for the index. Upstox serves these
-  candles without a login; an Analytics Token in UPSTOX_TOKEN is sent as a Bearer header when set.
+  The instrument key is "NSE_EQ|<ISIN>" for stocks and "NSE_INDEX|Nifty 50" for the index.
+- Auth: the Upstox Analytics Token (read-only, valid one year, made at account.upstox.com/developer/apps#analytics).
+  GitHub secret UPSTOX_ACCESS_TOKEN -> SSM /algo-trading/upstox/access_token (deploy workflow) -> Bearer header.
+  Without it Upstox answers AWS with 403.
+- Live prices: GET /v3/market-quote/ltp?instrument_key=... (up to 500 keys a call) for the app's price refresh.
 - Hourly bars go back to January 2022 and come at most one quarter per request, so longer ranges are split.
 - Prices are adjusted for splits and bonuses (Upstox re-adjusts history after corporate actions).
 - NSE hourly bars start at 9:15 IST, so four make the 9:15-13:15 block and three the 13:15-15:30 block.
@@ -13,7 +16,6 @@ backfills. It replaces Yahoo, which answers 429 to AWS servers.
 from __future__ import annotations
 
 import json
-import os
 import threading
 import time
 import urllib.error
@@ -21,9 +23,12 @@ import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
 
+from app.cloud.secrets import secret
 from app.core.models import Candle
 
-BASE = "https://api.upstox.com/v3/historical-candle/"
+API = "https://api.upstox.com/v3/"
+BASE = API + "historical-candle/"
+TOKEN_SECRET = "upstox/access_token"
 UNITS = {"1h": ("hours", 1), "1d": ("days", 1)}
 CHUNK_DAYS = {"1h": 88, "1d": 3600}  # one quarter for hours, a decade for days
 HOURLY_FROM = date(2022, 1, 1)
@@ -70,7 +75,7 @@ def _get(url: str, timeout: float) -> dict:
             time.sleep(wait)
         _last[0] = time.monotonic()
     headers = {"Accept": "application/json"}
-    if tok := os.environ.get("UPSTOX_TOKEN"):
+    if tok := secret(TOKEN_SECRET, required=False):
         headers["Authorization"] = f"Bearer {tok}"
     req = urllib.request.Request(url, headers=headers)
     try:
@@ -82,7 +87,8 @@ def _get(url: str, timeout: float) -> dict:
             msg = (body.get("errors") or [{}])[0].get("message") or ""
         except Exception:
             msg = ""
-        raise UpstoxError(f"HTTP Error {e.code}: {msg or e.reason}") from e
+        hint = " (Upstox token missing or expired: set GitHub secret UPSTOX_ACCESS_TOKEN)" if e.code in (401, 403) else ""
+        raise UpstoxError(f"HTTP Error {e.code}: {msg or e.reason}{hint}") from e
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
         raise UpstoxError(str(e)) from e
 
@@ -120,3 +126,18 @@ def fetch(key: str, interval: str, rng: str | None = None, today: date | None = 
     else:
         start = end - timedelta(days=HOURLY_DAYS if interval == "1h" else 4 * 366)
     return fetch_range(key, interval, start, end)
+
+
+def ltp(keys: list[str], timeout: float = 10) -> dict[str, dict]:
+    """Last traded price by instrument key: {key: {"ltp", "prev_close"}}. Needs the token."""
+    out: dict[str, dict] = {}
+    for i in range(0, len(keys), 500):
+        q = urllib.parse.quote(",".join(keys[i:i + 500]), safe=",")
+        payload = _get(f"{API}market-quote/ltp?instrument_key={q}", timeout)
+        if payload.get("status") != "success":
+            raise UpstoxError(str((payload.get("errors") or [{}])[0].get("message") or payload))
+        for v in (payload.get("data") or {}).values():
+            key = v.get("instrument_token")
+            if key and v.get("last_price") is not None:
+                out[key] = {"ltp": float(v["last_price"]), "prev_close": float(v["cp"]) if v.get("cp") else None}
+    return out

@@ -55,6 +55,7 @@ export const api = {
   journal: () => req<Journal>("/journal"),
   report: () => req<Report>("/report"),
   scan: () => req<StoredScan>("/scan"),
+  quotes: (symbols: string[]) => req<{ quotes: LiveQuote[] }>(`/quotes?symbols=${encodeURIComponent(symbols.join(","))}`),
 };
 
 // The evening job's scan (AWS): every universe stock sorted into Opportunity / Radar / Universe.
@@ -63,3 +64,6 @@ export interface StoredScanRow {
   passed?: number; first_failed?: string | null; reason?: string; zone_low?: number; zone_high?: number;
 }
 export interface StoredScan { as_of: string | null; rows: StoredScanRow[] }
+
+// Live last price (Upstox), refreshed while the market is open and the app is on screen.
+export interface LiveQuote { symbol: string; ltp: number; change_pct: number | null }
