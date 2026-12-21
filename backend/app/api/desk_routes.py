@@ -199,4 +199,11 @@ def report(d: TradeDesk = Depends(deps.desk), a: BrokerAccount = Depends(deps.ac
     return build_report(records=list(g.records.values()), capital=g.capital, app_value=f.equity,
                         app_unrealised=sum(p.pnl for p in pos), app_positions=[(p.symbol, p.quantity * p.ltp) for p in pos],
                         kite=kite, history=lambda s: data.history(s, "1d", 1300), calls=store.calls(limit=300, months=12),
-                        sector_of=sector_of)
+                        sector_of=sector_of, risk=_edge_inputs(g))
+
+
+def _edge_inputs(g) -> dict:
+    p, ls, t = g.params, g.risk_status(), g.tilt()
+    return {"risk_pct": p.risk_pct * t.risk_factor, "base_risk_pct": p.risk_pct, "big_win_r": p.big_win_r, "day_r": ls.day_r,
+            "week_r": ls.week_r, "daily_limit_r": p.daily_limit_r, "weekly_limit_r": p.weekly_limit_r,
+            "pause_after_losses": p.pause_after_losses}

@@ -243,6 +243,8 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
   const t1 = order ? p.t1 : s?.final != null ? s.t1 : null;
   const fin = order ? p.target : s ? (s.final ?? s.t1) : null;
   const rrText = (t: number) => `1 : ${((t - ref!) / (ref! - stop!)).toFixed(1)}`;
+  // Win rate at which this reward : risk breaks even: risk / (risk + reward).
+  const be = (t: number) => `${Math.round((100 * (ref! - stop!)) / (t - stop!))}%`;
 
   return (
     <section className="flex flex-col gap-4 p-3" aria-label="Entry call">
@@ -271,6 +273,7 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
           {fin != null && <Row k={t1 != null ? "Final target" : "Target"} v={fmt(fin)} note={fromBuy(fin, ref!)} tone="text-bull" />}
           {t1 != null && <Row k="Risk : Reward, T1" v={rrText(t1)} />}
           {fin != null && <Row k={t1 != null ? "Risk : Reward, final" : "Risk : Reward"} v={rrText(fin)} strong />}
+          {fin != null && fin > ref! && <Row k="Break-even win rate" v={be(fin)} note={t1 != null && t1 > ref! ? `T1 ${be(t1)}` : undefined} />}
           {!order && fin != null && ltp > stop! && ltp > ref! && <Row k="Risk : Reward, buying today" v={`1 : ${((fin - ltp) / (ltp - stop!)).toFixed(1)}`} />}
           {order && <Row k="Shares" v={z ? String(z.shares) : "–"} strong />}
         </dl>
