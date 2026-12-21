@@ -5,16 +5,17 @@ The file for a trading day appears on nsearchives.nseindia.com at about 6 PM IST
 It holds every cash-market instrument that day, with its ISIN, series and turnover. Only EQ-series rows become
 candles (BE / BZ are trade-to-trade and are excluded from the universe).
 Prices are NOT adjusted for splits / bonuses, so the evening job checks each new bar for a gap that looks like a
-corporate action and refetches the stock's adjusted history from Yahoo when it sees one.
+corporate action and refetches the stock's adjusted history from Upstox when it sees one.
 
 NSE sometimes refuses requests from cloud servers (403). fetch_bhavcopy raises NseError and the job falls back to
-Yahoo's daily bar, flagging the series' source.
+Upstox's daily bar, flagging the series' source.
 """
 from __future__ import annotations
 
 import csv
 import io
 import json
+import re
 import time
 from dataclasses import dataclass
 import urllib.error
@@ -157,10 +158,63 @@ def fetch_surveillance() -> set[str]:
     return _symbols(nse_api("reportASM")) | _symbols(nse_api("reportGSM"))
 
 
-def fetch_results_calendar() -> dict[str, str]:
-    """Symbol -> next board meeting / results date (YYYY-MM-DD) from NSE's event calendar."""
+BOARD_MEETINGS_RSS = "https://nsearchives.nseindia.com/content/RSS/Board_Meetings.xml"
+_DATE_FORMATS = ("%d-%b-%Y", "%d-%B-%Y", "%d %b %Y", "%d %B %Y", "%d/%m/%Y", "%d-%m-%Y", "%b %d, %Y", "%B %d, %Y")
+_DATE_RE = re.compile(r"\b(\d{1,2}[-/ ](?:\d{1,2}|[A-Za-z]{3,9})[-/ ]\d{4}|[A-Za-z]{3,9} \d{1,2}, \d{4})\b")
+_SUFFIX = re.compile(r"\b(limited|ltd|the|india|company|co|corporation|corp)\b\.?")
+
+
+def _norm_name(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", _SUFFIX.sub(" ", name.lower())).strip()
+
+
+def _dates(text: str) -> list[date]:
+    out = []
+    for m in _DATE_RE.findall(text):
+        for f in _DATE_FORMATS:
+            try:
+                out.append(datetime.strptime(m, f).date())
+                break
+            except ValueError:
+                continue
+    return out
+
+
+def parse_board_meetings_rss(raw: bytes, names: dict[str, str], today: date) -> dict[str, str]:
+    """NSE's board meetings RSS (on nsearchives, which cloud servers can reach) -> symbol: next results date.
+    Items name the company, not the symbol, so they are matched on the company name from the index list (or a
+    symbol written in the item). Only meetings that mention results, on or after today, count."""
+    import xml.etree.ElementTree as ET
+
+    by_name = {_norm_name(n): s for s, n in names.items() if n}
     out: dict[str, str] = {}
-    payload = nse_api("event-calendar")
+    for item in ET.fromstring(raw).iter("item"):
+        title = (item.findtext("title") or "").strip()
+        text = " ".join(filter(None, [title, item.findtext("description") or ""]))
+        if "result" not in text.lower():
+            continue
+        sym = by_name.get(_norm_name(title)) or next(
+            (s for s in re.findall(r"\b[A-Z][A-Z0-9&-]{1,19}\b", text) if s in names), None)
+        when = [d for d in _dates(text) if d >= today]
+        if not sym or not when:
+            continue
+        d = min(when).isoformat()
+        if sym not in out or d < out[sym]:
+            out[sym] = d
+    return out
+
+
+def fetch_results_calendar(names: dict[str, str] | None = None) -> dict[str, str]:
+    """Symbol -> next results date (YYYY-MM-DD). NSE's event calendar API first; it refuses most cloud servers
+    (403), so the board meetings RSS on nsearchives is the fallback. names: symbol -> company name."""
+    try:
+        payload = nse_api("event-calendar")
+    except NseError:
+        if not names:
+            raise
+        return parse_board_meetings_rss(_get(BOARD_MEETINGS_RSS, timeout=20), names,
+                                        datetime.now(timezone(timedelta(hours=5, minutes=30))).date())
+    out: dict[str, str] = {}
     for r in payload if isinstance(payload, list) else []:
         sym, when, purpose = r.get("symbol"), r.get("date"), (r.get("purpose") or "") + (r.get("bm_desc") or "")
         if not (sym and when and "result" in purpose.lower()):

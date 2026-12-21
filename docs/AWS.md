@@ -10,7 +10,7 @@ Browser ─▶ algo-trading-ui.pages.dev (Cloudflare Access login)
                                                      ├─ DynamoDB: one state table (scans, calls, alerts, journal, ...)
                                                      └─ S3: candles as Parquet, one file per stock (ISIN) and interval
 EventBridge Scheduler, weekdays 6:30 PM IST ─▶ evening Lambda
-   NSE bhavcopy (daily) + Yahoo 1h (4H) ─▶ analysis + 7-stage ─▶ Universe / Radar / Opportunity, calls, alerts
+   NSE bhavcopy (daily) + Upstox 1h (4H) ─▶ analysis + 7-stage ─▶ Universe / Radar / Opportunity, calls, alerts
 ```
 
 | Piece | Where | Notes |
@@ -146,11 +146,14 @@ new alerts go to Telegram and to every phone / iPad / desktop that allowed notif
   turnover. The first load builds about 300 sessions of daily history from the archived daily files (works from AWS).
   They aren't split-adjusted, so a stock's series starts after its last >35% overnight gap (split / bonus).
 - **NSE index close files** (`ind_close_all_DDMMYYYY.csv`): Nifty 50 daily bars for the Report benchmark.
-- **Yahoo Finance** (unofficial): 1h bars for 4H, and a fallback for daily data. It answers AWS with 429 (rate limit)
-  much of the time; after 8 failures in a row the job stops asking for that run. Series then carry
-  `status: stale | missing` and calls say "Daily-only".
+- **Upstox historical candles** (`api.upstox.com/v3/historical-candle`, no login needed; an Analytics Token in
+  `UPSTOX_TOKEN` is sent if set): 1h bars for 4H (about 8 months on first load, then the last few days) and
+  split-adjusted daily history for backfills and splits. Hourly comes one quarter per request; calls are spaced under
+  Upstox's limits (500 a minute, 2,000 per 30 minutes). After 8 failures in a row the job stops asking for that run;
+  series then carry `status: stale | missing` and calls say "Daily-only". Yahoo was dropped: it answers AWS with 429.
 - **NSE lists**: Nifty 200 constituents (symbol, ISIN, sector), F&O ban (archive CSV), ASM/GSM and results calendar
-  (nseindia.com APIs, which often refuse cloud servers). A list that can't be fetched shows as "not checked" in the
+  (nseindia.com APIs, which often refuse cloud servers). Results dates fall back to the board meetings RSS on
+  nsearchives, matched on company name; a results calendar outage only shows on the badge, not as a data alert. A list that can't be fetched shows as "not checked" in the
   universe checks and badges; it never silently passes or fails stocks.
 - **Instrument masters**: Upstox (`NSE.json.gz`, has ISIN) and Kite (`instruments/NSE`, no ISIN: matched through the
   NSE symbol from the bhavcopy). Everything is keyed by ISIN.

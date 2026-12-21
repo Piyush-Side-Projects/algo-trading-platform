@@ -28,7 +28,7 @@ from app.core.models import Candle
 from app.risk.psychology import TradeRecord
 
 IST = timezone(timedelta(hours=5, minutes=30))
-NIFTY = "NIFTY50"  # key the evening job stores the Nifty 50 index (Yahoo ^NSEI) under
+NIFTY = "NIFTY50"  # key the evening job stores the Nifty 50 index (NSE index files) under
 MIN_CAGR_DAYS = 30
 
 

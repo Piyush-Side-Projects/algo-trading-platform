@@ -16,7 +16,7 @@ from app.cloud.candles import MemoryCandleStore, S3CandleStore
 from app.cloud.store import DynamoStore, MemoryStore, get_store
 from app.config import Settings
 from app.core.models import Candle
-from app.data import nse_eod, yahoo
+from app.data import nse_eod, upstox
 from app.data.simulated import SimulatedDataProvider
 from app.jobs.evening import EveningJob, Sources
 from app.scan import universe as uni
@@ -113,16 +113,38 @@ def test_candles_merge_and_replace(candles):
 
 # ---------- parsers ----------
 
-def test_parse_yahoo_chart_skips_empty_rows():
-    t0 = int(datetime(2026, 12, 18, 9, 15, tzinfo=IST).timestamp())
-    payload = {"chart": {"result": [{"timestamp": [t0, t0 + 3600, t0 + 7200], "indicators": {"quote": [{
-        "open": [10.0, None, 11.0], "high": [10.5, None, 11.5], "low": [9.5, None, 10.5], "close": [10.2, None, 11.2],
-        "volume": [100, None, 200]}]}}], "error": None}}
-    got = yahoo.parse_chart(payload)
-    assert [c.close for c in got] == [10.2, 11.2]
-    with pytest.raises(yahoo.YahooError):
-        yahoo.parse_chart({"chart": {"result": None, "error": {"description": "No data found"}}})
-    assert yahoo.yahoo_symbol("M&M") == "M&M.NS" and yahoo.yahoo_symbol("^NSEI") == "^NSEI"
+def test_parse_upstox_candles_oldest_first():
+    payload = {"status": "success", "data": {"candles": [
+        ["2026-12-18T10:15:00+05:30", 11.0, 11.5, 10.5, 11.2, 200, 0],
+        ["2026-12-18T09:15:00+05:30", 10.0, 10.5, 9.5, 10.2, 100, 0],
+        ["bad row"]]}}
+    got = upstox.parse_candles(payload)
+    assert [c.close for c in got] == [10.2, 11.2] and got[0].ts.astimezone(IST).hour == 9
+    with pytest.raises(upstox.UpstoxError):
+        upstox.parse_candles({"status": "error", "errors": [{"message": "Invalid instrument key"}]})
+    assert upstox.stock_key("INE002A01018") == "NSE_EQ|INE002A01018"
+
+
+def test_upstox_hourly_range_is_split_into_quarters(monkeypatch):
+    urls = []
+    monkeypatch.setattr(upstox, "_get", lambda url, timeout: urls.append(url) or {"status": "success", "data": {"candles": []}})
+    monkeypatch.setattr(upstox, "MIN_GAP_S", 0)
+    upstox.fetch("NSE_EQ|INE002A01018", "1h", None, today=date(2026, 12, 18))
+    assert len(urls) == 3 and all("/hours/1/" in u and "NSE_EQ%7CINE002A01018" in u for u in urls)
+    urls.clear()
+    upstox.fetch("NSE_EQ|INE002A01018", "1d", "5d", today=date(2026, 12, 18))
+    assert len(urls) == 1 and urls[0].endswith("/days/1/2026-12-18/2026-12-11")
+
+
+def test_results_dates_from_board_meetings_rss():
+    rss = b"""<rss><channel><item><title>Tata Consultancy Services Limited</title>
+      <description>Board Meeting on 22-Dec-2026 to consider Financial Results</description></item>
+      <item><title>Infosys Limited</title><description>Board Meeting on 15-Dec-2026 to consider Financial Results</description></item>
+      <item><title>Reliance Industries Ltd</title><description>Board Meeting on 23-Dec-2026 for Fund Raising</description></item>
+      </channel></rss>"""
+    names = {"TCS": "Tata Consultancy Services Ltd.", "INFY": "Infosys Limited", "RELIANCE": "Reliance Industries Limited"}
+    got = nse_eod.parse_board_meetings_rss(rss, names, date(2026, 12, 20))
+    assert got == {"TCS": "2026-12-22"}  # past meeting and non-results meeting left out
 
 
 BHAV = """TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,XpryDt,FininstrmActlXpryDt,StrkPric,OptnTp,FinInstrmNm,OpnPric,HghPric,LwPric,ClsPric,LastPric,PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,TtlNbOfTxsExctd,SsnId,NewBrdLotQty,Rmks,Rsvd1,Rsvd2,Rsvd3,Rsvd4
@@ -201,7 +223,7 @@ SYMS = {"RELIANCE": "INE002A01018", "TCS": "INE467B01029", "INFY": "INE009A01021
 
 
 class FakeFeeds:
-    """Simulated history as 'Yahoo', a bar after it as today's NSE bhavcopy, and stub NSE lists."""
+    """Simulated history as 'Upstox', a bar after it as today's NSE bhavcopy, and stub NSE lists."""
 
     def __init__(self, hourly_ok: bool = True, nse_ok: bool = True, lists_ok: bool = True, nse_history: bool = False):
         self.sim = SimulatedDataProvider()
@@ -218,10 +240,12 @@ class FakeFeeds:
         return [c.model_copy(update={"volume": c.volume * 1000}) for c in self.sim.history(sym, "1d", 1200)
                 if c.ts.astimezone(IST).date() < self.today(sym)]
 
-    def yahoo(self, sym, interval, rng=None):
+    def history(self, key, interval, rng=None):
+        isin = key.split("|", 1)[1]
+        sym = next((s for s, i in SYMS.items() if i == isin), isin)
         self.calls.append((sym, interval, rng))
         if interval == "1h" and not self.hourly_ok:
-            raise yahoo.YahooError("429 Too Many Requests")
+            raise upstox.UpstoxError("HTTP Error 429: Too Many Requests")
         return self.daily(sym) if interval == "1d" else self.sim.history(sym, "1h", 1200)
 
     def bhav(self, d):
@@ -229,7 +253,7 @@ class FakeFeeds:
             raise nse_eod.NseError("403 Forbidden")
         if d != self.today():
             if not self.nse_history:
-                raise nse_eod.NotPublished(f"no file for {d}")  # history then comes from Yahoo
+                raise nse_eod.NotPublished(f"no file for {d}")  # history then comes from Upstox
             hist = {s: next((c for c in self.daily(s) if c.ts.astimezone(IST).date() == d), None) for s in SYMS}
             return {s: nse_eod.BhavRow(s, SYMS[s], "EQ", c, 1e9) for s, c in hist.items() if c}
         return {s: nse_eod.BhavRow(s, isin, "EQ", bar(d, round(self.daily(s)[-1].close * 1.002, 2)), 1e9) for s, isin in SYMS.items()}
@@ -248,9 +272,9 @@ class FakeFeeds:
         return out
 
     def sources(self) -> Sources:
-        return Sources(bhavcopy=self.bhav, yahoo=self.yahoo,
+        return Sources(bhavcopy=self.bhav, history=self.history,
                        index_list=lambda: self._lists([{"symbol": s, "isin": i, "name": s, "sector": "IT"} for s, i in SYMS.items()]),
-                       surveillance=lambda: self._lists(set()), results=lambda: self._lists({}),
+                       surveillance=lambda: self._lists(set()), results=lambda names=None: self._lists({}),
                        fo_ban=lambda d: self._lists(set()), index_close=self.index_close, kite_master=lambda: {"TCS": {"kite_token": 1, "kite_symbol": "TCS"}},
                        upstox_master=lambda: {})
 
@@ -271,7 +295,7 @@ def test_evening_job_scans_and_writes_results():
         assert r["list"] in ("opportunity", "radar", "universe") and r["reason"]
         assert r["data"]["1d"]["status"] == "ok" and r["data"]["4h"]["status"] == "ok"
         assert r["isin"] == SYMS[r["symbol"]] and {"kind": "sector", "label": "IT"} in r["badges"]
-    # candles are stored per ISIN; today's NSE bar was appended to the Yahoo backfill
+    # candles are stored per ISIN; today's NSE bar was appended to the Upstox backfill
     assert candles.load("INE002A01018", "1d")[-1].ts.astimezone(IST).date() == feeds.today()
     assert store.instrument("INE467B01029")["kite_token"] == 1
     assert store.universe()["checks"]["asm_gsm"] == "ok"
@@ -292,7 +316,7 @@ def test_evening_job_flags_missing_4h_and_source_outages():
     assert rows, "falls back to the starter list when the Nifty 200 list can't be fetched"
     r = next(x for x in rows if x["symbol"] in SYMS)
     assert r["data"]["4h"]["status"] == "missing" and "429" in r["data"]["4h"]["note"]
-    assert r["data"]["1d"]["source"] == "yahoo"  # NSE was down, Yahoo filled in
+    assert r["data"]["1d"]["source"] == "upstox"  # NSE was down, Upstox filled in
     if r["list"] != "universe":
         assert "Daily-only" in r["h4"]["note"]
     assert any(b["label"] == "F&O ban not checked" for b in r["badges"])
@@ -309,10 +333,10 @@ def test_split_gap_refetches_adjusted_history():
     nxt = today + timedelta(days=1)
     job = EveningJob(store, candles, today=nxt, sources=Sources(
         bhavcopy=lambda d: {"RELIANCE": nse_eod.BhavRow("RELIANCE", "INE002A01018", "EQ", bar(nxt, last.close / 2), 1e9)},
-        yahoo=feeds.yahoo))
+        history=feeds.history))
     job.bhav, job.notes["bhavcopy"] = job.src.bhavcopy(nxt), "ok"
     q = job.update_daily({"symbol": "RELIANCE", "isin": "INE002A01018"})
-    assert "split" in q["note"] and q["source"] == "yahoo"
+    assert "split" in q["note"] and q["source"] == "upstox"
 
 
 # ---------- Access login check ----------
@@ -421,31 +445,31 @@ def test_evening_job_out_of_time_saves_partial_scan_and_next_run_finishes():
     assert done["partial"] is False and done["members"] == 3
 
 
-def test_evening_job_stops_calling_yahoo_after_repeated_failures(monkeypatch):
+def test_evening_job_stops_calling_upstox_after_repeated_failures(monkeypatch):
     from app.jobs import evening as ev
 
-    monkeypatch.setattr(ev, "YAHOO_TRIP", 2)
+    monkeypatch.setattr(ev, "HISTORY_TRIP", 2)
     feeds = FakeFeeds()
     calls = []
 
-    def blocked(sym, interval, rng=None):
-        calls.append(sym)
-        raise yahoo.YahooError("403 Forbidden")
+    def blocked(key, interval, rng=None):
+        calls.append(key)
+        raise upstox.UpstoxError("HTTP Error 403: Forbidden")
     src = feeds.sources()
-    src.yahoo = blocked
+    src.history = blocked
     out = EveningJob(MemoryStore(), MemoryCandleStore(), today=feeds.today(), sources=src, workers=1).run()
-    assert len(calls) == ev.YAHOO_TRIP
-    assert out["sources"]["yahoo"].startswith("skipped")
+    assert len(calls) == ev.HISTORY_TRIP
+    assert out["sources"]["upstox_history"].startswith("skipped")
 
 
 
-def test_evening_job_builds_daily_history_from_nse_files_when_yahoo_is_blocked():
+def test_evening_job_builds_daily_history_from_nse_files_when_upstox_is_blocked():
     feeds = FakeFeeds(nse_history=True)
     src = feeds.sources()
 
-    def blocked(sym, interval, rng=None):
-        raise yahoo.YahooError("429 Too Many Requests")
-    src.yahoo = blocked
+    def blocked(key, interval, rng=None):
+        raise upstox.UpstoxError("HTTP Error 429: Too Many Requests")
+    src.history = blocked
     store, candles = MemoryStore(), MemoryCandleStore()
     out = EveningJob(store, candles, today=feeds.today(), sources=src).run()
     assert out["sources"]["nse_history"].startswith("ok")
@@ -475,9 +499,9 @@ def test_universe_not_saved_when_most_stocks_lack_history():
     feeds = FakeFeeds()
     src = feeds.sources()
 
-    def blocked(sym, interval, rng=None):
-        raise yahoo.YahooError("429 Too Many Requests")
-    src.yahoo = blocked
+    def blocked(key, interval, rng=None):
+        raise upstox.UpstoxError("HTTP Error 429: Too Many Requests")
+    src.history = blocked
     store = MemoryStore()
     out = EveningJob(store, MemoryCandleStore(), today=feeds.today(), sources=src).run()
     assert out["members"] == 0 and out["sources"]["universe"].startswith("not saved")
@@ -501,9 +525,9 @@ def test_nifty50_history_comes_from_nse_index_files():
     feeds = FakeFeeds(nse_history=True)
     src = feeds.sources()
 
-    def blocked(sym, interval, rng=None):
-        raise yahoo.YahooError("429 Too Many Requests")
-    src.yahoo = blocked
+    def blocked(key, interval, rng=None):
+        raise upstox.UpstoxError("HTTP Error 429: Too Many Requests")
+    src.history = blocked
     candles = MemoryCandleStore()
     out = EveningJob(MemoryStore(), candles, today=feeds.today(), sources=src).run()
     assert out["sources"]["nifty50"] == "ok"
@@ -529,7 +553,7 @@ def test_stock_outside_the_universe_is_remembered_and_loaded_from_nse():
     assert "INFY" not in {r["symbol"] for r in rows}
     bars = StoredDataProvider(store, candles).history("INFY", "1d", 250)
     assert len(bars) >= 200 and bars[-1].ts.astimezone(IST).date() == feeds.today()
-    assert not any(c[0] == "INFY" and c[1] == "1d" for c in feeds.calls)  # NSE, not Yahoo
+    assert not any(c[0] == "INFY" and c[1] == "1d" for c in feeds.calls)  # NSE, not Upstox
 
 
 def test_evening_job_provider_does_not_remember_missing_stocks():
@@ -558,3 +582,17 @@ def test_extra_stock_isin_found_when_today_has_no_bhavcopy():
                                if d == friday else {})
     job2 = EveningJob(store, MemoryCandleStore(), today=date(2026, 12, 20), sources=src2)
     assert job2._isin_for("OLDCO") == "INE0OLD01011" and job2._isin_for("NOPE") is None
+
+
+def test_results_calendar_outage_raises_no_data_alert():
+    import dataclasses
+
+    feeds = FakeFeeds()
+
+    def refused(names=None):
+        raise nse_eod.NseError("nseindia.com/api/event-calendar: HTTP Error 403: Forbidden")
+    src = dataclasses.replace(feeds.sources(), results=refused)
+    store = MemoryStore()
+    out = EveningJob(store, MemoryCandleStore(), today=feeds.today(), sources=src).run()
+    assert out["sources"]["results_calendar"].startswith("not checked")
+    assert not any(a["kind"] == "data" for a in store.alerts())  # the badge says "Results date not checked" instead

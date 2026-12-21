@@ -23,7 +23,7 @@ locals {
   jobs = {
     evening = {
       handler     = "app.lambda_handler.evening"
-      description = "NSE EOD + Yahoo 1h -> analysis and 7-stage model -> Universe / Radar / Opportunity."
+      description = "NSE EOD + Upstox 1h -> analysis and 7-stage model -> Universe / Radar / Opportunity."
       memory      = 1024
       timeout     = 900
       schedule    = "cron(30 18 ? * MON-FRI *)" # 6:30 PM, after NSE publishes the bhavcopy (about 6 PM)
