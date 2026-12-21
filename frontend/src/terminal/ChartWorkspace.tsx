@@ -8,8 +8,9 @@ import type { Trend } from "../types";
 import { TIMEFRAMES, useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
 
-type Overlay = "swings" | "structure" | "retests" | "ob" | "fvg" | "breaker" | "pd" | "ote" | "idm" | "liquidity" | "volume";
+type Overlay = "call" | "swings" | "structure" | "retests" | "ob" | "fvg" | "breaker" | "pd" | "ote" | "idm" | "liquidity" | "volume";
 const OVERLAYS: { key: Overlay; label: string; title: string }[] = [
+  { key: "call", label: "Call", title: "The live call: swept level, buy zone, stop, T1, stepping stones and the final target" },
   { key: "swings", label: "Swings", title: "Swing points HH / HL / LH / LL" },
   { key: "structure", label: "BOS/CHoCH", title: "Breaks of structure and changes of character" },
   { key: "retests", label: "Retests", title: "Retest / confirmed / reclaimed markers after each BOS and CHoCH" },
@@ -19,10 +20,11 @@ const OVERLAYS: { key: Overlay; label: string; title: string }[] = [
   { key: "pd", label: "P/D 50%", title: "Premium / discount of the latest impulse, 50% equilibrium" },
   { key: "ote", label: "OTE 62–79", title: "Optimal trade entry band and 70.5% line" },
   { key: "idm", label: "IDM", title: "Inducement levels and golden-rule entries" },
-  { key: "liquidity", label: "Liquidity", title: "Buy-side / sell-side pools and sweeps" },
+  { key: "liquidity", label: "Liquidity", title: "Untaken external liquidity (previous day / week / month highs and lows, equal highs / lows) and sweeps" },
   { key: "volume", label: "Vol", title: "Volume bars" },
 ];
-const DEFAULT_ON: Overlay[] = ["swings", "structure", "ob", "fvg", "pd", "ote", "volume"];
+// A clean chart by default: only the live call. Everything else is one toggle away.
+const DEFAULT_ON: Overlay[] = ["call", "volume"];
 
 // Start from a quiet chart: every layer off, then switch on what the overlay toggles ask for.
 function layersFor(on: Set<Overlay>): Layers {
@@ -37,7 +39,8 @@ function layersFor(on: Set<Overlay>): Layers {
     premiumDiscount: has("pd"),
     ote: has("ote"),
     inducement: has("idm"),
-    activePools: has("liquidity"), sweeps: has("liquidity"),
+    keyLevels: has("liquidity"), sweeps: has("liquidity"),
+    plan: has("call"),
     volume: has("volume"),
   };
 }

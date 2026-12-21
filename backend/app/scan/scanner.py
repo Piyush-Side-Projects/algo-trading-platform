@@ -46,7 +46,7 @@ def classify(res: AnalysisResult, lookback: int = 20) -> dict:
         return row
     zone_low, zone_high = sorted(o.zone)
     row.update(zone_low=round(zone_low, 2), zone_high=round(zone_high, 2), entry=round(o.limit_entry, 2), stop=o.stop,
-               t1=o.t1, final=o.final, r_final=o.r_final, ote_state=o.state, outcome=o.outcome)
+               t1=o.t1, final=o.final, final_tag=getattr(o, "final_tag", None), r_final=o.r_final, ote_state=o.state, outcome=o.outcome)
     if o.state in DEAD_STATES or o.outcome in CLOSED_OUTCOMES or last.close <= o.stop:
         row["reason"] = f"Setup over ({o.state}, {o.outcome})."
         return row

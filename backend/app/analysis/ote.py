@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 from app.analysis.fvg import Fvg
 from app.analysis.liquidity import LiquidityResult
 from app.analysis.orderblocks import OrderBlock
+from app.analysis.range_liquidity import LiqLevel, LiquidityRankParams, RankedLevel, build_levels, rank_targets
 from app.analysis.structure import StructureResult
 from app.core.models import Candle
 
@@ -84,7 +85,10 @@ class OteSetup(BaseModel):
     stop: float
     t1: float
     final: float | None = None
-    final_source: str | None = None
+    final_source: str | None = None  # why this level: the ranked reads behind it
+    final_tag: str | None = None  # short chart label: "PWH + EQH×2"
+    final_scope: str | None = None  # "external" | "internal" (fallback when no external level is left)
+    steps: list[RankedLevel] = []  # stepping stones between T1 and the final target: partials / stop moves only
     r_t1: float | None = None
     r_final: float | None = None
     meets_rr: bool = False
@@ -147,8 +151,11 @@ def _walk(candles: list[Candle], s: OteSetup, start: int, p: OteParams) -> None:
 
 def analyze_ote(candles: list[Candle], external: StructureResult, internal: StructureResult, liquidity: LiquidityResult,
                 fvgs: list[Fvg], order_blocks: list[OrderBlock], trend_at=None, amd_periods: list | None = None,
-                p: OteParams | None = None) -> OteResult:
+                p: OteParams | None = None, levels: list[LiqLevel] | None = None,
+                rank: LiquidityRankParams | None = None) -> OteResult:
     p = p or OteParams()
+    if levels is None:
+        levels = build_levels(candles, None, liquidity.pools, fvgs)
     mode = "confirm" if p.entry_confirm else "limit"
     n = len(candles)
     events = sorted(list(external.events) + list(internal.events), key=lambda ev: ev.index)
@@ -246,16 +253,15 @@ def analyze_ote(candles: list[Candle], external: StructureResult, internal: Stru
                 s.state = "shallow" if deepest <= p.shallow_pct else "missed"
                 break
         s.deepest_pct = round(deepest, 1)
-        # Final target: the next untaken pool beyond the leg's extreme.
+        # Final target: the best ranked untaken external liquidity beyond the leg's extreme; internal levels on the
+        # way are stepping stones.
         at = entry_k if entry_k is not None else min(n - 1, e + 1)
-        side = "buy_side" if bull else "sell_side"
-        live = [pl for pl in liquidity.pools if pl.side == side and pl.status != "merged" and pl.start_index <= at
-                and (pl.end_index is None or pl.end_index > at) and ((pl.level > best) if bull else (pl.level < best))]
-        if live:
-            pl = min(live, key=lambda q: abs(q.level - best))
-            s.final, s.final_source = pl.level, f"untaken {'buy' if bull else 'sell'}-side liquidity {pl.level:,.2f}"
         ref = s.entry if s.entry is not None else s.limit_entry
         risk = abs(ref - stop)
+        pick = rank_targets(levels, at, d, best, ref, risk or None, rank)
+        if pick.final is not None:
+            f = pick.final
+            s.final, s.final_tag, s.final_scope, s.final_source, s.steps = f.price, f.tag, f.scope, f.why, pick.steps
         if risk > 0:
             s.r_t1 = round(abs(s.t1 - ref) / risk, 2)
             s.r_final = round(abs(s.final - ref) / risk, 2) if s.final is not None else None
@@ -265,7 +271,7 @@ def analyze_ote(candles: list[Candle], external: StructureResult, internal: Stru
             _walk(candles, s, entry_k if mode == "limit" else entry_k + 1, p)
             how = "limit at 70.5%" if mode == "limit" else "lower-timeframe CHoCH inside the zone"
             s.note = (f"{'Buy' if bull else 'Sell'} {s.entry:,.2f} ({how}), stop {stop:,.2f} beyond the origin {origin:,.2f}, "
-                      f"T1 {s.t1:,.2f} = {s.r_t1}R" + (f", final {s.final_source} = {s.r_final}R." if s.final is not None else ", no final target found."))
+                      f"T1 {s.t1:,.2f} = {s.r_t1}R" + (f", final {s.final:,.2f} ({s.final_tag}) = {s.r_final}R." if s.final is not None else ", no final target found."))
         elif s.state == "invalidated":
             s.note = f"Price traded through the origin {origin:,.2f} before the entry: the leg failed."
         elif s.state == "shallow":

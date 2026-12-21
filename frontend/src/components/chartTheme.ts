@@ -14,6 +14,7 @@ export function chartColors() {
     muted: css("--fg-3", "#64748B"),
     grid: css("--chart-grid", "#EEF2F6"),
     border: css("--hairline", "#E2E8F0"),
+    canvas: css("--canvas", "#F8FAFC"),
     font: "'JetBrains Mono', ui-monospace, monospace",
   };
 }

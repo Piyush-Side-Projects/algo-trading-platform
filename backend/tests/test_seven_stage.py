@@ -5,6 +5,7 @@ from types import SimpleNamespace as NS
 from fastapi.testclient import TestClient
 
 from app.analysis.ote import OteParams, analyze_ote
+from app.analysis.range_liquidity import LiquidityRankParams
 from app.analysis.seven_stage import StageParams, analyze_stages, rollout_backtest, rules_version
 from app.core.models import Candle, OrderRequest, Side
 from app.data.simulated import SimulatedDataProvider
@@ -46,7 +47,7 @@ def test_all_seven_stages_pass_and_trade_result():
     s = r.setups[0]
     assert [x.status for x in s.stages] == ["pass"] * 7 and s.first_failed is None and s.passed == 7
     assert s.entry == 1486.55 and s.outcome == "final" and s.result_r > 0
-    assert r.stage_counts["all_passed"] == 1 and r.rollout.setups == 1 and r.rules_version == rules_version(StageParams(), OteParams())
+    assert r.stage_counts["all_passed"] == 1 and r.rollout.setups == 1 and r.rules_version == rules_version(StageParams(), OteParams(), LiquidityRankParams())
 
 
 def test_first_failure_stops_the_rest():
