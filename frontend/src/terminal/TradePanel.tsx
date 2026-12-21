@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { Check, ChevronRight, CircleDashed, ExternalLink, OctagonX, ShieldCheck, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { PhaseResult, PositionCall, StageSetup } from "../types";
+import type { PhaseResult, PositionCall, StageSetup, ZoneRead } from "../types";
 import { mask, useShowMoney } from "../format";
 import { useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
@@ -30,17 +30,20 @@ export interface Plan {
   say: string; // the one line of what to do
   buy: number | null; stop: number | null; t1: number | null; target: number | null;
   rr: number | null;
-  phaseBlock: string | null; // the market phase stopped a buy: "Daily in markdown"
+  block: string | null; // what stopped a buy: "Daily in markdown", "Zone broken"
 }
 
 // What the setup means today, for a long-only cash delivery account.
-function readPlan(s: StageSetup | null, ltp: number, ph: PhaseResult | null = null): Plan {
+function readPlan(s: StageSetup | null, ltp: number, ph: PhaseResult | null = null, zr: ZoneRead | null = null): Plan {
   const plan = readSetup(s, ltp);
+  // The candles at the zone win: once it has closed through, nobody is defending it, so no buy on it.
+  if (zr?.hold_buy && (plan.action === "buy" || plan.action === "limit"))
+    return { ...plan, action: "none", buy: null, rr: null, block: "Zone broken", say: `Don't buy: the zone broke. Wait for a close back above ${fmt(zr.top)}.` };
   // No new buy while the market phase is against it (Daily markdown or clear distribution, Weekly markdown).
   const block = ph?.buy_block;
   if (block && (plan.action === "buy" || plan.action === "limit")) {
     const head = block.split(": ")[0]; // "Daily in markdown"; the phase lines below give the reason
-    return { ...plan, action: "none", buy: null, rr: null, phaseBlock: head,
+    return { ...plan, action: "none", buy: null, rr: null, block: head,
       say: `Don't buy: the ${head.replace(" in ", " is in ")}.` };
   }
   // Accumulating near the range low puts the stock on Radar before any setup: say what to wait for.
@@ -50,11 +53,11 @@ function readPlan(s: StageSetup | null, ltp: number, ph: PhaseResult | null = nu
 }
 
 function readSetup(s: StageSetup | null, ltp: number): Plan {
-  const none = (say: string, a: Action = "none"): Plan => ({ action: a, say, buy: null, stop: s?.stop ?? null, t1: s?.t1 ?? null, target: s?.final ?? null, rr: null, phaseBlock: null });
+  const none = (say: string, a: Action = "none"): Plan => ({ action: a, say, buy: null, stop: s?.stop ?? null, t1: s?.t1 ?? null, target: s?.final ?? null, rr: null, block: null });
   if (!s) return none("No setup on the daily chart.");
   if (s.direction !== "bullish") return none("Down setup. Cash delivery is long only: don't buy.");
   const rrFrom = (buy: number) => { const t = s.final ?? s.t1; return t != null && s.stop != null && buy > s.stop ? (t - buy) / (buy - s.stop) : null; };
-  const order = (action: Action, buy: number, say: string): Plan => ({ action, say, buy, stop: s.stop, t1: s.final != null ? s.t1 : null, target: s.final ?? s.t1, rr: rrFrom(buy), phaseBlock: null });
+  const order = (action: Action, buy: number, say: string): Plan => ({ action, say, buy, stop: s.stop, t1: s.final != null ? s.t1 : null, target: s.final ?? s.t1, rr: rrFrom(buy), block: null });
 
   if (s.passed === 7 && s.entry != null && s.stop != null) {
     if (s.outcome && CLOSED[s.outcome]) return none(`This setup already ${CLOSED[s.outcome]}. Wait for the next one.`);
@@ -142,7 +145,7 @@ export interface GateRule { key: string; title: string; ok: boolean | null; deta
 function useCall(row: ScanRow | undefined, held: boolean) {
   const { gate, tilt, guard, funds, model } = useDesk();
   return useMemo(() => {
-    const plan = readPlan(row?.setup ?? null, row?.ltp ?? 0, row?.phaseDetail ?? null);
+    const plan = readPlan(row?.setup ?? null, row?.ltp ?? 0, row?.phaseDetail ?? null, row?.zoneDetail ?? null);
     const fullRisk = gate?.params.risk_pct ?? 1;
     const capPct = gate?.params.max_position_pct ?? 50;
     const equity = funds?.equity ?? 0;
@@ -169,7 +172,7 @@ function useCall(row: ScanRow | undefined, held: boolean) {
     const st = gate?.status, g = guard, t = tilt?.status;
     const ready = plan.action === "buy" || plan.action === "limit";
     const rules: GateRule[] = [
-      { key: "setup", title: "Setup ready to buy", ok: ready, blocked: ready ? "" : plan.phaseBlock ? plan.phaseBlock : plan.action === "wait" ? "setup not ready" : "no trade on this setup", detail: plan.say },
+      { key: "setup", title: "Setup ready to buy", ok: ready, blocked: ready ? "" : plan.block ? plan.block : plan.action === "wait" ? "setup not ready" : "no trade on this setup", detail: plan.say },
       { key: "held", title: "Not already holding it", blocked: "already holding it: manage the open trade", ok: !held, detail: held ? "Manage the open position above." : "" },
       { key: "size", title: "At least 1 share fits the risk", blocked: "stop too far for the risk allowed", ok: sizing ? sizing.shares > 0 : null,
         detail: sizing && sizing.shares === 0 ? `One share risks ₹${fmt(sizing.perShare)}, more than the ₹${fmt(sizing.riskBudget)} allowed.` : "" },
@@ -294,6 +297,8 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
 
       {row?.phaseDetail?.current && <PhaseBlock ph={row.phaseDetail} />}
 
+      {row?.zoneDetail && <ZoneBlock z={row.zoneDetail} />}
+
       {(order || lv) && (
         <dl className="flex flex-col gap-1.5 text-[12px]" aria-label="Order">
           {ltp > 0 && <Row k="Price now" v={fmt(ltp)} />}
@@ -415,6 +420,38 @@ function PhaseBlock({ ph }: { ph: PhaseResult }) {
           <span className={cn("ml-auto", ph.aggression.side === "buyers" ? "text-bull" : ph.aggression.side === "sellers" ? "text-bear" : "text-fg")}>{PUSH[ph.aggression.side]}</span>
         </div>
       )}
+    </div>
+  );
+}
+
+// The candles at the call's demand zone: is anyone still defending it? State, one line, then the five questions.
+const ZONE_STATE = {
+  defended: { label: "Defended", tone: "text-bull" },
+  broken: { label: "Broken", tone: "text-bear" },
+  testing: { label: "Testing", tone: "text-warn" },
+  approaching: { label: "Approaching", tone: "text-fg" },
+  waiting: { label: "Waiting", tone: "text-fg-2" },
+} as const;
+const ZONE_Q = { approach: "Approach", wick: "Wick", close: "Close", volume: "Volume", structure: "Higher TF" } as const;
+function ZoneBlock({ z }: { z: ZoneRead }) {
+  const st = ZONE_STATE[z.state];
+  return (
+    <div className="flex flex-col gap-1.5 text-[12px]" aria-label="At the zone">
+      <div className="flex items-baseline gap-2">
+        <span className="text-fg-2">At the zone</span>
+        <span className={cn("ml-auto font-medium", st.tone)}>{st.label}</span>
+      </div>
+      <p className="-mt-0.5 text-[11px] leading-snug text-fg-2"><span className="text-fg">{z.label}</span>. {z.say}</p>
+      <dl className="mt-0.5 flex flex-col gap-1">
+        {z.questions.map((q) => (
+          <div key={q.key} className="grid grid-cols-[14px_56px_1fr] items-start gap-x-1.5" title={q.question}>
+            <StatusIcon s={q.tone === "good" ? "pass" : q.tone === "bad" ? "fail" : "na"} />
+            <dt className="text-fg-2">{ZONE_Q[q.key]}</dt>
+            <dd className={cn("text-[11px] leading-snug", q.tone === "na" ? "text-fg-3" : "text-fg")}>{q.answer}</dd>
+          </div>
+        ))}
+      </dl>
+      {z.origin.length > 0 && <p className="text-[11px] leading-snug text-fg-3">{z.origin.join(" ")}</p>}
     </div>
   );
 }

@@ -3,7 +3,7 @@
 // Radar = bias is clear and the model is waiting for levels / the trap / confirmation,
 // Universe = everything watched. Readiness = stages passed (each stage is a hard filter, so it counts in order).
 import type { StoredScanRow } from "../api";
-import type { AnalysisResult, MarketPhase, PhaseResult, Quote, StageResult, StageSetup, Trend } from "../types";
+import type { AnalysisResult, MarketPhase, PhaseResult, Quote, StageResult, StageSetup, Trend, ZoneRead } from "../types";
 
 export type List = "opportunity" | "radar" | "universe";
 export interface ScanRow {
@@ -21,6 +21,7 @@ export interface ScanRow {
   phaseEarly: boolean;
   phaseWeekly: MarketPhase | null;
   phaseDetail: PhaseResult | null; // full read, from the stock's own Daily analysis
+  zoneDetail: ZoneRead | null; // the candles at the call's demand zone
 }
 
 const OPPORTUNITY_FROM = 5; // bias, levels, time, trap and confirmation passed
@@ -36,6 +37,9 @@ export function scan(q: Quote, d: AnalysisResult): ScanRow {
   let blocker = s ? s.blocker : "No liquidity sweep to evaluate yet.";
   // Market phase (backend scanner.classify does the same): a phase that blocks buys drops the stock to Universe;
   // accumulation near the range low puts it on Radar.
+  // A broken demand zone (closed through, not taken back) holds the buy: Opportunity drops to Radar.
+  const zr = d.zone_read ?? null;
+  if (zr?.hold_buy && list === "opportunity") { list = "radar"; blocker = `${zr.hold_buy}.`; }
   const ph = d.phase ?? null;
   if (ph?.buy_block && list !== "universe") { list = "universe"; blocker = ph.buy_block; }
   else if (ph?.radar && !ph.buy_block && list === "universe") list = "radar";
@@ -43,7 +47,7 @@ export function scan(q: Quote, d: AnalysisResult): ScanRow {
   return {
     symbol: q.symbol, ltp: q.ltp, changePct: q.change_pct, bias, score, stages: s?.stages ?? [], setup: s, rulesVersion: m.rules_version,
     list, blocker, phase: ph?.current?.phase ?? null, phaseEarly: ph?.current?.confidence === "early", phaseWeekly: ph?.higher?.phase ?? null,
-    phaseDetail: ph,
+    phaseDetail: ph, zoneDetail: zr,
   };
 }
 
@@ -54,7 +58,7 @@ export function fromStored(r: StoredScanRow): ScanRow {
   return {
     symbol: r.symbol, ltp: r.close ?? 0, changePct: r.change_pct ?? 0, bias: trend, score: r.passed ?? 0, stages: [], setup: null,
     rulesVersion: "", list: r.list, blocker: r.reason || null,
-    phase: r.phase ?? null, phaseEarly: r.phase_confidence === "early", phaseWeekly: r.phase_higher ?? null, phaseDetail: null,
+    phase: r.phase ?? null, phaseEarly: r.phase_confidence === "early", phaseWeekly: r.phase_higher ?? null, phaseDetail: null, zoneDetail: null,
   };
 }
 

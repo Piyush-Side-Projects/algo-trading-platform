@@ -69,6 +69,16 @@ export interface AnalysisResult {
   seven_stage: StageModelResult;
   key_levels?: RankedLevel[]; // untaken external liquidity around the last price, ranked
   phase?: PhaseResult;
+  zone_read?: ZoneRead | null;
+}
+// The candles at the call's demand zone (backend app/analysis/zone_read.py)
+export interface ZoneQuestion { key: "approach" | "wick" | "close" | "volume" | "structure"; question: string; answer: string; tone: "good" | "bad" | "neutral" | "na" }
+export interface ZoneRead {
+  kind: "OB" | "FVG" | "swing_low" | "buy_zone"; label: string; top: number; bottom: number; known_index: number;
+  source: "setup" | "broken" | "nearest"; state: "waiting" | "approaching" | "testing" | "defended" | "broken"; say: string;
+  approach: "fast" | "slowing" | "steady" | null; touch_index: number | null; reaction_index: number | null; break_index: number | null;
+  break_quality: "sliced" | "thin" | "plain" | null; volume_ratio: number | null; volume_confirmed: boolean;
+  origin: string[]; questions: ZoneQuestion[]; hold_buy: string | null;
 }
 // Market phase: where the stock sits in the cycle, and which side is pushing (backend app/analysis/phase.py)
 export type MarketPhase = "accumulation" | "markup" | "distribution" | "markdown";
@@ -147,7 +157,7 @@ export interface Sweep {
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[]; inducement: ParamSpec[]; breakers: ParamSpec[]; breaks: ParamSpec[]; amd: ParamSpec[]; ote: ParamSpec[]; seven_stage: ParamSpec[]; phase?: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[]; inducement: ParamSpec[]; breakers: ParamSpec[]; breaks: ParamSpec[]; amd: ParamSpec[]; ote: ParamSpec[]; seven_stage: ParamSpec[]; phase?: ParamSpec[]; zone_read?: ParamSpec[] }
 
 // ---- Volume: confirms or questions structure, never a standalone signal ----
 export type VolumeLevel = "high" | "average" | "low";

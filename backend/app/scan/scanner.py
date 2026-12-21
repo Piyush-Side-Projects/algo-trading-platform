@@ -11,6 +11,7 @@ Cash delivery can't short, so bearish setups never reach Radar or Opportunity.
 
 Market phase on top: a stock in a phase that blocks new buys (Daily markdown or clear distribution, Weekly markdown)
 drops to Universe with that reason, and a stock accumulating near its range low goes on Radar even before a sweep.
+A setup whose demand zone has been broken (a close below it, not yet taken back) drops from Opportunity to Radar.
 """
 from __future__ import annotations
 
@@ -35,6 +36,11 @@ def classify(res: AnalysisResult, lookback: int = 20) -> dict:
         row["phase_higher"] = ph.higher.phase
     if ph.aggression is not None:
         row["aggression"] = ph.aggression.side
+    zr = getattr(res, "zone_read", None)
+    if zr is not None:
+        row.update(zone_state=zr.state, zone_label=zr.label)
+    if zr is not None and zr.hold_buy and row["list"] == "opportunity":
+        row["list"], row["reason"] = "radar", zr.hold_buy + "."
     if ph.buy_block and row["list"] != "universe":
         row["list"], row["reason"] = "universe", ph.buy_block
     elif ph.radar and not ph.buy_block and row["list"] == "universe" and ph.current is not None:
