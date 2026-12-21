@@ -87,11 +87,14 @@ function Cockpit() {
       <TopBar />
 
       <nav aria-label="Workspace" className="flex h-9 shrink-0 items-stretch border-b border-hairline bg-panel">
-        <button type="button" onClick={() => setLeftOpen(!leftOpen)} aria-label={leftOpen ? "Hide positions and scanner" : "Show positions and scanner"}
-          aria-pressed={leftOpen} title={leftOpen ? "Hide positions and scanner" : "Show positions and scanner"}
-          className={cn("grid w-10 shrink-0 place-items-center border-r border-hairline text-fg-2 transition-colors hover:bg-elevated hover:text-fg", leftOpen && "text-fg")}>
-          {leftOpen ? <PanelLeftClose size={15} strokeWidth={1.5} /> : <PanelLeftOpen size={15} strokeWidth={1.5} />}
-        </button>
+        {/* Positions + scanner toggle: Chart tab only. Other tabs keep its 40px slot so the tab row never moves. */}
+        {onChart ? (
+          <button type="button" onClick={() => setLeftOpen(!leftOpen)} aria-label={leftOpen ? "Hide positions and scanner" : "Show positions and scanner"}
+            aria-pressed={leftOpen} title={leftOpen ? "Hide positions and scanner" : "Show positions and scanner"}
+            className={cn("grid w-10 shrink-0 place-items-center border-r border-hairline text-fg-2 transition-colors hover:bg-elevated hover:text-fg", leftOpen && "text-fg")}>
+            {leftOpen ? <PanelLeftClose size={15} strokeWidth={1.5} /> : <PanelLeftOpen size={15} strokeWidth={1.5} />}
+          </button>
+        ) : <span aria-hidden className="w-10 shrink-0 border-r border-hairline" />}
         <div className="flex min-w-0 items-stretch overflow-x-auto">
           {VIEWS.map(({ key, label, icon: Icon }) => (
             <button key={key} type="button" onClick={() => { setView(key); if (!leftDocked) setLeftOpenState(false); }} aria-current={view === key ? "page" : undefined}
