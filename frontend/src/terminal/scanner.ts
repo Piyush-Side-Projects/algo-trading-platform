@@ -3,7 +3,7 @@
 // Radar = bias is clear and the model is waiting for levels / the trap / confirmation,
 // Universe = everything watched. Readiness = stages passed (each stage is a hard filter, so it counts in order).
 import type { StoredScanRow } from "../api";
-import type { AnalysisResult, Quote, StageResult, StageSetup, Trend } from "../types";
+import type { AnalysisResult, MarketPhase, PhaseResult, Quote, StageResult, StageSetup, Trend } from "../types";
 
 export type List = "opportunity" | "radar" | "universe";
 export interface ScanRow {
@@ -17,6 +17,10 @@ export interface ScanRow {
   rulesVersion: string;
   list: List;
   blocker: string | null;
+  phase: MarketPhase | null; // Daily market phase
+  phaseEarly: boolean;
+  phaseWeekly: MarketPhase | null;
+  phaseDetail: PhaseResult | null; // full read, from the stock's own Daily analysis
 }
 
 const OPPORTUNITY_FROM = 5; // bias, levels, time, trap and confirmation passed
@@ -28,11 +32,18 @@ export function scan(q: Quote, d: AnalysisResult): ScanRow {
   const score = s?.passed ?? 0;
   const open = !s?.outcome || !CLOSED.has(s.outcome);
   const long = s?.direction === "bullish"; // cash delivery can't short: bearish setups stay in Universe
-  const list: List = s && long && open && score >= OPPORTUNITY_FROM ? "opportunity" : s && long && score >= 1 ? "radar" : "universe";
+  let list: List = s && long && open && score >= OPPORTUNITY_FROM ? "opportunity" : s && long && score >= 1 ? "radar" : "universe";
+  let blocker = s ? s.blocker : "No liquidity sweep to evaluate yet.";
+  // Market phase (backend scanner.classify does the same): a phase that blocks buys drops the stock to Universe;
+  // accumulation near the range low puts it on Radar.
+  const ph = d.phase ?? null;
+  if (ph?.buy_block && list !== "universe") { list = "universe"; blocker = ph.buy_block; }
+  else if (ph?.radar && !ph.buy_block && list === "universe") list = "radar";
   const bias: Trend = s && score >= 1 ? s.direction : d.htf_trend ?? d.external.trend;
   return {
     symbol: q.symbol, ltp: q.ltp, changePct: q.change_pct, bias, score, stages: s?.stages ?? [], setup: s, rulesVersion: m.rules_version,
-    list, blocker: s ? s.blocker : "No liquidity sweep to evaluate yet.",
+    list, blocker, phase: ph?.current?.phase ?? null, phaseEarly: ph?.current?.confidence === "early", phaseWeekly: ph?.higher?.phase ?? null,
+    phaseDetail: ph,
   };
 }
 
@@ -43,6 +54,7 @@ export function fromStored(r: StoredScanRow): ScanRow {
   return {
     symbol: r.symbol, ltp: r.close ?? 0, changePct: r.change_pct ?? 0, bias: trend, score: r.passed ?? 0, stages: [], setup: null,
     rulesVersion: "", list: r.list, blocker: r.reason || null,
+    phase: r.phase ?? null, phaseEarly: r.phase_confidence === "early", phaseWeekly: r.phase_higher ?? null, phaseDetail: null,
   };
 }
 

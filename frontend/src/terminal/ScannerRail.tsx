@@ -6,7 +6,7 @@ import DataTable, { columnHelper, type ColMeta } from "@/components/DataTable";
 import { cn } from "@/lib/utils";
 import { useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
-import { ActionTag, Readiness } from "./bits";
+import { ActionTag, PhaseDot, Readiness } from "./bits";
 import type { List, ScanRow } from "./scanner";
 
 const LISTS: { key: List; label: string }[] = [
@@ -20,13 +20,16 @@ const num = (w?: number): ColMeta => ({ numeric: true, width: w });
 const columns = [
   col.accessor("symbol", {
     header: "Symbol", meta: { truncate: true },
-    cell: (c) => (
+    // The square is the Daily market phase (blue accumulation, green markup, amber distribution, red markdown);
+    // before a phase is known it falls back to the bias colour.
+    cell: (c) => { const r = c.row.original; return (
       <span className="flex min-w-0 items-center gap-1.5">
-        <span className={cn("inline-block size-1.5 shrink-0 rounded-[1px]", c.row.original.bias === "bullish" ? "bg-bull" : c.row.original.bias === "bearish" ? "bg-bear" : "bg-fg-3")}
-          aria-label={`bias ${c.row.original.bias}`} />
+        {r.phase ? <PhaseDot phase={r.phase} early={r.phaseEarly} />
+          : <span className={cn("inline-block size-1.5 shrink-0 rounded-[1px]", r.bias === "bullish" ? "bg-bull" : r.bias === "bearish" ? "bg-bear" : "bg-fg-3")}
+            aria-label={`bias ${r.bias}`} />}
         <span className="truncate font-medium text-fg">{c.getValue()}</span>
       </span>
-    ),
+    ); },
   }),
   col.accessor("score", {
     header: "Ready", meta: num(52), sortDescFirst: true,

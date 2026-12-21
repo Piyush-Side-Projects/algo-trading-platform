@@ -1,5 +1,5 @@
 // Backend calls. Read-only towards Kite: nothing here places, modifies or cancels an order.
-import type { AnalysisParamSpecs, AnalysisResult, Candle, CheckIn, Funds, GateRisk, GuardStatus, Health, Journal, KiteSnapshot,
+import type { AnalysisParamSpecs, MarketPhase, AnalysisResult, Candle, CheckIn, Funds, GateRisk, GuardStatus, Health, Journal, KiteSnapshot,
   ModelStatus, PositionCall, Quote, Report, SyncResult, TiltInfo } from "./types";
 
 // Reads are retried when the backend is busy or starting (Lambda cold starts and throttling answer 429 / 502-504, or
@@ -62,6 +62,7 @@ export const api = {
 export interface StoredScanRow {
   symbol: string; list: "opportunity" | "radar" | "universe"; close?: number; change_pct?: number; htf_trend?: string | null;
   passed?: number; first_failed?: string | null; reason?: string; zone_low?: number; zone_high?: number;
+  phase?: MarketPhase; phase_confidence?: "clear" | "early"; phase_reason?: string; phase_higher?: MarketPhase; aggression?: "buyers" | "sellers" | "none";
 }
 export interface StoredScan { as_of: string | null; rows: StoredScanRow[] }
 

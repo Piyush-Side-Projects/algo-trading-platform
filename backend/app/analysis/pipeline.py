@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from app.analysis.breaks import BreakParams, BreakResult, analyze_breaks
 from app.analysis.power_of_three import AmdParams, AmdResult, analyze_amd
 from app.analysis.ote import OteParams, OteResult, analyze_ote
+from app.analysis.phase import PhaseParams, PhaseResult, analyze_phase
 from app.analysis.range_liquidity import LiquidityRankParams, RankedLevel, build_levels, current_levels
 from app.analysis.seven_stage import StageModelResult, StageParams, analyze_stages
 from app.analysis.candles import CandleAnalysis, CandleParams, analyze_candles
@@ -56,6 +57,7 @@ class AnalysisRequest(BaseModel):
     ote: OteParams = OteParams()
     seven_stage: StageParams = StageParams()
     liquidity_rank: LiquidityRankParams = LiquidityRankParams()
+    phase: PhaseParams = PhaseParams()
     htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
 
 
@@ -84,6 +86,7 @@ class AnalysisResult(BaseModel):
     amd: AmdResult
     ote: OteResult
     seven_stage: StageModelResult
+    phase: PhaseResult = PhaseResult()  # market phase (accumulation / markup / distribution / markdown) and aggression
     key_levels: list[RankedLevel] = []  # untaken external liquidity around the last price, ranked (a few per side)
 
 
@@ -99,6 +102,7 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
 
     # Higher-timeframe alignment: structure on the next timeframe up, as of each event.
     htf_name = htf_trend = trend_at = htf_bundle = None
+    higher = None
     if htf:
         htf_name, hc, step = htf
         h = analyze_structure(hc, s.resolved_swing_length(htf_name), s.choch_to_reverse, *levels, req.choch, req.bos)
@@ -108,6 +112,9 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
         trend_at = htf_lookup(h, hc, step)
         closes = [c.ts + step for c in hc]
         htf_bundle = (h, hc, lambda t: bisect.bisect_right(closes, candles[t].ts) - 1)
+        # Higher-timeframe phase as of the chart's last candle (no later weeks).
+        upto = bisect.bisect_right([c.ts for c in hc], candles[-1].ts) if candles else 0
+        higher = (htf_name, hc[:upto], h.trend_by_bar[:upto])
     liquidity = analyze_liquidity(candles, external.swings, req.liquidity, req.choch.snapback_candles)
     fvgs = analyze_fvgs(candles, interval, external.events, external.trend_by_bar, req.fvg, trend_at)
     order_blocks = analyze_order_blocks(candles, external.swings, external.events, liquidity.sweeps,
@@ -151,4 +158,4 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
                           htf_interval=htf_name, htf_trend=htf_trend,
                           liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs, volume=volume, sessions=sessions, order_flow=order_flow, zones=zones, confluence=confluence,
                           premium_discount=pd, inducement=ind, breakers=brk, breaks=brks, amd=amd, ote=ote, seven_stage=stages,
-                          key_levels=key)
+                          phase=analyze_phase(candles, interval, external.trend_by_bar, req.phase, higher), key_levels=key)

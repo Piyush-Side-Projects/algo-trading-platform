@@ -3,11 +3,11 @@
 import { useMemo } from "react";
 import { Check, ChevronRight, CircleDashed, ExternalLink, OctagonX, ShieldCheck, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { PositionCall, StageSetup } from "../types";
+import type { PhaseResult, PositionCall, StageSetup } from "../types";
 import { mask, useShowMoney } from "../format";
 import { useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
-import { ActionTag, Readiness } from "./bits";
+import { ActionTag, PhaseMark, Readiness } from "./bits";
 import type { ScanRow } from "./scanner";
 
 const ICON = { size: 14, strokeWidth: 1.5 } as const;
@@ -30,15 +30,31 @@ export interface Plan {
   say: string; // the one line of what to do
   buy: number | null; stop: number | null; t1: number | null; target: number | null;
   rr: number | null;
+  phaseBlock: string | null; // the market phase stopped a buy: "Daily in markdown"
 }
 
 // What the setup means today, for a long-only cash delivery account.
-function readPlan(s: StageSetup | null, ltp: number): Plan {
-  const none = (say: string, a: Action = "none"): Plan => ({ action: a, say, buy: null, stop: s?.stop ?? null, t1: s?.t1 ?? null, target: s?.final ?? null, rr: null });
+function readPlan(s: StageSetup | null, ltp: number, ph: PhaseResult | null = null): Plan {
+  const plan = readSetup(s, ltp);
+  // No new buy while the market phase is against it (Daily markdown or clear distribution, Weekly markdown).
+  const block = ph?.buy_block;
+  if (block && (plan.action === "buy" || plan.action === "limit")) {
+    const head = block.split(": ")[0]; // "Daily in markdown"; the phase lines below give the reason
+    return { ...plan, action: "none", buy: null, rr: null, phaseBlock: head,
+      say: `Don't buy: the ${head.replace(" in ", " is in ")}.` };
+  }
+  // Accumulating near the range low puts the stock on Radar before any setup: say what to wait for.
+  const c = ph?.current;
+  if (ph?.radar && c && plan.action === "wait") return { ...plan, say: `Accumulating near the range low ${fmt(c.range_low)}. Wait for a dip below it that closes back inside.` };
+  return plan;
+}
+
+function readSetup(s: StageSetup | null, ltp: number): Plan {
+  const none = (say: string, a: Action = "none"): Plan => ({ action: a, say, buy: null, stop: s?.stop ?? null, t1: s?.t1 ?? null, target: s?.final ?? null, rr: null, phaseBlock: null });
   if (!s) return none("No setup on the daily chart.");
   if (s.direction !== "bullish") return none("Down setup. Cash delivery is long only: don't buy.");
   const rrFrom = (buy: number) => { const t = s.final ?? s.t1; return t != null && s.stop != null && buy > s.stop ? (t - buy) / (buy - s.stop) : null; };
-  const order = (action: Action, buy: number, say: string): Plan => ({ action, say, buy, stop: s.stop, t1: s.final != null ? s.t1 : null, target: s.final ?? s.t1, rr: rrFrom(buy) });
+  const order = (action: Action, buy: number, say: string): Plan => ({ action, say, buy, stop: s.stop, t1: s.final != null ? s.t1 : null, target: s.final ?? s.t1, rr: rrFrom(buy), phaseBlock: null });
 
   if (s.passed === 7 && s.entry != null && s.stop != null) {
     if (s.outcome && CLOSED[s.outcome]) return none(`This setup already ${CLOSED[s.outcome]}. Wait for the next one.`);
@@ -126,7 +142,7 @@ export interface GateRule { key: string; title: string; ok: boolean | null; deta
 function useCall(row: ScanRow | undefined, held: boolean) {
   const { gate, tilt, guard, funds, model } = useDesk();
   return useMemo(() => {
-    const plan = readPlan(row?.setup ?? null, row?.ltp ?? 0);
+    const plan = readPlan(row?.setup ?? null, row?.ltp ?? 0, row?.phaseDetail ?? null);
     const fullRisk = gate?.params.risk_pct ?? 1;
     const capPct = gate?.params.max_position_pct ?? 50;
     const equity = funds?.equity ?? 0;
@@ -153,7 +169,7 @@ function useCall(row: ScanRow | undefined, held: boolean) {
     const st = gate?.status, g = guard, t = tilt?.status;
     const ready = plan.action === "buy" || plan.action === "limit";
     const rules: GateRule[] = [
-      { key: "setup", title: "Setup ready to buy", ok: ready, blocked: ready ? "" : plan.action === "wait" ? "setup not ready" : "no trade on this setup", detail: plan.say },
+      { key: "setup", title: "Setup ready to buy", ok: ready, blocked: ready ? "" : plan.phaseBlock ? plan.phaseBlock : plan.action === "wait" ? "setup not ready" : "no trade on this setup", detail: plan.say },
       { key: "held", title: "Not already holding it", blocked: "already holding it: manage the open trade", ok: !held, detail: held ? "Manage the open position above." : "" },
       { key: "size", title: "At least 1 share fits the risk", blocked: "stop too far for the risk allowed", ok: sizing ? sizing.shares > 0 : null,
         detail: sizing && sizing.shares === 0 ? `One share risks ₹${fmt(sizing.perShare)}, more than the ₹${fmt(sizing.riskBudget)} allowed.` : "" },
@@ -276,6 +292,8 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
         </p>
       </div>
 
+      {row?.phaseDetail?.current && <PhaseBlock ph={row.phaseDetail} />}
+
       {(order || lv) && (
         <dl className="flex flex-col gap-1.5 text-[12px]" aria-label="Order">
           {ltp > 0 && <Row k="Price now" v={fmt(ltp)} />}
@@ -371,6 +389,35 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
 
 const sentenceCase = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const sentence = (t: string) => sentenceCase(t) + ".";
+
+// Where the stock is in the cycle (Daily, with the Weekly above it) and which side is pushing, one plain line each.
+const PUSH = { buyers: "Buyers", sellers: "Sellers", none: "Neither side" } as const;
+function PhaseBlock({ ph }: { ph: PhaseResult }) {
+  const c = ph.current!;
+  const tf = c.interval === "1w" ? "week" : c.interval === "4h" ? "4H candle" : "day";
+  return (
+    <div className="flex flex-col gap-1.5 text-[12px]" aria-label="Market phase">
+      <div className="flex items-baseline gap-2">
+        <span className="text-fg-2">Phase</span>
+        <span className="num text-[11px] text-fg-3">{c.candles} {tf}{c.candles === 1 ? "" : "s"}</span>
+        <PhaseMark className="ml-auto" phase={c.phase} early={c.confidence === "early"} />
+      </div>
+      <p className="-mt-0.5 text-[11px] leading-snug text-fg-2">{c.reason}</p>
+      {ph.higher && (
+        <div className="flex items-baseline gap-2">
+          <span className="text-fg-2">{ph.higher.interval === "1w" ? "Weekly phase" : "Daily phase"}</span>
+          <PhaseMark className="ml-auto" phase={ph.higher.phase} early={ph.higher.confidence === "early"} />
+        </div>
+      )}
+      {ph.aggression && (
+        <div className="flex items-baseline gap-2" title={ph.aggression.reason}>
+          <span className="text-fg-2">Pushing now</span>
+          <span className={cn("ml-auto", ph.aggression.side === "buyers" ? "text-bull" : ph.aggression.side === "sellers" ? "text-bear" : "text-fg")}>{PUSH[ph.aggression.side]}</span>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function StatusIcon({ s }: { s: "pass" | "fail" | "skipped" | "ok" | "na" }) {
   if (s === "pass" || s === "ok") return <Check {...ICON} className="mt-px shrink-0 text-bull" aria-label="pass" />;

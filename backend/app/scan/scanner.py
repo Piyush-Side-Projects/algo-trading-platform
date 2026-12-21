@@ -8,6 +8,9 @@
 - Universe: everything else, with the reason it isn't on the other two lists.
 
 Cash delivery can't short, so bearish setups never reach Radar or Opportunity.
+
+Market phase on top: a stock in a phase that blocks new buys (Daily markdown or clear distribution, Weekly markdown)
+drops to Universe with that reason, and a stock accumulating near its range low goes on Radar even before a sweep.
 """
 from __future__ import annotations
 
@@ -22,6 +25,26 @@ CLOSED_OUTCOMES = {"stopped", "final", "t1_then_be"}
 
 
 def classify(res: AnalysisResult, lookback: int = 20) -> dict:
+    row = _classify(res, lookback)
+    ph = getattr(res, "phase", None)
+    if ph is None:
+        return row
+    if ph.current is not None:
+        row.update(phase=ph.current.phase, phase_confidence=ph.current.confidence, phase_reason=ph.current.reason)
+    if ph.higher is not None:
+        row["phase_higher"] = ph.higher.phase
+    if ph.aggression is not None:
+        row["aggression"] = ph.aggression.side
+    if ph.buy_block and row["list"] != "universe":
+        row["list"], row["reason"] = "universe", ph.buy_block
+    elif ph.radar and not ph.buy_block and row["list"] == "universe" and ph.current is not None:
+        cur = ph.current
+        row["list"] = "radar"
+        row["reason"] = f"Accumulating ₹{cur.range_low:,.2f}–{cur.range_high:,.2f}, price near the low: watch for a sweep of the low."
+    return row
+
+
+def _classify(res: AnalysisResult, lookback: int = 20) -> dict:
     c = res.candles
     last, prev = c[-1], c[-2] if len(c) > 1 else c[-1]
     row: dict = {

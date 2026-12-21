@@ -1,6 +1,6 @@
 // Small shared marks: 7-stage readiness bars and the call action tag.
 import { cn } from "@/lib/utils";
-import type { CallAction } from "../types";
+import type { CallAction, MarketPhase } from "../types";
 
 export function Readiness({ score }: { score: number }) {
   return (
@@ -23,4 +23,25 @@ const ACTION_LABEL: Record<CallAction, string> = { exit: "Exit", book_partial: "
 
 export function ActionTag({ a }: { a: CallAction }) {
   return <span className={cn("inline-flex h-5 items-center rounded-sm border px-1.5 text-[11px] font-medium", ACTION_TONE[a])}>{ACTION_LABEL[a]}</span>;
+}
+
+// Market phase mark: a small square in the phase colour and the phase name. Quieter than the call tag on purpose,
+// so the two never read as the same thing.
+const PHASE_TONE: Record<MarketPhase, string> = { accumulation: "bg-cta", markup: "bg-bull", distribution: "bg-warn", markdown: "bg-bear" };
+export const PHASE_LABEL: Record<MarketPhase, string> = { accumulation: "Accumulation", markup: "Markup", distribution: "Distribution", markdown: "Markdown" };
+
+export function PhaseDot({ phase, early }: { phase: MarketPhase; early?: boolean }) {
+  const name = `${PHASE_LABEL[phase]}${early ? " (early)" : ""}`;
+  return <span role="img" aria-label={`Phase ${name}`} title={name}
+    className={cn("inline-block size-1.5 shrink-0 rounded-[1px]", PHASE_TONE[phase], early && "opacity-50")} />;
+}
+
+export function PhaseMark({ phase, early, className }: { phase: MarketPhase; early?: boolean; className?: string }) {
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 whitespace-nowrap", className)}>
+      <span aria-hidden className={cn("inline-block size-1.5 shrink-0 rounded-[1px]", PHASE_TONE[phase], early && "opacity-50")} />
+      <span className="text-fg">{PHASE_LABEL[phase]}</span>
+      {early && <span className="text-fg-3">early</span>}
+    </span>
+  );
 }
