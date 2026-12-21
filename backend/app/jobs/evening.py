@@ -132,6 +132,8 @@ class EveningJob:
         self.today = today or datetime.now(IST).date()
         self.provider = StoredDataProvider(store, candles, remember_missing=False)
         self.bhav: dict[str, BhavRow] = {}
+        self._upstox_by_symbol: dict[str, str] | None = None
+        self._recent_bhav: dict[str, BhavRow] | None = None
         self.notes: dict[str, str] = {}
         self.rules = uni.FilterRules(settings.min_turnover_cr, settings.min_price, settings.min_history_days)
 
@@ -186,7 +188,7 @@ class EveningJob:
         for sym in self.store.extras():
             if sym in have:
                 continue
-            isin = (self.bhav[sym].isin if sym in self.bhav else None) or self.store.isin_for(sym)
+            isin = self._isin_for(sym)
             if not isin:
                 self.notes.setdefault("extras", "")
                 self.notes["extras"] = (self.notes["extras"] + f" {sym}: no ISIN yet;").strip()
@@ -194,6 +196,34 @@ class EveningJob:
             self.store.save_instrument(isin, symbol=sym)
             out.append({"symbol": sym, "isin": isin, "name": "", "sector": ""})
         return out
+
+    def _isin_for(self, sym: str) -> str | None:
+        """ISIN of an NSE symbol: today's bhavcopy, the stored lookup, the Upstox instrument master (it carries the
+        ISIN by trading symbol), then the latest bhavcopy of the past week (on weekends and holidays there is none
+        for today). Kite's master has no ISIN column, so it can't help here."""
+        if sym in self.bhav and self.bhav[sym].isin:
+            return self.bhav[sym].isin
+        if isin := self.store.isin_for(sym):
+            return isin
+        if self._upstox_by_symbol is None:
+            master = _try(self.src.upstox_master, label="upstox_instruments", notes=self.notes) or {}
+            self._upstox_by_symbol = {v.get("upstox_symbol"): k for k, v in master.items() if v.get("upstox_symbol")}
+        if isin := self._upstox_by_symbol.get(sym):
+            return isin
+        if self._recent_bhav is None:
+            self._recent_bhav = {}
+            for back in range(1, 8):
+                day = self.today - timedelta(days=back)
+                if day.weekday() >= 5:
+                    continue
+                try:
+                    self._recent_bhav = self.src.bhavcopy(day) or {}
+                except Exception:
+                    continue
+                if self._recent_bhav:
+                    break
+        row = self._recent_bhav.get(sym)
+        return row.isin if row and row.isin else None
 
     def sync_instruments(self, cands: list[dict]) -> None:
         sym_isin = {s: r.isin for s, r in self.bhav.items() if r.isin} | {c["symbol"]: c["isin"] for c in cands}

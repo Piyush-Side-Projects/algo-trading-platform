@@ -539,3 +539,22 @@ def test_evening_job_provider_does_not_remember_missing_stocks():
     with pytest.raises(ValueError):
         StoredDataProvider(store, MemoryCandleStore(), remember_missing=False).history("NOPE", "1d")
     assert store.extras() == []
+
+
+def test_extra_stock_isin_found_when_today_has_no_bhavcopy():
+    # Weekend run: no bhavcopy today and nothing stored. The ISIN comes from the Upstox master by symbol, else from
+    # the latest bhavcopy of the past week.
+    import dataclasses
+
+    feeds = FakeFeeds()
+    store = MemoryStore()
+    src = dataclasses.replace(feeds.sources(), bhavcopy=lambda d: {},
+                              upstox_master=lambda: {"INE0NEW01011": {"upstox_key": "NSE_EQ|INE0NEW01011", "upstox_symbol": "NEWCO"}})
+    job = EveningJob(store, MemoryCandleStore(), today=date(2026, 12, 20), sources=src)
+    assert job._isin_for("NEWCO") == "INE0NEW01011"
+    friday = date(2026, 12, 18)
+    src2 = dataclasses.replace(src, upstox_master=lambda: {},
+                               bhavcopy=lambda d: {"OLDCO": nse_eod.BhavRow("OLDCO", "INE0OLD01011", "EQ", bar(friday, 100), 1e9)}
+                               if d == friday else {})
+    job2 = EveningJob(store, MemoryCandleStore(), today=date(2026, 12, 20), sources=src2)
+    assert job2._isin_for("OLDCO") == "INE0OLD01011" and job2._isin_for("NOPE") is None
