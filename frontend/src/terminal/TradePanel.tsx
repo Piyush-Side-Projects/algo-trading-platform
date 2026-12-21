@@ -71,6 +71,19 @@ function plainFail(s: StageSetup): string {
   }
 }
 
+// Liquidity tags in plain words: PWL = previous week low, EQL×2 = equal lows ×2.
+const PERIOD: Record<string, string> = { D: "day", W: "week", M: "month" };
+export function levelWords(tag: string | null | undefined): string | null {
+  if (!tag) return null;
+  return tag.split(" + ").map((t) => {
+    const p = /^P([DWM])([HL])$/.exec(t);
+    if (p) return `previous ${PERIOD[p[1]]} ${p[2] === "H" ? "high" : "low"}`;
+    const eq = /^EQ([HL])×(\d+)$/.exec(t);
+    if (eq) return `equal ${eq[1] === "H" ? "highs" : "lows"} ×${eq[2]}`;
+    return t === "FVG" ? "unfilled gap" : t.toLowerCase();
+  }).join(" + ");
+}
+
 // The reasons behind the call, one per step, in plain words.
 interface Reason { key: string; ok: boolean | null; text: string }
 function reasons(s: StageSetup): Reason[] {
@@ -82,11 +95,12 @@ function reasons(s: StageSetup): Reason[] {
   const text: Record<string, [string, string]> = { // [passed, failed]
     bias: ["Uptrend on the higher timeframe, price in the cheap half, target above", "Trend not clear on the higher timeframe"],
     levels: [`Key levels marked: ${s.levels.filter((l) => l.name !== "swept level").slice(0, 2).map((l) => fmt(l.price)).join(", ")}`, "No clear levels"],
-    trap: [swept != null ? `Dipped below ${fmt(swept)} and closed back above it` : "Dipped below support and closed back above it", "No dip below support that closed back above"],
+    trap: [swept != null ? `Dipped below ${s.swept_tag ? `the ${levelWords(s.swept_tag)} ` : ""}${fmt(swept)} and closed back above it` : "Dipped below support and closed back above it",
+      s.swept_scope === "internal" ? "Only a minor low was taken, not a real one" : "No dip below support that closed back above"],
     confirmation: ["Strong move up broke the last swing high", "No strong move up after the dip"],
     entry: [z ? `Pulled back into the buy zone ${fmt(z[0])}–${fmt(z[1])}` : "Pulled back into the buy zone",
       s.plan_ready && z ? `Waiting for a pullback to ${fmt(z[0])}–${fmt(z[1])}` : "Buy zone missed or has no support inside"],
-    risk: [rr != null ? `Reward ${rr.toFixed(1)}x the risk${ref != null ? ` buying at ${fmt(ref)}` : ""} (${MIN_RR}x needed)` : "Reward meets the minimum", `Reward under ${MIN_RR}x the risk`],
+    risk: [rr != null ? `Reward ${rr.toFixed(1)}x the risk${ref != null ? ` buying at ${fmt(ref)}` : ""}${s.final_tag ? ` to the ${levelWords(s.final_tag)}` : ""} (${MIN_RR}x needed)` : "Reward meets the minimum", `Reward under ${MIN_RR}x the risk`],
   };
   // Daily candles always pass the time step, so it only shows when it fails. Steps after the first failure aren't
   // checked and stay out, except a ready limit plan, whose reward is already known before the fill.
@@ -242,6 +256,7 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
   const lv = !order && ref != null && stop != null && ref > stop;
   const t1 = order ? p.t1 : s?.final != null ? s.t1 : null;
   const fin = order ? p.target : s ? (s.final ?? s.t1) : null;
+  const steps = s?.steps ?? [];
   const rrText = (t: number) => `1 : ${((t - ref!) / (ref! - stop!)).toFixed(1)}`;
   // Win rate at which this reward : risk breaks even: risk / (risk + reward).
   const be = (t: number) => `${Math.round((100 * (ref! - stop!)) / (t - stop!))}%`;
@@ -270,7 +285,9 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
           <Row k="Stop-loss" v={fmt(stop!)} note={fromBuy(stop!, ref!)} tone="text-bear" />
           <Row k="Risk per share" v={`₹${fmt(ref! - stop!)}`} />
           {t1 != null && <Row k="Target 1" v={fmt(t1)} note={`${fromBuy(t1, ref!)}, sell half`} tone="text-bull" />}
-          {fin != null && <Row k={t1 != null ? "Final target" : "Target"} v={fmt(fin)} note={fromBuy(fin, ref!)} tone="text-bull" />}
+          {t1 != null && steps.map((x) => <Row key={x.price} k={sentenceCase(levelWords(x.tag)!)} v={fmt(x.price)} note={`${fromBuy(x.price, ref!)}, trail stop`} />)}
+          {fin != null && <Row k={t1 != null ? "Final target" : "Target"} v={fmt(fin)} note={fromBuy(fin, ref!)} tone="text-bull" strong />}
+          {fin != null && s?.final_why && fin === s.final && <dd className="-mt-1 text-right text-[11px] leading-snug text-fg-3">{sentence(s.final_why)}</dd>}
           {t1 != null && <Row k="Risk : Reward, T1" v={rrText(t1)} />}
           {fin != null && <Row k={t1 != null ? "Risk : Reward, final" : "Risk : Reward"} v={rrText(fin)} strong />}
           {fin != null && fin > ref! && <Row k="Break-even win rate" v={be(fin)} note={t1 != null && t1 > ref! ? `T1 ${be(t1)}` : undefined} />}
@@ -351,6 +368,9 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
     </section>
   );
 }
+
+const sentenceCase = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+const sentence = (t: string) => sentenceCase(t) + ".";
 
 function StatusIcon({ s }: { s: "pass" | "fail" | "skipped" | "ok" | "na" }) {
   if (s === "pass" || s === "ok") return <Check {...ICON} className="mt-px shrink-0 text-bull" aria-label="pass" />;

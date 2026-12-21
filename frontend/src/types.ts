@@ -67,6 +67,7 @@ export interface AnalysisResult {
   amd: AmdResult;
   ote: OteResult;
   seven_stage: StageModelResult;
+  key_levels?: RankedLevel[]; // untaken external liquidity around the last price, ranked
 }
 // Breaker and mitigation blocks
 export interface BreakerSetup {
@@ -263,6 +264,8 @@ export interface AmdPeriod {
   outcome: "open" | "target" | "stopped"; outcome_index: number | null; result_r: number | null; candle: AmdCandleRead | null; cash_note: string | null; note: string;
 }
 export interface AmdResult { parent: string | null; periods: AmdPeriod[]; current: AmdPeriod | null }
+// Ranked liquidity: external (where price goes) vs internal (stepping stones on the way)
+export interface RankedLevel { price: number; side: "buy_side" | "sell_side"; scope: "external" | "internal"; tag: string; why: string; score: number; age: number; r: number | null }
 // The 7-stage entry model
 export interface StageResult { stage: string; title: string; status: "pass" | "fail" | "skipped"; detail: string }
 export interface StageSetup {
@@ -270,6 +273,8 @@ export interface StageSetup {
   levels: { name: string; price: number }[]; ote_id: number | null; entry_index: number | null; entry: number | null; limit_entry: number | null;
   zone: [number, number] | null; ote_state: string | null; plan_ready: boolean; stop: number | null; t1: number | null;
   final: number | null; r_t1: number | null; r_final: number | null; outcome: string | null; result_r: number | null; cash_note: string | null; note: string;
+  final_tag?: string | null; final_why?: string | null; final_scope?: "external" | "internal" | null; steps?: RankedLevel[];
+  swept_tag?: string | null; swept_scope?: "external" | "internal" | null;
 }
 export interface RolloutStats { setups: number; target: number; wins: number; losses: number; scratches: number; win_rate: number | null; expectancy_r: number | null; total_r: number; max_drawdown_r: number; ready: boolean; note: string }
 export interface StageModelResult { setups: StageSetup[]; current: StageSetup | null; stage_counts: Record<string, number>; rollout: RolloutStats; rules_version: string }
@@ -282,6 +287,7 @@ export interface OteSetup {
   bias: "aligned" | "against" | "unclear"; htf_trend: string | null; factors: OteFactor[]; factor_count: number; quality: "high" | "thin";
   deepest_pct: number | null; state: "forming" | "waiting" | "entry" | "missed" | "shallow" | "invalidated" | "against_bias"; entry_mode: "limit" | "confirm";
   limit_entry: number; zone_index: number | null; entry_index: number | null; entry: number | null; stop: number; t1: number; final: number | null; final_source: string | null;
+  final_tag?: string | null; final_scope?: "external" | "internal" | null; steps?: RankedLevel[];
   r_t1: number | null; r_final: number | null; meets_rr: boolean; outcome: "open" | "t1_then_be" | "final" | "stopped" | "t1_open"; outcome_index: number | null;
   result_r: number | null; cash_note: string | null; note: string;
 }

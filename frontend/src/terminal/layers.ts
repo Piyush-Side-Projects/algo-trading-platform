@@ -16,7 +16,7 @@ export const NO_LAYERS: Layers = {
   sessions: false, openingRange: false, prevDay: false, sweepSetups: false,
   absorption: false, flowReactions: false, commitment: false,
   sdZones: false, usedSdZones: false, sdSetups: false, cfGrades: false, cfAll: false,
-  premiumDiscount: false, pastRanges: false, inducement: false, breaks: false, breakers: false, amd: false, ote: false,
+  premiumDiscount: false, pastRanges: false, inducement: false, breaks: false, breakers: false, amd: false, ote: false, plan: false, keyLevels: false,
 };
 
 export const defaults = (specs: ParamSpec[]) => Object.fromEntries(specs.map((s) => [s.name, s.default]));

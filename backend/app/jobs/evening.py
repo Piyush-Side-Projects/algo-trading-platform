@@ -527,11 +527,11 @@ class EveningJob:
             alert = self.store.add_alert(
                 "opportunity", f"{r['symbol']} in the buy zone",
                 f"₹{r['zone_low']:,.2f}–{r['zone_high']:,.2f}, stop ₹{r['stop']:,.2f}, T1 ₹{r['t1']:,.2f}"
-                + (f", final ₹{r['final']:,.2f} ({r['r_final']}R)" if r.get("final") else "") + "."
+                + (f", final ₹{r['final']:,.2f} ({(r['final_tag'] + ', ') if r.get('final_tag') else ''}{r['r_final']}R)" if r.get("final") else "") + "."
                 + "".join(f" {b['label']}." for b in r.get("badges", []) if b.get("level") == "warn"),
                 symbol=r["symbol"], dedupe=key)
             if alert:
-                call = {k: r.get(k) for k in ("symbol", "isin", "entry", "zone_low", "zone_high", "stop", "t1", "final", "r_final", "reason")}
+                call = {k: r.get(k) for k in ("symbol", "isin", "entry", "zone_low", "zone_high", "stop", "t1", "final", "final_tag", "r_final", "reason")}
                 self.store.add_call({**call, "kind": "entry", "as_of": as_of, "h4": (r.get("h4") or {}).get("note")})
         opp = [r["symbol"] for r in rows if r.get("list") == "opportunity"]
         radar = [r["symbol"] for r in rows if r.get("list") == "radar"]

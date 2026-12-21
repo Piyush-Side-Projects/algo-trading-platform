@@ -8,14 +8,14 @@ Stages, evaluated for every liquidity sweep in order; the first failure stops th
 3. Time: the London / New York rule does not exist on NSE. Daily / 4H candles span the session, so the stage
    passes with a note; on 1H and below the trigger candle must avoid the first / last `edge_minutes` of the session.
    Event days (results, RBI, budget) are checked by the risk gate.
-4. Trap: the sweep is against the bias (sell-side sweep for a bullish bias), wicks through a marked level and closes
-   back inside (not broken through). A sweep is a reason to pay attention, not to enter.
+4. Trap: the sweep is against the bias (sell-side sweep for a bullish bias), takes external liquidity (a previous
+   day / week / month level, equal lows / highs or a real swing, not a minor internal one), and closes back inside. A sweep is a reason to pay attention, not to enter.
 5. Confirmation: displacement in the bias direction, a CHoCH / BOS of the last minor swing and an FVG left behind
    (the OTE qualifying leg plus an FVG inside the leg). Internal structure stands in for 15m / 5m (4H on Daily).
 6. Entry: the OTE (62–79%, 70.5%) of that leg overlaps an FVG or order block and sits on the right side of the period
    open; price must actually reach it (no chase).
 7. Risk & management: stop beyond the sweep extreme + buffer, T1 at the leg's extreme (half off, stop to breakeven),
-   final at the draw on liquidity; at least `min_rr` to the final target.
+   final at the best ranked untaken external liquidity (see range_liquidity); at least `min_rr` to the final target.
 
 The rollout plan (backtest 50 passing setups in R, freeze the rules, start live at reduced risk) is supported by
 `rollout_backtest` and `rules_version`. Trades are made by hand on Kite.
@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from app.analysis.ote import OteParams, OteSetup
 from app.analysis.premium_discount import half_of, location_at
+from app.analysis.range_liquidity import LiqLevel, LiquidityRankParams, RankedLevel, build_levels, swept_scope
 from app.core.models import Candle
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -40,7 +41,7 @@ BLOCKER = {
     "bias": "Unclear higher-timeframe bias: sit on your hands.",
     "levels": "No clear levels mapped: nothing to trade against.",
     "time": "Trigger outside the allowed window (or before major news).",
-    "trap": "No sweep against the bias that closed back inside: nothing has trapped anyone yet.",
+    "trap": "No sweep of external liquidity against the bias that closed back inside: nothing has trapped anyone yet.",
     "confirmation": "Sweep with no displacement / CHoCH / FVG: the market hasn't turned.",
     "entry": "Price never reached the OTE zone, or the zone has no FVG / OB / right side of the open: missed, don't chase.",
     "risk": "Reward to the final target is under the minimum: skip it.",
@@ -83,6 +84,12 @@ class StageSetup(BaseModel):
     stop: float | None = None
     t1: float | None = None
     final: float | None = None
+    final_tag: str | None = None  # "PWH + EQH×2"
+    final_why: str | None = None  # the ranked reads behind the final target
+    final_scope: str | None = None  # "external" | "internal"
+    steps: list[RankedLevel] = []  # stepping stones between T1 and the final target
+    swept_tag: str | None = None  # what the trap took: "PWL", "EQL×2", "Swing low", "minor low"
+    swept_scope: str | None = None  # "external" | "internal"
     r_t1: float | None = None
     r_final: float | None = None
     outcome: str | None = None
@@ -176,9 +183,13 @@ def rollout_backtest(results: list[float], target: int = 50) -> RolloutStats:
 
 def analyze_stages(candles: list[Candle], interval_minutes: int, external, liquidity, fvgs, order_blocks, trend_at,
                    pd_ranges, eq_pct: float, amd_periods: list | None, ote_setups: list[OteSetup],
-                   p: StageParams | None = None, ote_params: OteParams | None = None) -> StageModelResult:
+                   p: StageParams | None = None, ote_params: OteParams | None = None, levels: list[LiqLevel] | None = None,
+                   rank: LiquidityRankParams | None = None) -> StageModelResult:
     p = p or StageParams()
-    version = rules_version(p, ote_params or OteParams())
+    rank = rank or LiquidityRankParams()
+    version = rules_version(p, ote_params or OteParams(), rank)
+    if levels is None:
+        levels = build_levels(candles, None, liquidity.pools, fvgs)
     by_sweep = {o.sweep_index: o for o in ote_setups}
     out: list[StageSetup] = []
     for sw in liquidity.sweeps:
@@ -216,11 +227,16 @@ def analyze_stages(candles: list[Candle], interval_minutes: int, external, liqui
             mins = t.hour * 60 + t.minute
             ok = 9 * 60 + 15 + p.edge_minutes <= mins <= 15 * 60 + 30 - p.edge_minutes - interval_minutes
             res["time"] = (ok, f"Trigger at {t:%H:%M} IST" + ("" if ok else f": within {p.edge_minutes} min of the open / close, thin."))
-        # Stage 4: the trap.
+        # Stage 4: the trap. It must take external liquidity: a minor internal sweep is inducement, not the main sweep.
         against = sw.direction == d  # a bullish setup needs a sell-side sweep (whose direction reads "bullish")
         inside = sw.status != "broke_through"
-        res["trap"] = (against and inside, (f"Swept {'below' if bull else 'above'} {sw.level:,.2f} to {sw.extreme:,.2f} and closed back inside." if against and inside
-                                            else "Sweep was with the bias, not a trap against it." if not against else "Price broke through and stayed: not a trap."))
+        scope, tag = swept_scope(levels, sw, liquidity.pools)
+        took_ext = scope == "external" or not rank.trap_external
+        what = f" ({tag})" if tag else ""
+        res["trap"] = (against and inside and took_ext, (
+            f"Swept {'below' if bull else 'above'} {sw.level:,.2f}{what} to {sw.extreme:,.2f} and closed back inside." if against and inside and took_ext
+            else "Sweep was with the bias, not a trap against it." if not against else "Price broke through and stayed: not a trap." if not inside
+            else f"Swept only a minor internal {'low' if bull else 'high'} {sw.level:,.2f}: inducement, wait for external liquidity."))
         # Stage 5: confirmation (qualifying leg + FVG inside it).
         o = by_sweep.get(k)
         fvg = next((g for g in fvgs if o and g.direction == d and o.origin_index <= g.index <= o.end_index), None) if o else None
@@ -257,11 +273,12 @@ def analyze_stages(candles: list[Candle], interval_minutes: int, external, liqui
                     failed = s
         passed = sum(1 for s in stages if s.status == "pass")
         st = StageSetup(id=len(out) + 1, sweep_index=k, direction=d, stages=stages, passed=passed, first_failed=failed,
-                        blocker=BLOCKER.get(failed) if failed else None, levels=lv)
+                        blocker=BLOCKER.get(failed) if failed else None, levels=lv, swept_tag=tag or None, swept_scope=scope)
         st.cash_note = None if bull else "Cash delivery can't short: a bearish 7-stage setup is a reason to take profits or not buy."
         if o is not None:
             st.ote_id = o.id
             st.stop, st.t1, st.final, st.r_t1, st.r_final = o.stop, o.t1, o.final, o.r_t1, o.r_final
+            st.final_tag, st.final_why, st.final_scope, st.steps = o.final_tag, o.final_source, o.final_scope, o.steps
             st.limit_entry, st.zone, st.ote_state = o.limit_entry, list(o.zone), o.state
             # Waiting for the pullback: everything but the fill is known, so the limit order can go in now.
             st.plan_ready = (o.state == "waiting" and failed == "entry" and zone_ok and open_ok

@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from app.analysis.breaks import BreakParams, BreakResult, analyze_breaks
 from app.analysis.power_of_three import AmdParams, AmdResult, analyze_amd
 from app.analysis.ote import OteParams, OteResult, analyze_ote
+from app.analysis.range_liquidity import LiquidityRankParams, RankedLevel, build_levels, current_levels
 from app.analysis.seven_stage import StageModelResult, StageParams, analyze_stages
 from app.analysis.candles import CandleAnalysis, CandleParams, analyze_candles
 from app.analysis.fvg import INTERVAL_MINUTES, Fvg, FvgParams, analyze_fvgs
@@ -54,6 +55,7 @@ class AnalysisRequest(BaseModel):
     amd: AmdParams = AmdParams()
     ote: OteParams = OteParams()
     seven_stage: StageParams = StageParams()
+    liquidity_rank: LiquidityRankParams = LiquidityRankParams()
     htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
 
 
@@ -82,6 +84,7 @@ class AnalysisResult(BaseModel):
     amd: AmdResult
     ote: OteResult
     seven_stage: StageModelResult
+    key_levels: list[RankedLevel] = []  # untaken external liquidity around the last price, ranked (a few per side)
 
 
 
@@ -131,9 +134,13 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
                            req.premium_discount.ltf_max_minutes)
     brks = analyze_breaks(candles, mins, external, internal, liquidity, fvgs, trend_at, pd.ranges, eqp, req.breaks)
     amd = analyze_amd(candles, interval, external, internal, fvgs, liquidity.pools, trend_at, pd.ranges, eqp, req.amd)
-    ote = analyze_ote(candles, external, internal, liquidity, fvgs, order_blocks, trend_at, amd.periods, req.ote)
+    tol = req.liquidity.equal_tolerance_pct
+    levels = build_levels(candles, mins, liquidity.pools, fvgs, tol)
+    ote = analyze_ote(candles, external, internal, liquidity, fvgs, order_blocks, trend_at, amd.periods, req.ote,
+                      levels, req.liquidity_rank)
     stages = analyze_stages(candles, mins, external, liquidity, fvgs, order_blocks, trend_at, pd.ranges, eqp, amd.periods,
-                            ote.setups, req.seven_stage, req.ote)
+                            ote.setups, req.seven_stage, req.ote, levels, req.liquidity_rank)
+    key = current_levels(levels, len(candles) - 1, candles[-1].close, tol, age_full=req.liquidity_rank.age_full) if candles else []
     confluence = analyze_confluence(candles, INTERVAL_MINUTES.get(interval, 24 * 60), external, internal, liquidity,
                                     order_blocks, fvgs, volume, sessions, zones, htf_trend, trend_at, htf_bundle,
                                     req.volume.low_ratio, req.supply_demand, req.confluence,
@@ -143,4 +150,5 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
                           internal=internal, realignments=internal_realignments(external, internal),
                           htf_interval=htf_name, htf_trend=htf_trend,
                           liquidity=liquidity, order_blocks=order_blocks, fvgs=fvgs, volume=volume, sessions=sessions, order_flow=order_flow, zones=zones, confluence=confluence,
-                          premium_discount=pd, inducement=ind, breakers=brk, breaks=brks, amd=amd, ote=ote, seven_stage=stages)
+                          premium_discount=pd, inducement=ind, breakers=brk, breaks=brks, amd=amd, ote=ote, seven_stage=stages,
+                          key_levels=key)
