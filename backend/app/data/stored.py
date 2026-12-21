@@ -1,4 +1,4 @@
-"""Market data read from the cloud stores: Parquet candles on S3 saved by the evening job (NSE daily, Yahoo 1h),
+"""Market data read from the cloud stores: Parquet candles on S3 saved by the evening job (NSE daily, Upstox 1h),
 looked up by ISIN through the state table so a renamed stock keeps its history.
 
 A stock outside the scanned universe (an open position in a small cap, say) has nothing stored. When the app asks

@@ -53,7 +53,7 @@ def mark_read(req: ReadRequest, store: Store = Depends(get_store)) -> dict[str, 
 
 @router.get("/data/status")
 def data_status(store: Store = Depends(get_store)) -> dict[str, Any]:
-    """Per-stock data-quality flags from the last scan (daily from NSE, 4H from Yahoo)."""
+    """Per-stock data-quality flags from the last scan (daily from NSE, 4H from Upstox)."""
     head, rows = store.latest_scan()
     return {"as_of": head.get("as_of") if head else None, "sources": head.get("sources") if head else None,
             "stocks": {r["symbol"]: r.get("data") for r in rows}}

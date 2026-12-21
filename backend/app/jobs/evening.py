@@ -3,22 +3,22 @@
 1. Universe (weekly, or when none is stored): the Nifty 200 list from NSE (symbol, ISIN, sector), the Kite and Upstox
    instrument masters joined on ISIN, then the hard filters in app/scan/universe.py.
 2. Daily candles for every Nifty 200 stock from today's NSE bhavcopy (one file covers all). A stock seen for the first
-   time, or with a gap in its history, is backfilled from Yahoo (split-adjusted). A new NSE bar that gaps more than 35%
-   from the last close looks like a split / bonus, so the adjusted history is refetched from Yahoo. If NSE can't be
-   reached, Yahoo's daily bar is used and flagged.
-3. 1h candles from Yahoo for universe members only (about 730 days on first load, then the last few days); 4H is built
-   from them (9:15-13:15 and 13:15-15:30).
+   time, or with a gap in its history, is backfilled from Upstox (split-adjusted). A new NSE bar that gaps more than 35%
+   from the last close looks like a split / bonus, so the adjusted history is refetched from Upstox. If NSE can't be
+   reached, Upstox's daily bar is used and flagged.
+3. 1h candles from Upstox for universe members only (about 8 months on first load, then the last few days); 4H is
+   built from them (9:15-13:15 and 13:15-15:30).
 4. Daily analysis (Weekly as the higher timeframe) and the 7-stage model -> Universe / Radar / Opportunity. Radar and
    Opportunity stocks also get a 4H read; with no 4H data the row says "Daily-only". Badges: sector, results soon,
    F&O ban.
-5. Nifty 50 daily closes (Yahoo ^NSEI) for the Report benchmark.
+5. Nifty 50 daily closes (NSE index files, Upstox if they fail) for the Report benchmark.
 6. Save the scan; write a call + alert for each new Opportunity (de-duplicated per stock and setup, so a retried job
    never alerts twice); a digest alert; a data alert when sources failed.
 
 Candles are stored per ISIN as Parquet (S3); everything else is state in DynamoDB.
 
-The first run backfills years of history for ~200 stocks, so downloads run in parallel threads, Yahoo is skipped for
-the rest of the run after repeated failures (it blocks some cloud servers), and the job watches a time budget: when
+The first run backfills history for every stock, so downloads run in parallel threads, Upstox is skipped for the rest
+of the run after repeated failures, and the job watches a time budget: when
 the Lambda is close to its 15-minute limit it stops downloading, still saves a scan from what it has, and returns
 "partial": true so the caller runs it again (the next run continues where this one stopped).
 Every series carries a data-quality flag: {"status": "ok" | "stale" | "missing", "source", "last", "note"}.
@@ -39,7 +39,7 @@ from app.cloud.candles import CandleStore
 from app.cloud.store import Store
 from app.config import settings
 from app.core.models import Candle
-from app.data import instruments, nse_eod, yahoo
+from app.data import instruments, nse_eod, upstox
 from app.data.nse_eod import BhavRow
 from app.data.stored import StoredDataProvider
 from app.scan import universe as uni
@@ -49,13 +49,14 @@ log = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
 SPLIT_GAP = 0.35
 WORKERS = 8                 # parallel downloads (I/O bound)
-YAHOO_TRIP = 8              # consecutive Yahoo failures that switch Yahoo off for the rest of the run
+HISTORY_TRIP = 8            # consecutive Upstox failures that switch it off for the rest of the run
 RESERVE_S = 150             # seconds kept back for the analysis and saving the scan
-YAHOO_PARALLEL = 2          # Yahoo rate-limits (429) quickly, so at most this many Yahoo calls at once
+HISTORY_PARALLEL = 4        # Upstox calls at once (app/data/upstox.py also spaces them under its rate limit)
 NSE_WORKERS = 4             # parallel NSE archive downloads
 HISTORY_DAYS = 430          # calendar days of NSE daily files for the first load (~300 sessions)
 HISTORY_TARGET = 260        # sessions a stock should have before the NSE backfill stops for it
-YAHOO_BACKFILL_BELOW = 200  # stored daily bars under which Yahoo is asked for the full history
+SOFT_SOURCES = {"results_calendar"}  # badge-only data (results soon)
+BACKFILL_BELOW = 200        # stored daily bars under which Upstox is asked for the full (adjusted) history
 WEEKLY_TREND_SESSIONS = 130  # about 6 months: fewer Daily bars than this rarely form a Weekly trend
 
 
@@ -84,11 +85,11 @@ class OutOfTime(Exception):
 class Sources:
     """Every outside fetch, so tests (and a future Upstox / Kite data source) can swap them."""
     bhavcopy: Callable[[date], dict[str, BhavRow]] = nse_eod.fetch_bhavcopy
-    yahoo: Callable[..., list[Candle]] = yahoo.fetch
+    history: Callable[..., list[Candle]] = upstox.fetch  # (instrument key, interval, rng)
     index_list: Callable[[], list[dict]] = lambda: nse_eod.fetch_index_list(
         nse_eod.INDEX_LIST_URLS.get(settings.universe_index, nse_eod.NIFTY200_URL))
     surveillance: Callable[[], set[str]] = nse_eod.fetch_surveillance
-    results: Callable[[], dict[str, str]] = nse_eod.fetch_results_calendar
+    results: Callable[..., dict[str, str]] = nse_eod.fetch_results_calendar  # (symbol -> company name)
     fo_ban: Callable[[date], set[str]] = nse_eod.fetch_fo_ban
     index_close: Callable[[date], Candle | None] = nse_eod.fetch_index_close
     kite_master: Callable[[], dict[str, dict]] = instruments.fetch_kite
@@ -115,7 +116,7 @@ def _try(fn, *args, label: str, notes: dict[str, str]):
         return out
     except nse_eod.NotPublished as e:
         notes[label] = f"not published: {e}"
-    except (nse_eod.NseError, instruments.InstrumentError, yahoo.YahooError, OSError) as e:
+    except (nse_eod.NseError, instruments.InstrumentError, upstox.UpstoxError, OSError) as e:
         notes[label] = f"not checked: {e}"
     return None
 
@@ -126,8 +127,8 @@ class EveningJob:
         """deadline: time.monotonic() value after which no new downloads start (None = no limit)."""
         self.store, self.candles, self.src = _Serialized(store), candles, sources or Sources()
         self.deadline, self.workers = deadline, workers
-        self._yahoo_fails, self._yahoo_off, self._lock = 0, "", threading.Lock()
-        self._yahoo_slots = threading.Semaphore(YAHOO_PARALLEL)
+        self._hist_fails, self._hist_off, self._lock = 0, "", threading.Lock()
+        self._hist_slots = threading.Semaphore(HISTORY_PARALLEL)
         self.skipped: set[str] = set()
         self.today = today or datetime.now(IST).date()
         self.provider = StoredDataProvider(store, candles, remember_missing=False)
@@ -138,24 +139,26 @@ class EveningJob:
         self.rules = uni.FilterRules(settings.min_turnover_cr, settings.min_price, settings.min_history_days)
 
     # ---------- outside fetches ----------
-    def yahoo(self, sym: str, interval: str, rng: str | None = "__default__") -> list[Candle]:
-        """self.src.yahoo with the time budget and a breaker: after YAHOO_TRIP failures in a row, stop asking."""
+    def history(self, key: str, interval: str, rng: str | None = None) -> list[Candle]:
+        """self.src.history (Upstox) with the time budget and a breaker: after HISTORY_TRIP failures in a row, stop
+        asking. key: an ISIN, or an Upstox index key."""
         if self.deadline is not None and time.monotonic() > self.deadline:
             raise OutOfTime()
-        if self._yahoo_off:
-            raise yahoo.YahooError(self._yahoo_off)
+        if self._hist_off:
+            raise upstox.UpstoxError(self._hist_off)
+        key = key if "|" in key else upstox.stock_key(key)
         try:
-            with self._yahoo_slots:
-                out = self.src.yahoo(sym, interval) if rng == "__default__" else self.src.yahoo(sym, interval, rng)
-        except yahoo.YahooError as e:
+            with self._hist_slots:
+                out = self.src.history(key, interval, rng)
+        except upstox.UpstoxError as e:
             with self._lock:
-                self._yahoo_fails += 1
-                if self._yahoo_fails >= YAHOO_TRIP and not self._yahoo_off:
-                    self._yahoo_off = f"skipped: Yahoo failed {YAHOO_TRIP} times in a row ({e})"
-                    self.notes["yahoo"] = self._yahoo_off
+                self._hist_fails += 1
+                if self._hist_fails >= HISTORY_TRIP and not self._hist_off:
+                    self._hist_off = f"skipped: Upstox failed {HISTORY_TRIP} times in a row ({e})"
+                    self.notes["upstox_history"] = self._hist_off
             raise
         with self._lock:
-            self._yahoo_fails = 0
+            self._hist_fails = 0
         return out
 
     def _parallel(self, fn, items: list[dict]) -> list:
@@ -265,7 +268,7 @@ class EveningJob:
     # ---------- candles ----------
     def backfill_from_nse(self, cands: list[dict]) -> None:
         """Daily history from NSE's own daily files (one file = every stock for one day), for stocks with short history.
-        Yahoo refuses many cloud servers, NSE's archive doesn't. NSE prices aren't split-adjusted, so a series is cut
+        It needs no outside account and is one request per day for every stock. NSE prices aren't split-adjusted, so a series is cut
         after its last >35% overnight gap (a split or bonus) rather than mixing pre- and post-split prices."""
         from app.report.report import NIFTY
         short = {c["symbol"]: c["isin"] for c in cands if len(self.candles.load(c["isin"], "1d")) < HISTORY_TARGET}
@@ -339,30 +342,30 @@ class EveningJob:
         source, note = "nse", ""
         # gap check: a new NSE bar more than a week after the last stored bar means missing history
         gap = bool(stored) and (self.today - ist_date(stored[-1].ts)).days > 7
-        if len(stored) < YAHOO_BACKFILL_BELOW or gap:
+        if len(stored) < BACKFILL_BELOW or gap:
             try:
-                stored = self.candles.save(isin, "1d", self.yahoo(sym, "1d"), replace=not gap)
-                source, note = "yahoo", "history backfilled from Yahoo (split-adjusted)"
-            except yahoo.YahooError as e:
+                stored = self.candles.save(isin, "1d", self.history(isin, "1d"), replace=not gap)
+                source, note = "upstox", "history backfilled from Upstox (split-adjusted)"
+            except upstox.UpstoxError as e:
                 note = f"backfill failed: {e}"
         if new and (not stored or ist_date(new.ts) > ist_date(stored[-1].ts)):
             last = stored[-1] if stored else None
             jump = abs(new.open / last.close - 1) if last and last.close else 0
             if jump > SPLIT_GAP:
                 try:
-                    stored = self.candles.save(isin, "1d", self.yahoo(sym, "1d"), replace=True)
-                    source, note = "yahoo", f"{jump:.0%} gap: split/bonus suspected, adjusted history refetched"
-                except yahoo.YahooError as e:
+                    stored = self.candles.save(isin, "1d", self.history(isin, "1d"), replace=True)
+                    source, note = "upstox", f"{jump:.0%} gap: split/bonus suspected, adjusted history refetched"
+                except upstox.UpstoxError as e:
                     stored = self.candles.save(isin, "1d", [new])
-                    note = f"{jump:.0%} gap looks like a split/bonus but Yahoo failed ({e}); history unadjusted"
+                    note = f"{jump:.0%} gap looks like a split/bonus but Upstox failed ({e}); history unadjusted"
             else:
                 stored = self.candles.save(isin, "1d", [new])
         elif not new and not self.notes.get("bhavcopy", "").startswith(("ok", "not published")):
-            try:  # NSE unreachable: take Yahoo's last few daily bars instead
-                stored = self.candles.save(isin, "1d", self.yahoo(sym, "1d", "5d"))
-                source, note = "yahoo", "NSE unreachable; Yahoo daily bar used"
-            except yahoo.YahooError as e:
-                note = f"NSE and Yahoo both failed ({e})"
+            try:  # NSE unreachable: take Upstox's last few daily bars instead
+                stored = self.candles.save(isin, "1d", self.history(isin, "1d", "5d"))
+                source, note = "upstox", "NSE unreachable; Upstox daily bar used"
+            except upstox.UpstoxError as e:
+                note = f"NSE and Upstox both failed ({e})"
         if not stored:
             q = {"status": "missing", "source": source, "last": None, "note": note or "no daily data"}
         else:
@@ -375,7 +378,7 @@ class EveningJob:
 
     def update_index(self) -> None:
         """Nifty 50 daily bars for the Report's benchmark, from NSE's index close files (history: backfill_index);
-        Yahoo ^NSEI only if NSE fails."""
+        Upstox only if NSE fails."""
         from app.report.report import NIFTY
         stored = self.candles.load(NIFTY, "1d")
         try:
@@ -391,11 +394,11 @@ class EveningJob:
         except (nse_eod.NseError, OSError) as e:
             log.warning("NSE index file failed: %s", e)
         try:
-            self.candles.save(NIFTY, "1d", self.yahoo("^NSEI", "1d", None if len(stored) < 200 else "1mo"))
+            self.candles.save(NIFTY, "1d", self.history(upstox.INDEX_KEYS["^NSEI"], "1d", None if len(stored) < 200 else "1mo"))
             self.notes["nifty50"] = "ok"
         except OutOfTime:
             self.notes["nifty50"] = "not checked: out of time, next run"
-        except yahoo.YahooError as e:
+        except upstox.UpstoxError as e:
             self.notes["nifty50"] = f"not checked: {e}"
 
     def update_hourly(self, c: dict, daily_last: str | None) -> dict:
@@ -407,15 +410,15 @@ class EveningJob:
             rng = "5d" if gap <= 4 else "60d" if gap <= 55 else None
         note = ""
         try:
-            stored = self.candles.save(isin, "1h", self.yahoo(sym, "1h", rng))
-        except yahoo.YahooError as e:
-            note = f"Yahoo 1h failed: {e}"
+            stored = self.candles.save(isin, "1h", self.history(isin, "1h", rng))
+        except upstox.UpstoxError as e:
+            note = f"Upstox 1h failed: {e}"
         if not stored:
-            q = {"status": "missing", "source": "yahoo", "last": None, "note": note or "no 1h data"}
+            q = {"status": "missing", "source": "upstox", "last": None, "note": note or "no 1h data"}
         else:
             last = ist_date(stored[-1].ts).isoformat()
             ok = daily_last is None or last >= daily_last
-            q = {"status": "ok" if ok else "stale", "source": "yahoo", "last": last,
+            q = {"status": "ok" if ok else "stale", "source": "upstox", "last": last,
                  "note": note or ("" if ok else f"1h bars end {last}, daily ends {daily_last}")}
         self.store.set_quality(isin, "4h", q)
         return q
@@ -467,12 +470,12 @@ class EveningJob:
         except OutOfTime:
             self.skipped.add(m["symbol"] + ":1h")
             stored = self.candles.load(m["isin"], "1h")
-            return {"status": "stale" if stored else "missing", "source": "yahoo",
+            return {"status": "stale" if stored else "missing", "source": "upstox",
                     "last": ist_date(stored[-1].ts).isoformat() if stored else None,
                     "note": "not updated: out of time, next run"}
         except Exception as e:
             log.exception("hourly update failed for %s", m["symbol"])
-            return {"status": "missing", "source": "yahoo", "last": None, "note": f"error: {e}"}
+            return {"status": "missing", "source": "upstox", "last": None, "note": f"error: {e}"}
 
     # ---------- run ----------
     def run(self, refresh_universe: bool = False) -> dict:
@@ -484,7 +487,8 @@ class EveningJob:
         dq = dict(zip([c["isin"] for c in cands], self._parallel(self._daily, cands)))
         self._parallel(self._daily, extras)
         uni_state = self.refresh_universe(cands, force=refresh_universe)
-        results = _try(self.src.results, label="results_calendar", notes=self.notes)
+        results = _try(self.src.results, {m["symbol"]: m.get("name") or "" for m in uni_state["members"]},
+                       label="results_calendar", notes=self.notes)
         fo_ban = _try(self.src.fo_ban, self.today, label="fo_ban", notes=self.notes)
         if fo_ban is None and self.notes["fo_ban"].startswith("not published"):
             fo_ban = set()  # no file = no stocks in ban (holiday / none listed)
@@ -534,7 +538,8 @@ class EveningJob:
         self.store.add_alert("digest", f"Evening scan {as_of}: {counts['opportunity']} in buy zone, {counts['radar']} on radar",
                              ("Buy zone: " + ", ".join(opp) + ". " if opp else "") + ("Radar: " + ", ".join(radar) + "." if radar else "No setups today."),
                              dedupe=f"digest#{as_of}")
-        failed = {k: v for k, v in self.notes.items() if not v.startswith(("ok", "not published"))}
+        # Soft sources only feed badges, which already say "not checked": they don't raise a data alert.
+        failed = {k: v for k, v in self.notes.items() if k not in SOFT_SOURCES and not v.startswith(("ok", "not published"))}
         if bad or failed:
             self.store.add_alert("data", f"Data issues: {len(bad)} stock(s), {len(failed)} source(s)",
                                  "; ".join(f"{k}: {v}" for k, v in failed.items())

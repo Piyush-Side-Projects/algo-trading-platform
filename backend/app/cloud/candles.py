@@ -2,7 +2,7 @@
 
 One file per stock and interval, keyed by ISIN so a rename never mixes two stocks' history:
   s3://<bucket>/candles/1d/INE002A01018.parquet   daily bars (Weekly / Monthly are built from them)
-  s3://<bucket>/candles/1h/INE002A01018.parquet   1h bars from Yahoo (4H is built from them)
+  s3://<bucket>/candles/1h/INE002A01018.parquet   1h bars from Upstox (4H is built from them)
 Columns: ts (epoch seconds, UTC, bar start), open, high, low, close (DOUBLE), volume (BIGINT), sorted by ts.
 
 DuckDB writes and reads the files (no pandas / pyarrow, so the Lambda stays small). For backtests the same files can
