@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import type { Trend } from "../types";
 import { TIMEFRAMES, useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
+import { PhaseMark } from "./bits";
 
 type Overlay = "call" | "swings" | "structure" | "retests" | "ob" | "fvg" | "breaker" | "pd" | "ote" | "idm" | "liquidity" | "volume";
 const OVERLAYS: { key: Overlay; label: string; title: string }[] = [
@@ -92,6 +93,16 @@ export default function ChartWorkspace() {
             <span><span className="label mr-1 text-[10px]">Ext</span><span className={trendTone(data.external.trend)}>{data.external.trend}</span></span>
             <span><span className="label mr-1 text-[10px]">Int</span><span className={trendTone(data.internal.trend)}>{data.internal.trend}</span></span>
             {data.htf_interval && <span><span className="label mr-1 text-[10px]">{data.htf_interval} trend</span><span className={trendTone(data.htf_trend)}>{data.htf_trend ?? "–"}</span></span>}
+            {data.phase?.current && (
+              <span className="flex items-center" title={data.phase.current.reason}>
+                <span className="label mr-1.5 text-[10px]">Phase</span><PhaseMark phase={data.phase.current.phase} early={data.phase.current.confidence === "early"} />
+              </span>
+            )}
+            {data.phase?.higher && (
+              <span className="flex items-center" title={data.phase.higher.reason}>
+                <span className="label mr-1.5 text-[10px]">{data.phase.higher.interval} phase</span><PhaseMark phase={data.phase.higher.phase} early={data.phase.higher.confidence === "early"} />
+              </span>
+            )}
             {pd && <span className="num"><span className="label mr-1 font-sans text-[10px]">EQ</span><span className="text-fg">{fmt(pd.equilibrium)}</span></span>}
           </div>
         )}

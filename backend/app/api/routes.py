@@ -7,6 +7,7 @@ from app.analysis import CandleParams, StructureParams
 from app.analysis.fvg import FvgParams
 from app.analysis.liquidity import LiquidityParams
 from app.analysis.orderblocks import OrderBlockParams
+from app.analysis.phase import PhaseParams
 from app.analysis.resample import HTF_FOR, htf_candles, weekly
 from app.analysis.sessions import SessionParams
 from app.analysis.structure import BosParams, ChochParams
@@ -90,6 +91,7 @@ class AnalysisParams(BaseModel):
     amd: list[ParamSpec]
     ote: list[ParamSpec]
     seven_stage: list[ParamSpec]
+    phase: list[ParamSpec] = []
 
 
 @router.get("/analysis/params", response_model=AnalysisParams)
@@ -98,7 +100,7 @@ def analysis_params():
     return AnalysisParams(candle=_specs(CandleParams), structure=_specs(StructureParams), choch=_specs(ChochParams), bos=_specs(BosParams), liquidity=_specs(LiquidityParams),
                           order_blocks=_specs(OrderBlockParams), fvg=_specs(FvgParams), volume=_specs(VolumeParams), sessions=_specs(SessionParams), order_flow=_specs(OrderFlowParams), supply_demand=_specs(SupplyDemandParams), confluence=_specs(ConfluenceParams),
                           premium_discount=_specs(PdParams), inducement=_specs(InducementParams),
-                          breakers=_specs(BreakerParams), breaks=_specs(BreakParams), amd=_specs(AmdParams), ote=_specs(OteParams), seven_stage=_specs(StageParams))
+                          breakers=_specs(BreakerParams), breaks=_specs(BreakParams), amd=_specs(AmdParams), ote=_specs(OteParams), seven_stage=_specs(StageParams), phase=_specs(PhaseParams))
 
 
 @router.post("/analysis", response_model=AnalysisResult)
