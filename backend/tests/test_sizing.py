@@ -2,7 +2,7 @@
 from datetime import date
 from types import SimpleNamespace as NS
 
-from app.calls.sizing import KiteBalance, buy_order, size_buy
+from app.calls.sizing import KiteBalance, buy_order, rupees, size_buy
 from app.cloud.candles import MemoryCandleStore
 from app.cloud.store import MemoryStore
 from app.jobs.evening import EveningJob
@@ -44,13 +44,17 @@ def _job(sizer=None):
     return EveningJob(MemoryStore(), MemoryCandleStore(), today=date(2026, 12, 23), sizer=sizer)
 
 
-def test_alert_leads_with_the_share_count():
+def test_rupees_use_indian_groups():
+    assert [rupees(x) for x in (495, 11_000, 125_000.4, 12_345_678)] == ["₹495", "₹11,000", "₹1,25,000", "₹1,23,45,678"]
+
+
+def test_alert_leads_with_the_rupee_amount_and_share_count():
     buy = {**ROW, "order": {"action": "buy", "price": 500.0, "why": ""}}
     t, b = _job(lambda *a: (22, "")).buy_text(buy)
-    assert t == "Buy 22 shares of TCS at ₹500.00" and b == "Then set the stop-loss at ₹480.00 on Kite." and buy["shares"] == 22
+    assert t == "Buy ₹11,000 of TCS: 22 shares at ₹500.00" and b == "Then set the stop-loss at ₹480.00 on Kite." and buy["shares"] == 22
     t, _ = _job(lambda *a: (1, "")).buy_text({**ROW, "order": {"action": "limit", "price": 495.0, "why": ""}})
-    assert t == "Limit buy 1 share of TCS at ₹495.00"
-    assert _job().buy_text(buy) == ("Buy TCS at ₹500.00", "Log in to Kite to see how many shares.")
+    assert t == "Limit buy ₹495 of TCS: 1 share at ₹495.00"
+    assert _job().buy_text(buy) == ("Buy TCS at ₹500.00", "Log in to Kite to see how much to buy.")
     assert _job(lambda *a: (0, "You already hold it.")).buy_text(buy) == ("TCS: don't buy now", "You already hold it.")
     assert _job().buy_text({**ROW, "order": {"action": "wait", "price": None, "why": "No FVG."}}) == ("TCS in the buy zone, not a buy yet", "No FVG.")
 
@@ -78,5 +82,5 @@ def test_a_setup_alerts_again_when_it_becomes_a_buy_but_counts_once():
     order.update(action="buy", price=500.0, why="")
     run()
     run()
-    assert mine() == ["Buy 22 shares of TCS at ₹500.00", "TCS in the buy zone, not a buy yet"]
+    assert mine() == ["Buy ₹11,000 of TCS: 22 shares at ₹500.00", "TCS in the buy zone, not a buy yet"]
     assert len([c for c in store.calls() if c["symbol"] == "TCS"]) == 1

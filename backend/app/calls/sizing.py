@@ -15,7 +15,7 @@ from app.broker.base import BrokerAccount, BrokerNotConnected, account_value
 from app.risk.gate import RiskGate
 
 MIN_RR = 2.0  # StageParams.min_rr
-LOG_IN = "Log in to Kite to see how many shares."
+LOG_IN = "Log in to Kite to see how much to buy."
 
 
 @dataclass
@@ -23,6 +23,15 @@ class KiteBalance:
     equity: float
     cash: float
     held: set[str] = field(default_factory=set)
+
+
+def rupees(x: float) -> str:
+    """₹1,25,000: whole rupees with Indian digit groups."""
+    s = str(round(x))
+    head, tail = s[:-3], s[-3:]
+    while len(head) > 2:
+        head, tail = head[:-2], f"{head[-2:]},{tail}"
+    return f"₹{head},{tail}" if head else f"₹{tail}"
 
 
 def read_balance(account: BrokerAccount) -> KiteBalance | None:

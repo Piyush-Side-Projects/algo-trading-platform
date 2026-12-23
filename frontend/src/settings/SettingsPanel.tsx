@@ -39,7 +39,7 @@ export default function SettingsView() {
             <Segmented value={s?.theme ?? (document.documentElement.dataset.theme === "dark" ? "dark" : "light")}
               options={[["light", "Light"], ["dark", "Dark"]]} onChange={(v) => saveSettings({ theme: v as "light" | "dark" })} />
           </Line>
-          <Line label="Hide amounts" hint="Rupee values show as X's">
+          <Line label="Hide amounts" hint="Rupee values show as X's, except how much to buy">
             <Switch on={s?.hide_amounts ?? localStorage.getItem("showRupeePnl") !== "1"} onChange={(v) => saveSettings({ hide_amounts: v })} label="Hide amounts" />
           </Line>
         </Section>
