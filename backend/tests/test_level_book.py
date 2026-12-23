@@ -2,7 +2,9 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 
-from app.analysis.level_book import BookParams, count_tests, fatigue, path_read, read_book, stop_read, support_words
+from app.analysis.level_book import (BookParams, count_tests, fatigue, migration, path_read, read_book, stop_read,
+                                    support_words)
+from app.analysis.volume import VolumeParams, value_area
 from app.analysis.orderblocks import OrderBlock
 from app.analysis.range_liquidity import LiqLevel, rank_targets
 from app.analysis.volume import ProfileRow, VolumeProfile
@@ -103,7 +105,9 @@ def test_read_book_notes_for_a_long_setup():
     b = read_book(c, setup)
     assert b is not None and b.path.kind == "thin"  # nothing ever traded up there
     assert b.stop.kind == "cushioned"  # the base sits between the stop and the buy
-    assert [n.key for n in b.notes] == ["path", "stop"] and all(n.tone == "good" for n in b.notes)
+    by = {n.key: n.tone for n in b.notes}
+    assert by["path"] == "good" and by["stop"] == "good"
+    assert b.vah is not None and b.val is not None and b.val <= b.poc <= b.vah
     assert read_book(c, NS(direction="bearish", stop=1, entry=1, limit_entry=1, final=1, t1=1)) is None
 
 
@@ -128,3 +132,31 @@ def test_worn_resistance_ranks_above_a_fresh_one():
     assert f.price == 110 and f.tests >= 2 and "tested" in f.why
     worn = next(x for x in [f] + book.steps if x.price == 110)
     assert worn.score > plain.final.score
+
+
+def test_value_area_grows_from_the_poc_to_70_percent():
+    vol = [1, 1, 2, 10, 30, 20, 5, 1]
+    a, b = value_area(vol, 4, 70)
+    assert (a, b) == (4, 5)  # POC 30 + busier neighbour 20 = 50 of 70 = 71%
+    assert sum(vol[a:b + 1]) >= 0.7 * sum(vol)
+
+
+def test_value_migration_up_down_and_balance():
+    vp, p = VolumeParams(), BookParams(migration_window=10)
+    up = [bar(i, 100 + (i // 10) * 8, 100.5 + (i // 10) * 8) for i in range(20)]
+    flat = [bar(i, 100, 100.5) for i in range(20)]
+    down = [bar(i, 120 - (i // 10) * 8, 120.5 - (i // 10) * 8) for i in range(20)]
+    assert migration(up, 19, vp, p) == "up"
+    assert migration(flat, 19, vp, p) == "balance"
+    assert migration(down, 19, vp, p) == "down"
+    assert migration(up[:15], 14, vp, p) is None
+
+
+def test_buy_on_the_poc_is_flagged_as_chop_and_a_failed_auction_is_noted():
+    c = [bar(i, 100, 100.5, vol=1000) for i in range(40)]  # balance around 100
+    c.append(bar(40, 100.2, 100.4, lo=3.0, vol=3000))  # wick far below value, close back inside
+    c += [bar(41 + i, 100.4 + i, 101.4 + i) for i in range(5)]
+    poc_buy = NS(direction="bullish", stop=96.5, entry=None, limit_entry=100.3, final=115.0, t1=106.0, sweep_index=40)
+    b = read_book(c, poc_buy)
+    assert b.entry_near_poc and b.tag == "Near POC, chop" and b.tone == "bad"
+    assert b.failed_auction and any(n.key == "sweep" for n in b.notes)

@@ -301,6 +301,9 @@ def read_zone(candles: list[Candle], setup: StageSetup | None, obs: list[OrderBl
     prior = [k for k in t.tests if current is None or k < current]
     r.tests, r.fatigue = len(prior), fatigue(len(prior), bp)
     tests_say, tests_tone = support_words(len(prior), t.bounces[:len(prior)], bp)
+    if r.state == "broken":
+        tests_say = f"Broke on visit {len(prior) + 1}" + (f", after holding {len(prior)}." if prior else ".")
+        tests_tone = "neutral"
     if (bp.hold_exhausted and r.fatigue == "exhausted" and r.hold_buy is None and r.state != "defended"):
         r.hold_buy = f"Zone already held {len(prior)} tests: the buyers are likely used up"
         r.say += f" Held {len(prior)} tests already: the next visit is likely to break it, so no buy here."

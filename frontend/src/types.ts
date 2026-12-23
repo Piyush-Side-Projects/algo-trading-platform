@@ -70,15 +70,25 @@ export interface AnalysisResult {
   key_levels?: RankedLevel[]; // untaken external liquidity around the last price, ranked
   phase?: PhaseResult;
   zone_read?: ZoneRead | null;
+  book?: BookRead | null;
+}
+// Volume profile read of the call (backend app/analysis/level_book.py): candles and volume stand in for the order book
+export interface BookNote { key: "entry" | "migration" | "sweep" | "partial" | "path" | "stop"; tone: "good" | "bad" | "neutral"; text: string }
+export interface BookRead {
+  poc: number | null; vah: number | null; val: number | null; window: number;
+  entry: "lvn" | "poc" | "discount" | "premium" | "value" | null; entry_in_lvn: boolean; entry_near_poc: boolean;
+  migration: "up" | "down" | "balance" | null; acceptance: "above" | "below" | "inside"; failed_auction: boolean; partial_at: number | null;
+  tag: string | null; tone: "good" | "bad" | "neutral"; notes: BookNote[];
 }
 // The candles at the call's demand zone (backend app/analysis/zone_read.py)
-export interface ZoneQuestion { key: "approach" | "wick" | "close" | "volume" | "structure"; question: string; answer: string; tone: "good" | "bad" | "neutral" | "na" }
+export interface ZoneQuestion { key: "approach" | "tests" | "wick" | "close" | "volume" | "structure"; question: string; answer: string; tone: "good" | "bad" | "neutral" | "na" }
 export interface ZoneRead {
   kind: "OB" | "FVG" | "swing_low" | "buy_zone"; label: string; top: number; bottom: number; known_index: number;
   source: "setup" | "broken" | "nearest"; state: "waiting" | "approaching" | "testing" | "defended" | "broken"; say: string;
   approach: "fast" | "slowing" | "steady" | null; touch_index: number | null; reaction_index: number | null; break_index: number | null;
   break_quality: "sliced" | "thin" | "plain" | null; volume_ratio: number | null; volume_confirmed: boolean;
   origin: string[]; questions: ZoneQuestion[]; hold_buy: string | null;
+  tests?: number; fatigue?: "fresh" | "tested" | "worn" | "exhausted";
 }
 // Market phase: where the stock sits in the cycle, and which side is pushing (backend app/analysis/phase.py)
 export type MarketPhase = "accumulation" | "markup" | "distribution" | "markdown";
@@ -157,7 +167,7 @@ export interface Sweep {
 }
 export interface RoundLevel { price: number; side: "above" | "below" }
 export interface LiquidityResult { pools: Pool[]; sweeps: Sweep[]; round_step: number; round_levels: RoundLevel[] }
-export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[]; inducement: ParamSpec[]; breakers: ParamSpec[]; breaks: ParamSpec[]; amd: ParamSpec[]; ote: ParamSpec[]; seven_stage: ParamSpec[]; phase?: ParamSpec[]; zone_read?: ParamSpec[] }
+export interface AnalysisParamSpecs { candle: ParamSpec[]; structure: ParamSpec[]; choch: ParamSpec[]; bos: ParamSpec[]; liquidity: ParamSpec[]; order_blocks: ParamSpec[]; fvg: ParamSpec[]; volume: ParamSpec[]; sessions: ParamSpec[]; mtf: ParamSpec[]; order_flow: ParamSpec[]; supply_demand: ParamSpec[]; confluence: ParamSpec[]; premium_discount: ParamSpec[]; inducement: ParamSpec[]; breakers: ParamSpec[]; breaks: ParamSpec[]; amd: ParamSpec[]; ote: ParamSpec[]; seven_stage: ParamSpec[]; phase?: ParamSpec[]; zone_read?: ParamSpec[]; book?: ParamSpec[] }
 
 // ---- Volume: confirms or questions structure, never a standalone signal ----
 export type VolumeLevel = "high" | "average" | "low";
@@ -169,7 +179,7 @@ export interface CandleVolume {
   alignment: "aligned" | "diverging" | null; note: string;
 }
 export interface ProfileRow { low: number; high: number; volume: number; node: "hvn" | "lvn" | "normal" }
-export interface VolumeProfile { start_index: number; end_index: number; rows: ProfileRow[]; poc: number | null }
+export interface VolumeProfile { start_index: number; end_index: number; rows: ProfileRow[]; poc: number | null; vah?: number | null; val?: number | null }
 export interface KeyCandle { index: number; ts: string; kind: "BOS" | "CHoCH" | "sweep" | "FVG"; direction: Direction; tag: VolumeTag }
 export interface VolumeSummary {
   trend: Trend; key: KeyCandle | null; steps: string[]; overall: "aligned" | "diverging" | "mixed" | "neutral" | "no_key_candle"; recent_warnings: number;
@@ -285,7 +295,7 @@ export interface AmdPeriod {
 }
 export interface AmdResult { parent: string | null; periods: AmdPeriod[]; current: AmdPeriod | null }
 // Ranked liquidity: external (where price goes) vs internal (stepping stones on the way)
-export interface RankedLevel { price: number; side: "buy_side" | "sell_side"; scope: "external" | "internal"; tag: string; why: string; score: number; age: number; r: number | null }
+export interface RankedLevel { price: number; side: "buy_side" | "sell_side"; scope: "external" | "internal"; tag: string; why: string; score: number; age: number; r: number | null; tests?: number; path?: "thin" | "heavy" | "normal" | null }
 // The 7-stage entry model
 export interface StageResult { stage: string; title: string; status: "pass" | "fail" | "skipped"; detail: string }
 export interface StageSetup {
