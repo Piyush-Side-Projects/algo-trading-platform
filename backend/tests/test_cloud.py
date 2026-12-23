@@ -326,6 +326,17 @@ def test_evening_job_scans_and_writes_results():
     assert ("RELIANCE", "1h", "5d") in feeds.calls
 
 
+def test_rerun_after_midnight_keeps_the_session_date():
+    """A rerun at 00:50 IST must not take the next session's date, or that evening's digest would be deduped away."""
+    feeds = FakeFeeds()
+    session = feeds.today()
+    out, store, candles = run_job(feeds)
+    assert out["as_of"] == session.isoformat()
+    late, _, _ = run_job(feeds, store, candles, today=session + timedelta(days=1))
+    assert late["as_of"] == session.isoformat()
+    assert sum(1 for a in store.alerts() if a["kind"] == "digest") == 1
+
+
 def test_evening_job_flags_missing_4h_and_source_outages():
     feeds = FakeFeeds(hourly_ok=False, nse_ok=False, lists_ok=False)
     out, store, _ = run_job(feeds)

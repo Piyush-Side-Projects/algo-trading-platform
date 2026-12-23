@@ -530,7 +530,15 @@ class EveningJob:
                 rows.append({"symbol": m["symbol"], "isin": m["isin"], "list": "universe", "reason": f"Scan error: {e}"})
         counts = {k: sum(1 for r in rows if r.get("list") == k) for k in LISTS}
         bad = [r["symbol"] for r in rows if any((q or {}).get("status") != "ok" for q in (r.get("data") or {}).values())]
-        as_of = self.today.isoformat()
+        # The session the daily bars end on, not the clock date: a rerun after midnight (or before 6 PM, ahead of the
+        # bhavcopy) must not take the next session's date, or that evening's digest would be deduped away.
+        as_of = max((q["last"] for q in dq.values() if q.get("last")), default=None) or self.today.isoformat()
+        issue_notes: dict[str, int] = {}  # why the data is not ok, grouped ("4h stale: 1h bars end #, daily ends #")
+        for r in rows:
+            for tf, q in (r.get("data") or {}).items():
+                if (q or {}).get("status") != "ok":
+                    k = re.sub(r"\d[\d-]*", "#", f"{tf} {(q or {}).get('status')}: {(q or {}).get('note') or ''}")[:100]
+                    issue_notes[k] = issue_notes.get(k, 0) + 1
         partial = bool(self.skipped)
         if partial:
             self.notes["time_budget"] = f"partial: {len(self.skipped)} download(s) left for the next run"
@@ -540,7 +548,8 @@ class EveningJob:
                 k = re.sub(r"₹?[\d][\d,.]*(?:–[\d,.]+)?", "#", (r.get("reason") or "no reason").split(":")[0])[:80]
                 reasons[k] = reasons.get(k, 0) + 1
         summary = {"partial": partial, "counts": counts, "universe_index": settings.universe_index,
-                   "universe_reasons": dict(sorted(reasons.items(), key=lambda kv: -kv[1])[:8]), "sources": self.notes, "data_issues": len(bad), "members": len(uni_state["members"]),
+                   "universe_reasons": dict(sorted(reasons.items(), key=lambda kv: -kv[1])[:8]), "sources": self.notes, "data_issues": len(bad),
+                   "data_issue_notes": dict(sorted(issue_notes.items(), key=lambda kv: -kv[1])[:6]), "members": len(uni_state["members"]),
                    "excluded": len(uni_state["excluded"]), "universe_refreshed": uni_state["refreshed"],
                    "finished": datetime.now(IST).isoformat(timespec="seconds")}
         self.store.save_scan(as_of, rows, summary)
@@ -568,12 +577,12 @@ class EveningJob:
                              " ".join(([f"Buy zone: {', '.join(opp_text)}."] if opp else []) + ([f"Radar: {', '.join(radar)}."] if radar else [])
                                       + ([] if opp or radar else ["No setups today."])
                                       + ([f"{counts['basing']} basing near a low."] if counts["basing"] else [])),
-                             dedupe=f"digest#{as_of}")
+                             dedupe=f"digest#session#{as_of}")
         # Soft sources only feed badges, which already say "not checked": they don't raise a data alert.
         failed = {k: v for k, v in self.notes.items() if k not in SOFT_SOURCES and not v.startswith(("ok", "not published"))}
         if bad or failed:
             self.store.add_alert("data", f"Data issues: {len(bad)} stock(s), {len(failed)} source(s)",
                                  "; ".join(f"{k}: {v}" for k, v in failed.items())
                                  + (f". Stocks: {', '.join(bad[:15])}{' …' if len(bad) > 15 else ''}." if bad else ""),
-                                 dedupe=f"data#{as_of}")
+                                 dedupe=f"data#session#{as_of}")
         return {"as_of": as_of, **summary}
