@@ -79,7 +79,7 @@ def test_broken_range_is_stale_and_ltf_warning():
 
 def _gate():
     d = SimulatedDataProvider()
-    return RiskGate(d), d
+    return RiskGate(d, equity=1_000_000), d
 
 
 def test_gate_refuses_buy_in_premium():

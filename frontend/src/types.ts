@@ -8,7 +8,6 @@ export interface Order {
   status: "OPEN" | "FILLED" | "CANCELLED" | "REJECTED"; created_at: string; filled_price?: number; message: string;
 }
 export interface Position { symbol: string; quantity: number; avg_price: number; ltp: number; pnl: number; stop: number | null; risk_amount: number | null; open_r: number | null }
-export interface Funds { cash: number; positions_value: number; equity: number; realised_pnl: number }
 export interface Health { status: string; data_provider: string; broker: string; broker_connected: boolean; places_orders: boolean; currency: string }
 
 // ---- Chart analysis (candle analyzer + market structure) ----
@@ -332,7 +331,8 @@ export interface Fill { trade_id: string; order_id: string; symbol: string; exch
 export interface BrokerPosition { symbol: string; exchange: string; product: string; quantity: number; average_price: number; last_price: number; pnl: number }
 export interface Holding { symbol: string; exchange: string; quantity: number; average_price: number; last_price: number; pnl: number }
 export interface AccountFunds { cash: number; used: number; net: number }
-export interface KiteSnapshot { status: AccountStatus; orders: BrokerOrder[]; trades: Fill[]; positions: BrokerPosition[]; holdings: Holding[]; funds: AccountFunds | null }
+export interface KiteSnapshot { status: AccountStatus; orders: BrokerOrder[]; trades: Fill[]; positions: BrokerPosition[]; holdings: Holding[]; funds: AccountFunds | null;
+  account_value: number | null } // cash + shares; calls are sized from it, null = not read
 
 // ---- Calls and check-ins ----
 export type CallAction = "hold" | "book_partial" | "move_stop" | "exit" | "no_plan";

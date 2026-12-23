@@ -69,7 +69,7 @@ def test_confirm_entry_and_invalidation():
 
 def test_gate_ote_rule():
     d = SimulatedDataProvider()
-    g = RiskGate(d)
+    g = RiskGate(d, equity=1_000_000)
     ltp = d.quote("SBIN").ltp
     base = dict(symbol="SBIN", entry=ltp, stop=round(ltp * 0.97, 2), targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)],
                 setup_grade="B", checklist_done=True)

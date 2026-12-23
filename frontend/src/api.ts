@@ -1,5 +1,5 @@
 // Backend calls. Read-only towards Kite: nothing here places, modifies or cancels an order.
-import type { AnalysisParamSpecs, MarketPhase, AnalysisResult, Candle, CheckIn, Funds, GateRisk, GuardStatus, Health, Journal, KiteSnapshot,
+import type { AnalysisParamSpecs, MarketPhase, AnalysisResult, Candle, CheckIn, GateRisk, GuardStatus, Health, Journal, KiteSnapshot,
   ModelStatus, PositionCall, Quote, Report, SyncResult, TiltInfo } from "./types";
 
 // Reads are retried when the backend is busy or starting (Lambda cold starts and throttling answer 429 / 502-504, or
@@ -45,7 +45,6 @@ export const api = {
   modelStatus: () => req<ModelStatus>("/risk/model-status"),
   guard: () => req<GuardStatus>("/risk/guard"),
   tilt: () => req<TiltInfo>("/risk/tilt"),
-  funds: () => req<Funds>("/account/funds"),
   kite: () => req<KiteSnapshot>("/kite"),
   sync: () => req<SyncResult>("/kite/sync", { method: "POST" }),
   checkIns: () => req<CheckIn[]>("/check-ins"),

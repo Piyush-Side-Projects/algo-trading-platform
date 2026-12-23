@@ -19,7 +19,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Callable
 
-from app.core.models import Funds, Order, OrderRequest, OrderStatus, OrderType, Position, Side
+from app.core.models import Order, OrderRequest, OrderStatus, OrderType, Position, Side
 from app.data.base import MarketDataProvider
 from app.execution.advisor import ExecParams, gate_reason, period_at
 from app.execution.orderbook import DepthProvider, NoDepth
@@ -50,8 +50,8 @@ RISK_TOLERANCE = 1.005  # rounding slack on the 1R check
 
 class RiskGate:
     def __init__(self, data: MarketDataProvider, params: RiskParams | None = None,
-                 clock: Callable[[], datetime] | None = None, capital: float = 1_000_000.0) -> None:
-        self.capital = capital  # account size until Kite funds are connected
+                 clock: Callable[[], datetime] | None = None, equity: float | None = None) -> None:
+        self.equity = equity  # Kite account value at the trade being checked or booked; None = not known
         self._data = data
         self.params = params or RiskParams()
         self.clock = clock or (lambda: datetime.now(timezone.utc))
@@ -67,8 +67,6 @@ class RiskGate:
         self.depth: DepthProvider = NoDepth()  # order book feed; none until Kite market depth is wired
         self.exec_params = ExecParams()
         self.frozen_version: str | None = None  # rules version the 7-stage model is currently judged on
-        self._cash = capital
-        self._realised = 0.0
         self._book: dict[str, tuple[int, float]] = {}  # symbol -> (qty, avg price) of the fills booked here
 
     def model_status(self) -> dict:
@@ -97,8 +95,7 @@ class RiskGate:
         return self.limits.status(self.clock(), self.params)
 
     def guard(self) -> GuardStatus:
-        return guard_status(list(self.records.values()), self.clock(), self.params,
-                            self.funds().equity * self.params.risk_pct / 100)
+        return guard_status(list(self.records.values()), self.clock(), self.params)
 
     def tilt(self) -> TiltStatus:
         return tilt_status(list(self.records.values()), self.clock(), self.params, self.trigger_rules, self.tilt_days)
@@ -160,8 +157,9 @@ class RiskGate:
                     self._trade[plan.symbol] = (risk, res.plan.stop)
             return res
 
-    def check(self, req: OrderRequest) -> str | None:
-        """The reason a BUY would be refused, or None if it passes. Fills stop/target from the plan."""
+    def check(self, req: OrderRequest, booked: bool = False) -> str | None:
+        """The reason a BUY would be refused, or None if it passes. Fills stop/target from the plan. Without the Kite
+        account value a new buy is refused; for a fill that already happened (`booked`) only the size rules are skipped."""
         if req.side != Side.BUY:
             return None
         st = self.limits.status(self.clock(), self.params)
@@ -243,19 +241,36 @@ class RiskGate:
                 return "the high was swept (rejection): that is a reason not to buy, price is likely to fall back into the range"
             if side == "down" and v == "breakout":
                 return "price was accepted below the low (a real breakdown): don't fade it by buying"
-        equity = self.funds().equity
-        one_r = equity * self.params.risk_pct / 100
+        equity = self.equity
+        if not equity and not booked:
+            return "the Kite balance is not known: log in to Kite, trades are sized only from the real account value"
         stop_fill = req.stop_price
         if self.exec_params.size_for_slippage:  # an SL-M fills past its trigger; keep the rupee risk at 1R
             stop_fill = req.stop_price * (1 - self.exec_params.stop_slippage_pct / 100)
         risk = (ref - stop_fill) * req.quantity
-        signs = candidate_signs(list(self.records.values()), self.clock(), self.params, risk / equity * 100, plan)
+        signs = candidate_signs(list(self.records.values()), self.clock(), self.params,
+                                risk / equity * 100 if equity else None, plan)
         allsigns = sorted(set(signs) | set(t.tilt_signs_today))
         self._pending_signs = signs
         if self.params.tilt_stop_signs and len(allsigns) >= self.params.tilt_stop_signs:
             self.tilt_days.add(self.clock().astimezone(IST).date())
             return (f"on tilt: {len(allsigns)} warning signs ({', '.join(s.replace('_', ' ') for s in allsigns)}). "
                     "Stop trading for the day")
+        if equity:
+            why = self._size_reason(req, plan, ref, stop_fill, risk, equity, t, g)
+            if why:
+                return why
+        if plan.entry_model == "seven_stage" and plan.rules_version:
+            # Freeze the rules on the first 7-stage trade; a new version is adopted only after `freeze_trades`.
+            if self.frozen_version is None or (self.frozen_version != plan.rules_version
+                                               and self.model_status()["trades_on_version"] >= self.params.freeze_trades):
+                self.frozen_version = plan.rules_version
+        return None
+
+    def _size_reason(self, req: OrderRequest, plan: TradePlan, ref: float, stop_fill: float, risk: float, equity: float,
+                     t: TiltStatus, g: GuardStatus) -> str | None:
+        """The size rules: risk against 1R (lowered by tilt, a mitigation block or the live rollout) and the position cap."""
+        one_r = equity * self.params.risk_pct / 100
         if t.risk_factor < 1 and risk > one_r * t.risk_factor * RISK_TOLERANCE:
             ok = int(one_r * t.risk_factor // (ref - stop_fill))
             return (f"risk is cut to {t.risk_factor:g}x today ({'; '.join(t.risk_reasons)}): this risks {risk / one_r:.2f}R; "
@@ -281,11 +296,6 @@ class RiskGate:
         cap = equity * self.params.max_position_pct / 100
         if ref * req.quantity > cap:
             return f"needs ₹{ref * req.quantity:,.0f}, above the max position size (₹{cap:,.0f}, {self.params.max_position_pct:g}% of equity)"
-        if plan.entry_model == "seven_stage" and plan.rules_version:
-            # Freeze the rules on the first 7-stage trade; a new version is adopted only after `freeze_trades`.
-            if self.frozen_version is None or (self.frozen_version != plan.rules_version
-                                               and self.model_status()["trades_on_version"] >= self.params.freeze_trades):
-                self.frozen_version = plan.rules_version
         return None
 
     def record_trade(self, req: OrderRequest, price: float, at: datetime | None = None) -> Order:
@@ -299,10 +309,9 @@ class RiskGate:
             if req.side == Side.BUY and plan is not None:
                 req.stop_price, req.target_price = plan.stop, plan.targets[0].price
                 o.stop_price, o.target_price = req.stop_price, req.target_price
-            reason = self.check(req.model_copy(update={"order_type": OrderType.LIMIT, "limit_price": price})) if plan else None
+            reason = self.check(req.model_copy(update={"order_type": OrderType.LIMIT, "limit_price": price}), booked=True) if plan else None
             qty, avg = self._book.get(req.symbol, (0, 0.0))
             if req.side == Side.BUY:
-                self._cash -= price * req.quantity
                 self._book[req.symbol] = (qty + req.quantity, (avg * qty + price * req.quantity) / (qty + req.quantity))
                 if plan is None:
                     o.message = "no call for this trade: not tracked in R"
@@ -311,18 +320,16 @@ class RiskGate:
                     self.records[plan.id].refusals.append(reason)
                     o.message = f"taken against the gate: {reason}"
                 self._open_plan(plan, req, price, now)
-                one_r = self.funds().equity * self.params.risk_pct / 100
                 risk = (price - plan.stop) * req.quantity
-                o.message = "; ".join(x for x in (o.message, f"risk ₹{risk:,.0f} = {risk / one_r:.2f}R") if x)
+                in_r = f" = {risk / (self.equity * self.params.risk_pct / 100):.2f}R" if self.equity else ""
+                o.message = "; ".join(x for x in (o.message, f"risk ₹{risk:,.0f}{in_r}") if x)
                 return o
             # sell: only what is held here counts (shares bought before the app are not in the ledger)
             n = min(req.quantity, qty)
             if n <= 0:
                 o.message = "no tracked position: not booked in R"
                 return o
-            self._cash += price * n
             pnl = (price - avg) * n
-            self._realised += pnl
             self._book[req.symbol] = (qty - n, avg) if qty > n else None  # type: ignore[assignment]
             if self._book[req.symbol] is None:
                 self._book.pop(req.symbol)
@@ -339,7 +346,7 @@ class RiskGate:
         else:
             self.plans[plan.id] = plan.model_copy(update={"status": "open", "locked": True})
             self._open[req.symbol] = (plan.id, now, 0.0, [], risk)
-            eq = self.funds().equity
+            eq = self.equity
             self.records[plan.id] = self.records[plan.id].model_copy(update={
                 "status": "open", "fill_price": price, "opened_at": now, "quantity": req.quantity,
                 "risk_pct": round(risk / eq * 100, 4) if eq else None, "tilt_auto": list(getattr(self, "_pending_signs", []))})
@@ -379,7 +386,6 @@ class RiskGate:
         p = self.create_plan(plan)
         with self._lock:
             now = at or self.clock()
-            self._cash -= price * quantity
             self._book[p.symbol] = (quantity, price)
             self._open_plan(p, OrderRequest(symbol=p.symbol, side=Side.BUY, quantity=quantity, plan_id=p.id), price, now)
             self.records[p.id] = self.records[p.id].model_copy(update={"adopted": True, "kite_avg_price": round(kite_avg, 2)})
@@ -409,11 +415,6 @@ class RiskGate:
                                 risk_amount=round(risk, 2) if risk else None, open_r=round(pnl / risk, 2) if risk else None))
         return out
 
-    def funds(self) -> Funds:
-        pv = sum(self._ltp(s, avg) * q for s, (q, avg) in self._book.items())
-        return Funds(cash=round(self._cash, 2), positions_value=round(pv, 2), equity=round(self._cash + pv, 2),
-                     realised_pnl=round(self._realised, 2))
-
     def reset(self) -> None:
         """Clear every plan, fill and result (tests, and a fresh start)."""
-        self.__init__(self._data, self.params, self.clock, self.capital)
+        self.__init__(self._data, self.params, self.clock)

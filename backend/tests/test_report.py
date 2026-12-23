@@ -62,13 +62,14 @@ def test_sectors_group_and_share():
 
 
 def test_build_report_empty_and_alpha():
-    empty = build_report(records=[], capital=1e6, app_value=1e6, app_unrealised=0, app_positions=[], kite=None,
+    empty = build_report(records=[], app_unrealised=0, app_positions=[], kite=None,
                          history=lambda s: [], calls=[], sector_of=lambda s: None)
     assert empty.curve == [] and empty.metrics.cagr_pct is None and empty.scorecard.hit_rate_pct is None and empty.notes
+    assert empty.metrics.portfolio_value is None  # nothing assumed while Kite is not connected
     n = 60
     hist = {NIFTY: bars(D0, [100 + i * 0.1 for i in range(n)]), "A": bars(D0, [100 + i for i in range(n)])}
-    r = build_report(records=[rec("A", D0, 100, 100)], capital=100_000, app_value=0, app_unrealised=0, app_positions=[("A", 15900)],
-                     kite=None, history=lambda s: hist[s], calls=[], sector_of=lambda s: "IT")
+    r = build_report(records=[rec("A", D0, 100, 100)], app_unrealised=5900, app_positions=[("A", 15900)],
+                     kite={"holdings": [], "value": 105_900}, history=lambda s: hist[s], calls=[], sector_of=lambda s: "IT")
     m = r.metrics
     assert m.portfolio_return_pct == 5.9 and m.nifty_return_pct == 5.9 and m.alpha_pct == 0.0
     assert m.max_drawdown_pct == 0.0 and m.cagr_pct is not None and r.curve[0].portfolio == 100.0

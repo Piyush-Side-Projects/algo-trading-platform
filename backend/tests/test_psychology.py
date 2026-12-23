@@ -38,7 +38,7 @@ def _gate(**params):
     feed, now = _Feed(), [T0]
     #'s cooling-off, journal sentence and half-risk rules are tested in test_tilt.py; off here
     params = {"cooldown_minutes": 0, "journal_after_loss": 0, "halve_after_losses": 0, **params}
-    g = RiskGate(feed, RiskParams(**params), clock=lambda: now[0])
+    g = RiskGate(feed, RiskParams(**params), clock=lambda: now[0], equity=1_000_000)
     return g, feed, now
 
 

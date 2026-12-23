@@ -10,8 +10,7 @@ class Settings(BaseSettings):
     data_provider: str = "simulated"
     # Read-only broker account. Trades are made by hand on Kite; the app never places orders.
     broker: str = "kite"
-    # Account size for sizing calls until Kite funds are connected.
-    capital: float = 1_000_000.0
+    # The account size is not a setting: it is read from Kite (app/broker/base.py, account_value).
     # Largest single position as % of equity, enforced by the risk gate. 50 by default; set
     # ALGO_MAX_POSITION_PCT=25 for NSE delivery to limit overnight gap risk. Also editable at runtime (PUT /api/risk).
     max_position_pct: float = 50.0

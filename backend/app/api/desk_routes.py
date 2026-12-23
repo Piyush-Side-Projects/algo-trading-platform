@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from app.api import deps
 from app.api.routes import _specs
 from app.broker import BrokerAccount, BrokerNotConnected
-from app.broker.base import AccountFunds, AccountStatus, BrokerOrder, BrokerPosition, Fill, Holding
+from app.broker.base import AccountFunds, AccountStatus, BrokerOrder, BrokerPosition, Fill, Holding, account_value
 from app.calls.desk import CheckIn, CheckInAnswer, SyncResult, TradeDesk
 from app.calls.manage import PositionCall
 from app.report import build_report
@@ -66,12 +66,6 @@ def tilt(g: RiskGate = Depends(deps.fresh_gate)):
     return TiltInfo(status=g.tilt(), signs=SIGNS)
 
 
-@router.get("/account/funds")
-def funds(g: RiskGate = Depends(deps.fresh_gate)):
-    """Equity used to size calls: the configured capital plus the result of the trades booked so far."""
-    return g.funds()
-
-
 # ---------- Kite account, read-only ----------
 
 class KiteSnapshot(BaseModel):
@@ -81,6 +75,7 @@ class KiteSnapshot(BaseModel):
     positions: list[BrokerPosition] = []
     holdings: list[Holding] = []
     funds: AccountFunds | None = None
+    account_value: float | None = None  # cash + shares; calls are sized from it. None = not read, so no share count
 
 
 @router.get("/kite", response_model=KiteSnapshot)
@@ -90,7 +85,9 @@ def kite(a: BrokerAccount = Depends(deps.account)):
     if not st.connected:
         return KiteSnapshot(status=st)
     try:
-        return KiteSnapshot(status=st, orders=a.orders(), trades=a.trades(), positions=a.positions(), holdings=a.holdings(), funds=a.funds())
+        funds, holdings, positions = a.funds(), a.holdings(), a.positions()
+        return KiteSnapshot(status=st, orders=a.orders(), trades=a.trades(), positions=positions, holdings=holdings, funds=funds,
+                            account_value=account_value(funds, holdings, positions))
     except BrokerNotConnected as e:
         return KiteSnapshot(status=st.model_copy(update={"connected": False, "message": str(e)}))
 
@@ -186,18 +183,18 @@ def report(d: TradeDesk = Depends(deps.desk), a: BrokerAccount = Depends(deps.ac
     kite = None
     try:
         if a.status().connected:
-            f = a.funds()
-            kite = {"holdings": a.holdings(), "cash": f.cash if f else 0.0}
+            holdings = a.holdings()
+            kite = {"holdings": holdings, "value": account_value(a.funds(), holdings, a.positions())}
     except BrokerNotConnected:
         kite = None
-    f, pos = g.funds(), g.positions()
+    pos = g.positions()
 
     def sector_of(sym: str) -> str | None:
         isin = store.isin_for(sym)
         return (store.instrument(isin) or {}).get("sector") if isin else None
 
-    return build_report(records=list(g.records.values()), capital=g.capital, app_value=f.equity,
-                        app_unrealised=sum(p.pnl for p in pos), app_positions=[(p.symbol, p.quantity * p.ltp) for p in pos],
+    return build_report(records=list(g.records.values()), app_unrealised=sum(p.pnl for p in pos),
+                        app_positions=[(p.symbol, p.quantity * p.ltp) for p in pos],
                         kite=kite, history=lambda s: data.history(s, "1d", 1300), calls=store.calls(limit=300, months=12),
                         sector_of=sector_of, risk=_edge_inputs(g))
 

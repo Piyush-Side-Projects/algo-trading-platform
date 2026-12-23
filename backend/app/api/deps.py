@@ -22,7 +22,7 @@ def account() -> BrokerAccount:
 
 @lru_cache
 def gate() -> RiskGate:
-    return RiskGate(data_provider(), RiskParams(max_position_pct=settings.max_position_pct), capital=settings.capital)
+    return RiskGate(data_provider(), RiskParams(max_position_pct=settings.max_position_pct))
 
 
 def chart(symbol: str, interval: str = "1d") -> AnalysisResult:

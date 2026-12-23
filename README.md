@@ -40,7 +40,7 @@ Deploying the UI (Cloudflare Pages behind Cloudflare Access): see [docs/DEPLOY.m
 
 ## How the calls work
 
-- **Entry call**: the symbol's current 7-stage setup on the Daily chart gives entry, structural stop, T1 and final target. Size = risk % of equity ÷ stop distance, whole shares, capped by the position limit. 7-stage trades start at the rollout risk (0.5%) until live results match the backtest.
+- **Entry call**: the symbol's current 7-stage setup on the Daily chart gives entry, structural stop, T1 and final target. Size = risk % of equity ÷ stop distance, whole shares, capped by the position limit and by free cash. Equity is the real Kite account value (cash + shares), read from Kite only: while Kite is not logged in the call shows no share count. 7-stage trades start at the rollout risk (0.5%) until live results match the backtest.
 - **New trade**: a BUY fill on Kite is matched to the symbol's entry call, which becomes the trade's plan (half off at T1, rest to the final target, trail behind structure). The risk gate books it; a trade the gate would have refused is still booked (it happened) with the broken rule kept on the record, where the tilt checks see it.
 - **Management call**, read from the chart for each open position: exit if the stop traded, the final target traded, or a bearish CHoCH closed on the entry timeframe; book the partial and move the stop to breakeven when T1 trades; after T1, trail the stop below each new higher low after a BOS; otherwise hold. Stops only move toward profit. Each call says what to do on Kite.
 - **Lockouts** stay in force: daily / weekly loss limits in R, cooling-off after a loss, a break after losses in a row, the tilt stop, half risk after losing streaks, a note required on a losing trade before the next buy.
@@ -53,7 +53,7 @@ Deploying the UI (Cloudflare Pages behind Cloudflare Access): see [docs/DEPLOY.m
 
 ```
 backend/app/
-  config.py            settings (env vars prefixed ALGO_: CAPITAL, MAX_POSITION_PCT, BROKER, DATA_PROVIDER)
+  config.py            settings (env vars prefixed ALGO_: MAX_POSITION_PCT, BROKER, DATA_PROVIDER)
   core/models.py       shared models: Candle, Quote, OrderRequest, Order, Position, Funds, ParamSpec
   data/                MarketDataProvider interface + simulated provider
   analysis/            candles, structure (BOS/CHoCH), liquidity, order blocks, FVG, volume, sessions, order flow,

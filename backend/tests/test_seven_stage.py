@@ -69,7 +69,7 @@ def test_rollout_stats_and_version_changes_with_rules():
 
 def test_gate_seven_stage_rules_freeze_and_rollout():
     d = SimulatedDataProvider()
-    g = RiskGate(d, RiskParams())
+    g = RiskGate(d, RiskParams(), equity=1_000_000)
     ltp = d.quote("SBIN").ltp
     stop = round(ltp * 0.97, 2)
     base = dict(symbol="SBIN", entry=ltp, stop=stop, targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)],

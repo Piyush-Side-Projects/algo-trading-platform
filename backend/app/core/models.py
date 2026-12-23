@@ -74,13 +74,6 @@ class Position(BaseModel):
     open_r: float | None = None  # unrealised result in R
 
 
-class Funds(BaseModel):
-    cash: float
-    positions_value: float
-    equity: float
-    realised_pnl: float
-
-
 class ParamSpec(BaseModel):
     """One tunable threshold with its default and bounds, as listed by the API."""
     name: str

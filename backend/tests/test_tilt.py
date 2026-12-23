@@ -36,7 +36,7 @@ def _plan(sym, **kw):
 def _gate(**params):
     feed, now = _Feed(), [T0]
     params = {"pause_after_losses": 0, "max_new_trades_day": 0, "after_big_win": 0, **params}
-    g = RiskGate(feed, RiskParams(**params), clock=lambda: now[0])
+    g = RiskGate(feed, RiskParams(**params), clock=lambda: now[0], equity=1_000_000)
     return g, feed, now
 
 
@@ -79,8 +79,8 @@ def test_half_risk_after_two_losses_until_a_win():
         now[0] += timedelta(days=1)  # across days too
     st = g.tilt()
     assert st.losses_in_a_row == 2 and st.risk_factor == 0.5
-    _, o = _buy(g, feed, "C", qty=3000)  # ₹6,000 risk > half of 1R (equity ₹9,99,600 → ₹4,998)
-    assert o.status == "REJECTED" and "0.5x" in o.message and "2,499 shares or fewer" in o.message
+    _, o = _buy(g, feed, "C", qty=3000)  # ₹6,000 risk > half of 1R (₹5,000)
+    assert o.status == "REJECTED" and "0.5x" in o.message and "2,500 shares or fewer" in o.message
     _, o = _buy(g, feed, "D", qty=2000)
     assert o.status == "FILLED"
     _close(g, feed, "D", 106, qty=2000, reason="target")

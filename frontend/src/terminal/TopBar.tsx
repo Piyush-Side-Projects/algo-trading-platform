@@ -12,13 +12,13 @@ import { SutraLogo } from "../brand/SutraMark";
 const ICON = { size: 15, strokeWidth: 1.5 } as const;
 
 export default function TopBar() {
-  const { gate, health, offline, funds, kite } = useDesk();
+  const { gate, health, offline, kite } = useDesk();
   const [showMoney, setShowMoney] = useShowMoney();
   const [theme, setTheme] = useTheme();
   // Kite is read-only: "live" means today's login is done and orders, positions and fills are being read.
   const kiteLive = !!health?.broker_connected;
-  // Kite's net when logged in, else the capital the gate sizes calls from.
-  const eqNum = kite?.funds?.net ?? funds?.equity ?? null;
+  // Cash plus shares, read from Kite: the figure calls are sized from. Nothing is shown in its place when logged out.
+  const eqNum = kite?.account_value ?? null;
   const equity = eqNum != null ? money(eqNum) : null;
 
   return (
@@ -65,7 +65,7 @@ export default function TopBar() {
               <span className="num hidden min-[900px]:inline">₹{showMoney ? (equity ?? "00,00,000.00") : mask(equity ?? "00,00,000.00")}</span>
             </button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">Account value. Amounts are {showMoney ? "shown" : "hidden"}: think in R, not money.</TooltipContent>
+          <TooltipContent side="bottom">Account value on Kite: cash plus shares. Amounts are {showMoney ? "shown" : "hidden"}: think in R, not money.</TooltipContent>
         </Tooltip>
 
         <Tooltip>

@@ -64,13 +64,13 @@ def money_talk(text: str | None) -> bool:
     return bool(text and _MONEY.search(text))
 
 
-def candidate_signs(records: list[TradeRecord], now: datetime, p, risk_pct: float, plan) -> list[str]:
+def candidate_signs(records: list[TradeRecord], now: datetime, p, risk_pct: float | None, plan) -> list[str]:
     """Signs a new buy would show, from the record and its plan (p: RiskParams)."""
     out = []
     done = _closed(records)
     last = done[-1] if done else None
     if last and (last.result_r or 0) < 0:
-        if last.risk_pct and risk_pct > last.risk_pct * 1.05:
+        if last.risk_pct and risk_pct and risk_pct > last.risk_pct * 1.05:
             out.append("size_up_after_loss")
         if p.reentry_minutes and now - last.closed_at < timedelta(minutes=p.reentry_minutes):
             out.append("fast_reentry")
