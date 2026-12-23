@@ -11,7 +11,7 @@ import { PhaseMark } from "./bits";
 import { chartCall } from "./chartCall";
 import { ACTION_TAG, readPlan } from "./TradePanel";
 
-type Overlay = "call" | "swings" | "structure" | "retests" | "ob" | "fvg" | "breaker" | "pd" | "ote" | "idm" | "liquidity" | "volume";
+type Overlay = "call" | "swings" | "structure" | "retests" | "ob" | "fvg" | "breaker" | "pd" | "ote" | "idm" | "liquidity" | "volume" | "vp";
 const OVERLAYS: { key: Overlay; label: string; title: string }[] = [
   { key: "call", label: "Call", title: "The Daily call: buy zone, stop, T1 and final target, or the level to wait for. Dashed = not an order yet" },
   { key: "swings", label: "Swings", title: "Swing points HH / HL / LH / LL" },
@@ -25,6 +25,7 @@ const OVERLAYS: { key: Overlay; label: string; title: string }[] = [
   { key: "idm", label: "IDM", title: "Inducement levels and golden-rule entries" },
   { key: "liquidity", label: "Liquidity", title: "Untaken external liquidity (previous day / week / month highs and lows, equal highs / lows) and sweeps" },
   { key: "volume", label: "Vol", title: "Volume bars" },
+  { key: "vp", label: "VP", title: "Volume profile of the candles on screen: heavy rows, value area high / low and the POC" },
 ];
 // A clean chart by default: only the call. Everything else is one toggle away.
 const DEFAULT_ON: Overlay[] = ["call", "volume"];
@@ -45,6 +46,7 @@ function layersFor(on: Set<Overlay>): Layers {
     keyLevels: has("liquidity"), sweeps: has("liquidity"),
     plan: has("call"),
     volume: has("volume"),
+    volumeProfile: has("vp"),
   };
 }
 

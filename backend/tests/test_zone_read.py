@@ -47,8 +47,8 @@ def test_defended_by_wick_close_away_and_volume():
     assert r.state == "defended", r.say
     assert r.approach == "slowing"
     assert r.volume_confirmed and r.hold_buy is None
-    assert [q.key for q in r.questions] == ["approach", "wick", "close", "volume", "structure"]
-    assert r.questions[1].tone == "good" and r.questions[4].tone == "good"
+    assert [q.key for q in r.questions] == ["approach", "tests", "wick", "close", "volume", "structure"]
+    assert r.questions[2].tone == "good" and r.questions[5].tone == "good"
     assert any("Displacement" in o for o in r.origin)
 
 
@@ -87,7 +87,7 @@ def test_waiting_far_above_and_approaching_fast():
     c, px = base()
     r = read_zone(c, None, [ob()], [], [], [], None, "1w")
     assert r.state == "waiting"
-    assert all(q.tone == "na" for q in r.questions[1:4])
+    assert all(q.tone == "na" for q in r.questions[2:5])
     c2, px2 = base()
     c2, px2 = pullback(c2, px2, [-3.0, -3.5, -4.0], vol=1500)  # big bodies, small wicks, heading down
     r2 = read_zone(c2, None, [ob()], [], [], [], None, "1w", p=ZoneReadParams(approach_distance=3.0))

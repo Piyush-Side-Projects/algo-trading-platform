@@ -25,10 +25,12 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from app.analysis.fvg import Fvg
+from app.analysis.level_book import BookParams
 from app.analysis.liquidity import LiquidityResult
 from app.analysis.orderblocks import OrderBlock
 from app.analysis.range_liquidity import LiqLevel, LiquidityRankParams, RankedLevel, build_levels, rank_targets
 from app.analysis.structure import StructureResult
+from app.analysis.volume import VolumeParams
 from app.core.models import Candle
 
 class OteParams(BaseModel):
@@ -152,7 +154,8 @@ def _walk(candles: list[Candle], s: OteSetup, start: int, p: OteParams) -> None:
 def analyze_ote(candles: list[Candle], external: StructureResult, internal: StructureResult, liquidity: LiquidityResult,
                 fvgs: list[Fvg], order_blocks: list[OrderBlock], trend_at=None, amd_periods: list | None = None,
                 p: OteParams | None = None, levels: list[LiqLevel] | None = None,
-                rank: LiquidityRankParams | None = None) -> OteResult:
+                rank: LiquidityRankParams | None = None, book: BookParams | None = None,
+                vp: VolumeParams | None = None) -> OteResult:
     p = p or OteParams()
     if levels is None:
         levels = build_levels(candles, None, liquidity.pools, fvgs)
@@ -258,7 +261,7 @@ def analyze_ote(candles: list[Candle], external: StructureResult, internal: Stru
         at = entry_k if entry_k is not None else min(n - 1, e + 1)
         ref = s.entry if s.entry is not None else s.limit_entry
         risk = abs(ref - stop)
-        pick = rank_targets(levels, at, d, best, ref, risk or None, rank)
+        pick = rank_targets(levels, at, d, best, ref, risk or None, rank, candles=candles, book=book, vp=vp)
         if pick.final is not None:
             f = pick.final
             s.final, s.final_tag, s.final_scope, s.final_source, s.steps = f.price, f.tag, f.scope, f.why, pick.steps

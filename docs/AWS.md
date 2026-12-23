@@ -144,7 +144,7 @@ new alerts go to Telegram and to every phone / iPad / desktop that allowed notif
 ## Data sources and their limits
 
 - **NSE bhavcopy** (`nsearchives.nseindia.com`), daily at about 6 PM IST: official daily OHLCV with ISIN, series and
-  turnover. The first load builds about 300 sessions of daily history from the archived daily files (works from AWS).
+  turnover. It keeps about 2 years (500 sessions) of daily history, built from the archived daily files (works from AWS).
   They aren't split-adjusted, so a stock's series starts after its last >35% overnight gap (split / bonus).
 - **NSE index close files** (`ind_close_all_DDMMYYYY.csv`): Nifty 50 daily bars for the Report benchmark.
 - **Upstox historical candles and live prices** (`api.upstox.com/v3`): needs the Upstox Analytics Token (read-only,

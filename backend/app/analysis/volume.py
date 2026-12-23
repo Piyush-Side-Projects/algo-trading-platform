@@ -38,6 +38,7 @@ class VolumeParams(BaseModel):
         "High-volume node: a profile row with at least this multiple of the average row volume."))
     lvn_ratio: float = Field(0.5, ge=0, le=1, description=(
         "Low-volume node: a profile row with at most this multiple of the average row volume."))
+    value_area_pct: float = Field(70, ge=50, le=95, description="Value area: share of the profile's volume around the POC.")
 
 
 COMBO_TEXT = {
@@ -80,6 +81,8 @@ class VolumeProfile(BaseModel):
     end_index: int
     rows: list[ProfileRow]
     poc: float | None = None  # middle of the busiest row (point of control)
+    vah: float | None = None  # value area high: top of the rows holding `value_area_pct` of the volume around the POC
+    val: float | None = None  # value area low
 
 
 class KeyCandle(BaseModel):
@@ -227,7 +230,26 @@ def volume_profile(candles: list[Candle], p: VolumeParams, start: int = 0, end: 
                        node="hvn" if mean and v >= p.hvn_ratio * mean else "lvn" if v <= p.lvn_ratio * mean else "normal")
             for k, v in enumerate(vol)]
     k = max(range(n), key=lambda i: vol[i])
-    return VolumeProfile(start_index=start, end_index=end, rows=rows, poc=round(lo + (k + 0.5) * step, 4))
+    a, b = value_area(vol, k, p.value_area_pct)
+    return VolumeProfile(start_index=start, end_index=end, rows=rows, poc=round(lo + (k + 0.5) * step, 4),
+                         vah=round(lo + (b + 1) * step, 4), val=round(lo + a * step, 4))
+
+
+def value_area(vol: list[float], poc: int, pct: float) -> tuple[int, int]:
+    """Rows [a, b] holding `pct`% of the volume: start at the POC row and add the busier neighbour each step."""
+    total = sum(vol)
+    a = b = poc
+    have = vol[poc]
+    while total > 0 and have < total * pct / 100 and (a > 0 or b < len(vol) - 1):
+        up = vol[b + 1] if b < len(vol) - 1 else -1.0
+        down = vol[a - 1] if a > 0 else -1.0
+        if up >= down:
+            b += 1
+            have += up
+        else:
+            a -= 1
+            have += down
+    return a, b
 
 
 def summarize(key: KeyCandle | None, trend: str, recent: list[CandleVolume]) -> VolumeSummary:

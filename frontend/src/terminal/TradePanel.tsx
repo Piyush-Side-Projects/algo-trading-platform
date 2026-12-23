@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { Check, ChevronRight, CircleDashed, ExternalLink, OctagonX, ShieldCheck, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { PhaseResult, PositionCall, StageSetup, ZoneRead } from "../types";
+import type { BookRead, PhaseResult, PositionCall, StageSetup, ZoneRead } from "../types";
 import { mask, useShowMoney } from "../format";
 import { useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
@@ -37,8 +37,13 @@ export interface Plan {
 export function readPlan(s: StageSetup | null, ltp: number, ph: PhaseResult | null = null, zr: ZoneRead | null = null): Plan {
   const plan = readSetup(s, ltp);
   // The candles at the zone win: once it has closed through, nobody is defending it, so no buy on it.
-  if (zr?.hold_buy && (plan.action === "buy" || plan.action === "limit"))
-    return { ...plan, action: "none", buy: null, rr: null, block: "Zone broken", say: `Don't buy: the zone broke. Wait for a close back above ${fmt(zr.top)}.` };
+  if (zr?.hold_buy && (plan.action === "buy" || plan.action === "limit")) {
+    if (zr.state === "broken")
+      return { ...plan, action: "none", buy: null, rr: null, block: "Zone broken", say: `Don't buy: the zone broke. Wait for a close back above ${fmt(zr.top)}.` };
+    // Tested again and again: each bounce used up buyers, so the next visit is likely to break it.
+    return { ...plan, action: "none", buy: null, rr: null, block: "Zone worn out",
+      say: `Don't buy: the zone has held ${zr.tests ?? 0} tests already, the next visit is likely to break it.` };
+  }
   // No new buy while the market phase is against it (Daily markdown or clear distribution, Weekly markdown).
   const block = ph?.buy_block;
   if (block && (plan.action === "buy" || plan.action === "limit")) {
@@ -265,7 +270,8 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
   const { plan: p, sizing: z } = call;
   const tag = ACTION_TAG[p.action];
   const s = row?.setup ?? null;
-  const why = s ? reasons(s) : [];
+  // Model steps, then the volume profile reads (soft: they never block the buy).
+  const why = s ? [...reasons(s), ...(row?.bookDetail?.notes ?? []).map((n) => ({ key: `vp-${n.key}`, ok: n.tone === "good" ? true : n.tone === "bad" ? false : null, text: n.text }))] : [];
   const failed = call.rules.filter((r) => r.key !== "setup" && r.ok === false);
   const order = p.buy != null && p.stop != null;
   const ltp = row?.ltp ?? 0;
@@ -298,6 +304,8 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
       {row?.phaseDetail?.current && <PhaseBlock ph={row.phaseDetail} />}
 
       {row?.zoneDetail && <ZoneBlock z={row.zoneDetail} />}
+
+      {row?.bookDetail?.tag && <VolumeBlock b={row.bookDetail} />}
 
       {(order || lv) && (
         <dl className="flex flex-col gap-1.5 text-[12px]" aria-label="Order">
@@ -432,7 +440,7 @@ const ZONE_STATE = {
   approaching: { label: "Approaching", tone: "text-fg" },
   waiting: { label: "Waiting", tone: "text-fg-2" },
 } as const;
-const ZONE_Q = { approach: "Approach", wick: "Wick", close: "Close", volume: "Volume", structure: "Higher TF" } as const;
+const ZONE_Q = { approach: "Approach", tests: "Tests", wick: "Wick", close: "Close", volume: "Volume", structure: "Higher TF" } as const;
 function ZoneBlock({ z }: { z: ZoneRead }) {
   const st = ZONE_STATE[z.state];
   return (
@@ -452,6 +460,27 @@ function ZoneBlock({ z }: { z: ZoneRead }) {
         ))}
       </dl>
       {z.origin.length > 0 && <p className="text-[11px] leading-snug text-fg-3">{z.origin.join(" ")}</p>}
+    </div>
+  );
+}
+
+// The volume profile in one row: where the buy sits in accepted value (a soft read, never a block), then the levels.
+const BOOK_TONE = { good: "text-bull", bad: "text-warn", neutral: "text-fg" } as const;
+const MIGRATION = { up: "value moving up", down: "value moving down", balance: "value in balance" } as const;
+function VolumeBlock({ b }: { b: BookRead }) {
+  const parts = [
+    b.val != null && b.vah != null ? `Value ${fmt(b.val)}–${fmt(b.vah)}` : null,
+    b.poc != null ? `POC ${fmt(b.poc)}` : null,
+    b.migration ? MIGRATION[b.migration] : null,
+  ].filter(Boolean);
+  return (
+    <div className="flex flex-col gap-1.5 text-[12px]" aria-label="Volume profile">
+      <div className="flex items-baseline gap-2">
+        <span className="text-fg-2">Volume profile</span>
+        <span className="num text-[11px] text-fg-3">{b.window} candles</span>
+        <span className={cn("ml-auto font-medium", BOOK_TONE[b.tone])}>{b.tag}</span>
+      </div>
+      {parts.length > 0 && <p className="-mt-0.5 text-[11px] leading-snug text-fg-2">{parts.join(", ")}.</p>}
     </div>
   );
 }
