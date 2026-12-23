@@ -7,6 +7,8 @@ backfills. It replaces Yahoo, which answers 429 to AWS servers.
   GitHub secret UPSTOX_ACCESS_TOKEN -> SSM /algo-trading/upstox/access_token (deploy workflow) -> Bearer header.
   Without it Upstox answers AWS with 403.
 - Live prices: GET /v3/market-quote/ltp?instrument_key=... (up to 500 keys a call) for the app's price refresh.
+- Today's bars: GET .../historical-candle/intraday/{instrument_key}/{unit}/{interval} (the historical endpoint adds
+  them only around 7 AM the next day).
 - Hourly bars go back to January 2022 and come at most one quarter per request, so longer ranges are split.
 - Prices are adjusted for splits and bonuses (Upstox re-adjusts history after corporate actions).
 - NSE hourly bars start at 9:15 IST, so four make the 9:15-13:15 block and three the 13:15-15:30 block.
@@ -21,7 +23,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from app.cloud.secrets import secret
 from app.core.models import Candle
@@ -35,6 +37,7 @@ HOURLY_FROM = date(2022, 1, 1)
 HOURLY_DAYS = 240  # full hourly load: about 8 months, enough for 300 4H bars in 3 requests (2,000 per 30 min cap)
 MIN_GAP_S = 0.13  # about 7 requests a second at most, under 500 a minute
 RANGE_DAYS = {"5d": 7, "1mo": 35, "60d": 62}
+IST = timezone(timedelta(hours=5, minutes=30))
 
 _pace = threading.Lock()
 _last = [0.0]
@@ -131,12 +134,25 @@ def fetch_range(key: str, interval: str, start: date, end: date, retries: int = 
 def fetch(key: str, interval: str, rng: str | None = None, today: date | None = None) -> list[Candle]:
     """Candles for an instrument key. rng: "5d" / "1mo" / "60d" for recent bars, None for a full load
     (hourly about 8 months, daily about 4 years)."""
-    end = today or date.today()
+    end = today or datetime.now(IST).date()
     if rng:
         start = end - timedelta(days=RANGE_DAYS.get(rng, 7))
     else:
         start = end - timedelta(days=HOURLY_DAYS if interval == "1h" else 4 * 366)
-    return fetch_range(key, interval, start, end)
+    bars = fetch_range(key, interval, start, end)
+    if end >= datetime.now(IST).date():
+        # The historical endpoint only has today's bars from about 7 AM the next day, so the 6:30 PM scan saw 1h
+        # bars ending a session behind the bhavcopy ("4H stale"). Today's bars come from the intraday endpoint.
+        by_ts = {c.ts: c for c in bars}
+        by_ts.update({c.ts: c for c in fetch_today(key, interval)})
+        bars = [by_ts[k] for k in sorted(by_ts)]
+    return bars
+
+
+def fetch_today(key: str, interval: str, timeout: float = 20) -> list[Candle]:
+    """The current session's bars (empty on a holiday or before the open)."""
+    unit, n = UNITS[interval]
+    return parse_candles(_get(f"{BASE}intraday/{urllib.parse.quote(key, safe='')}/{unit}/{n}", timeout))
 
 
 def ltp(keys: list[str], timeout: float = 10) -> dict[str, dict]:
