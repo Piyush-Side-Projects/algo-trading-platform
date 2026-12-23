@@ -68,26 +68,37 @@ def parse_candles(payload: dict) -> list[Candle]:
     return out
 
 
+USER_AGENT = "Mozilla/5.0 (compatible; algo-trading-platform/1.0)"
+
+
 def _get(url: str, timeout: float) -> dict:
     with _pace:  # space requests across threads
         wait = _last[0] + MIN_GAP_S - time.monotonic()
         if wait > 0:
             time.sleep(wait)
         _last[0] = time.monotonic()
-    headers = {"Accept": "application/json"}
-    if tok := secret(TOKEN_SECRET, required=False):
-        headers["Authorization"] = f"Bearer {tok}"
+    # Without a User-Agent urllib sends "Python-urllib", which the Upstox edge answers with a bare 403.
+    headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
+    tok = secret(TOKEN_SECRET, required=False)
+    if tok:
+        headers["Authorization"] = f"Bearer {tok.strip()}"
     req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
+        raw = e.read() or b""
         try:
-            body = json.loads(e.read())
+            body = json.loads(raw)
             msg = (body.get("errors") or [{}])[0].get("message") or ""
-        except Exception:
-            msg = ""
-        hint = " (Upstox token missing or expired: set GitHub secret UPSTOX_ACCESS_TOKEN)" if e.code in (401, 403) else ""
+        except Exception:  # not Upstox's JSON: a gateway page; keep a short piece of it for the data issues note
+            msg = " ".join(raw[:200].decode("utf-8", "replace").split())[:120]
+        if e.code not in (401, 403):
+            hint = ""
+        elif not tok:
+            hint = " (no Upstox token in AWS: set GitHub secret UPSTOX_ACCESS_TOKEN, then redeploy)"
+        else:
+            hint = " (Upstox refused the saved token: it may be expired or not an Analytics Token)"
         raise UpstoxError(f"HTTP Error {e.code}: {msg or e.reason}{hint}") from e
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
         raise UpstoxError(str(e)) from e
