@@ -14,7 +14,10 @@ the latest visit:
   the candles win.
 * Origin tags: the displacement that left the zone (size in average ranges, volume) and an absorption range just
   before it, when there was one.
-* The five questions for the call panel.
+* Fatigue: how many visits the zone has already held. Each one uses up part of the buyers' wall; once it has held
+  `BookParams.exhausted_tests` tests, the next visit is likely to break it, so the buy is held (unless this visit is
+  defended with volume).
+* The questions for the call panel.
 
 The video this follows gives no numbers, so every threshold is a setting with a default.
 """
@@ -24,6 +27,7 @@ from pydantic import BaseModel, Field
 
 from app.analysis.candles import CandleParams, measure
 from app.analysis.fvg import Fvg
+from app.analysis.level_book import BookParams, count_tests, fatigue, support_words
 from app.analysis.orderblocks import OrderBlock
 from app.analysis.orderflow import Absorption
 from app.analysis.seven_stage import StageSetup
@@ -53,7 +57,7 @@ class ZoneReadParams(BaseModel):
 
 
 class ZoneQuestion(BaseModel):
-    key: str  # "approach" | "wick" | "close" | "volume" | "structure"
+    key: str  # "approach" | "tests" | "wick" | "close" | "volume" | "structure"
     question: str
     answer: str
     tone: str  # "good" | "bad" | "neutral" | "na"
@@ -76,6 +80,8 @@ class ZoneRead(BaseModel):
     volume_ratio: float | None = None  # of the reaction or break candle
     volume_confirmed: bool = False
     origin: list[str] = []  # displacement / absorption tags
+    tests: int = 0  # visits the zone held before this one
+    fatigue: str = "fresh"  # "fresh" | "tested" | "worn" | "exhausted"
     questions: list[ZoneQuestion] = []
     hold_buy: str | None = None  # why a buy on this zone is held back, else None
 
@@ -200,8 +206,8 @@ def _origin(candles: list[Candle], z: _Zone, absorptions: list[Absorption], vp: 
 
 def read_zone(candles: list[Candle], setup: StageSetup | None, obs: list[OrderBlock], fvgs: list[Fvg], swings: list[Swing],
               absorptions: list[Absorption], htf_trend: str | None, htf_name: str | None, cp: CandleParams | None = None,
-              vp: VolumeParams | None = None, p: ZoneReadParams | None = None) -> ZoneRead | None:
-    cp, vp, p = cp or CandleParams(), vp or VolumeParams(), p or ZoneReadParams()
+              vp: VolumeParams | None = None, p: ZoneReadParams | None = None, bp: BookParams | None = None) -> ZoneRead | None:
+    cp, vp, p, bp = cp or CandleParams(), vp or VolumeParams(), p or ZoneReadParams(), bp or BookParams()
     picked = pick_zone(candles, setup, obs, fvgs, swings, p, cp.lookback)
     if picked is None:
         return None
@@ -289,7 +295,17 @@ def read_zone(candles: list[Candle], setup: StageSetup | None, obs: list[OrderBl
         was = "defended" if r.state == "defended" else "only tested"
         r.state = "waiting"
         r.say = f"Price is {far:.1f} average ranges above the zone; it was {was} on the last visit. Read the candles when it returns."
+    # Fatigue: the visits this zone held before the current one (all of them once price has left it again).
+    t = count_tests(candles, z.top, z.bottom, "support", start, last, bp)
+    current = r.touch_index if r.state in ("testing", "defended", "broken") else None
+    prior = [k for k in t.tests if current is None or k < current]
+    r.tests, r.fatigue = len(prior), fatigue(len(prior), bp)
+    tests_say, tests_tone = support_words(len(prior), t.bounces[:len(prior)], bp)
+    if (bp.hold_exhausted and r.fatigue == "exhausted" and r.hold_buy is None and r.state != "defended"):
+        r.hold_buy = f"Zone already held {len(prior)} tests: the buyers are likely used up"
+        r.say += f" Held {len(prior)} tests already: the next visit is likely to break it, so no buy here."
     r.questions = _questions(candles, r, z, approach_say, htf_trend, htf_name, vp, p)
+    r.questions.insert(1, ZoneQuestion(key="tests", question="How many times has the zone been tested?", answer=tests_say, tone=tests_tone))
     return r
 
 
