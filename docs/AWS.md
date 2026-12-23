@@ -10,7 +10,7 @@ Browser ─▶ algo-trading-ui.pages.dev (Cloudflare Access login)
                                                      ├─ DynamoDB: one state table (scans, calls, alerts, journal, ...)
                                                      └─ S3: candles as Parquet, one file per stock (ISIN) and interval
 EventBridge Scheduler, weekdays 6:30 PM IST ─▶ evening Lambda
-   NSE bhavcopy (daily) + Upstox 1h (4H) ─▶ analysis + 7-stage ─▶ Universe / Radar / Opportunity, calls, alerts
+   NSE bhavcopy (daily) + Upstox 1h (4H) ─▶ analysis + 7-stage ─▶ Universe / Basing / Radar / Opportunity, calls, alerts
 ```
 
 | Piece | Where | Notes |

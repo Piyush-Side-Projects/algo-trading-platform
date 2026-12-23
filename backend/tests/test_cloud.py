@@ -292,7 +292,7 @@ def test_evening_job_scans_and_writes_results():
     assert head["as_of"] == out["as_of"] and len(rows) == 3 and out["members"] == 3
     assert sum(out["counts"].values()) == 3
     for r in rows:
-        assert r["list"] in ("opportunity", "radar", "universe") and r["reason"]
+        assert r["list"] in ("opportunity", "radar", "basing", "universe") and r["reason"]
         assert r["data"]["1d"]["status"] == "ok" and r["data"]["4h"]["status"] == "ok"
         assert r["isin"] == SYMS[r["symbol"]] and {"kind": "sector", "label": "IT"} in r["badges"]
     # candles are stored per ISIN; today's NSE bar was appended to the Upstox backfill

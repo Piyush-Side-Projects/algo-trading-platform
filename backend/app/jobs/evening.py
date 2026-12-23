@@ -8,7 +8,7 @@
    reached, Upstox's daily bar is used and flagged.
 3. 1h candles from Upstox for universe members only (about 8 months on first load, then the last few days); 4H is
    built from them (9:15-13:15 and 13:15-15:30).
-4. Daily analysis (Weekly as the higher timeframe) and the 7-stage model -> Universe / Radar / Opportunity. Radar and
+4. Daily analysis (Weekly as the higher timeframe) and the 7-stage model -> Universe / Basing / Radar / Opportunity. Radar and
    Opportunity stocks also get a 4H read; with no 4H data the row says "Daily-only". Badges: sector, results soon,
    F&O ban.
 5. Nifty 50 daily closes (NSE index files, Upstox if they fail) for the Report benchmark.
@@ -43,7 +43,7 @@ from app.data import instruments, nse_eod, upstox
 from app.data.nse_eod import BhavRow
 from app.data.stored import StoredDataProvider
 from app.scan import universe as uni
-from app.scan.scanner import classify
+from app.scan.scanner import LISTS, classify
 
 log = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -503,7 +503,7 @@ class EveningJob:
             except Exception as e:
                 log.exception("scan failed for %s", m["symbol"])
                 rows.append({"symbol": m["symbol"], "isin": m["isin"], "list": "universe", "reason": f"Scan error: {e}"})
-        counts = {k: sum(1 for r in rows if r.get("list") == k) for k in ("opportunity", "radar", "universe")}
+        counts = {k: sum(1 for r in rows if r.get("list") == k) for k in LISTS}
         bad = [r["symbol"] for r in rows if any((q or {}).get("status") != "ok" for q in (r.get("data") or {}).values())]
         as_of = self.today.isoformat()
         partial = bool(self.skipped)
@@ -536,7 +536,9 @@ class EveningJob:
         opp = [r["symbol"] for r in rows if r.get("list") == "opportunity"]
         radar = [r["symbol"] for r in rows if r.get("list") == "radar"]
         self.store.add_alert("digest", f"Evening scan {as_of}: {counts['opportunity']} in buy zone, {counts['radar']} on radar",
-                             ("Buy zone: " + ", ".join(opp) + ". " if opp else "") + ("Radar: " + ", ".join(radar) + "." if radar else "No setups today."),
+                             " ".join(([f"Buy zone: {', '.join(opp)}."] if opp else []) + ([f"Radar: {', '.join(radar)}."] if radar else [])
+                                      + ([] if opp or radar else ["No setups today."])
+                                      + ([f"{counts['basing']} basing near a low."] if counts["basing"] else [])),
                              dedupe=f"digest#{as_of}")
         # Soft sources only feed badges, which already say "not checked": they don't raise a data alert.
         failed = {k: v for k, v in self.notes.items() if k not in SOFT_SOURCES and not v.startswith(("ok", "not published"))}

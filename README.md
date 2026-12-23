@@ -33,7 +33,7 @@ Deploying the UI (Cloudflare Pages behind Cloudflare Access): see [docs/DEPLOY.m
 ## What the screen does
 
 - **Top bar**: symbol, Weekly / Daily / 4H switcher, daily and weekly R-loss meters, Kite status, ₹ P&L toggle (hidden by default) and the Light / Dark theme switch (light by default, kept in the browser).
-- **Left rail**: your open positions, each with its current call, then the NSE scanner: **Opportunity** (in the entry zone), **Radar** (bias clear, waiting), **Universe** (everything watched), sorted by 7-stage readiness.
+- **Left rail**: your open positions, each with its current call, then the NSE scanner: **Opportunity** (in the entry zone), **Radar** (bias clear, waiting), **Basing** (near a low, no setup yet), **Universe** (everything watched), sorted by 7-stage readiness.
 - **Center**: the chart with SMC overlays; **Kite account** (positions, holdings, today's orders, trade history); **Journal** (every trade with its R, exit, feelings and notes, plus tilt status).
 - **Right panel**: the **Call** for the selected symbol (management call if you hold it, then the entry call with entry, stop, T1, target, size and risk) and the **7-Stage** checklist. The gate verdict at the foot is green (`Buy N on Kite`) or red with the exact rule that blocks the trade.
 - **Check-in**: when Kite reports a new fill, a short dialog asks how you felt (before, during or after, as fits) and one line of notes, saved to the journal.

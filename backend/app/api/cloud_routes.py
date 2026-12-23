@@ -6,14 +6,14 @@ from pydantic import BaseModel
 
 from app.cloud.store import Store, get_store
 from app.data import upstox
+from app.scan.scanner import LISTS
 
 router = APIRouter(prefix="/api")
-LISTS = ("opportunity", "radar", "universe")
 
 
 @router.get("/scan")
 def scan(list_: str | None = None, store: Store = Depends(get_store)) -> dict[str, Any]:
-    """The latest evening scan: Opportunity (in buy zone), Radar (waiting) and Universe rows, best first."""
+    """The latest evening scan: Opportunity (in buy zone), Radar (waiting), Basing (near a low, no setup yet) and Universe rows, best first."""
     head, rows = store.latest_scan()
     if list_ and list_ not in LISTS:
         raise HTTPException(400, f"list must be one of {LISTS}")

@@ -48,7 +48,7 @@ function fromSetup(s: StageSetup, row: ScanRow): ChartCall | null {
 function watching(row: ScanRow): ChartCall | null {
   const lines: ChartCallLine[] = [];
   const ph = row.phaseDetail, z = row.zoneDetail;
-  if (ph?.radar && ph.current) lines.push({ price: ph.current.range_low, tone: "watch", label: `Range low ${px(ph.current.range_low)}`, sub: "wait for a dip below" });
+  if (ph?.basing && ph.current) lines.push({ price: ph.current.range_low, tone: "watch", label: `Range low ${px(ph.current.range_low)}`, sub: "wait for a dip below" });
   if (z) lines.push({ price: z.top, tone: z.state === "broken" ? "quiet" : "buy", label: z.label, sub: ZONE_STATE[z.state] });
   return lines.length ? { kind: "watch", lines, zone: z && z.state !== "broken" ? [z.bottom, z.top] : undefined } : null;
 }

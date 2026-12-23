@@ -1,16 +1,18 @@
-"""Sorts every stock into one of three lists from its Daily 7-stage read (video 31) and the OTE leg behind it.
+"""Sorts every stock into one of four lists from its Daily 7-stage read (video 31) and the OTE leg behind it.
 
 - Opportunity: price is in the buy zone now. A bullish setup has passed stages 1-5 (bias, levels, time, trap,
   confirmation), and the last close sits inside the OTE zone (or an entry has filled and is still open, above the stop
   and below T1).
 - Radar: in range, waiting. The bullish bias holds and a leg with an OTE zone exists, but price is still above the zone
   (or the trap / confirmation hasn't printed yet). The zone is where a Kite price alert goes.
-- Universe: everything else, with the reason it isn't on the other two lists.
+- Basing: no setup yet. The stock is accumulating near its range low, so it is worth watching for a sweep of the low.
+  It has no buy zone or readiness score, so no Kite price alert is set.
+- Universe: everything else, with the reason it isn't on the other lists.
 
 Cash delivery can't short, so bearish setups never reach Radar or Opportunity.
 
 Market phase on top: a stock in a phase that blocks new buys (Daily markdown or clear distribution, Weekly markdown)
-drops to Universe with that reason, and a stock accumulating near its range low goes on Radar even before a sweep.
+drops to Universe with that reason, and a Universe stock accumulating near its range low goes on Basing.
 A setup whose demand zone has been broken (a close below it, not yet taken back) drops from Opportunity to Radar.
 """
 from __future__ import annotations
@@ -20,7 +22,8 @@ from datetime import timedelta, timezone
 from app.analysis.pipeline import AnalysisResult
 
 IST = timezone(timedelta(hours=5, minutes=30))
-LISTS = ("opportunity", "radar", "universe")
+LISTS = ("opportunity", "radar", "basing", "universe")  # best first
+SETUP_FIELDS = ("passed", "first_failed", "zone_low", "zone_high", "entry", "stop", "t1", "final", "final_tag", "r_final", "ote_state", "outcome")
 DEAD_STATES = {"invalidated", "missed", "shallow", "against_bias"}
 CLOSED_OUTCOMES = {"stopped", "final", "t1_then_be"}
 
@@ -43,9 +46,11 @@ def classify(res: AnalysisResult, lookback: int = 20) -> dict:
         row["list"], row["reason"] = "radar", zr.hold_buy + "."
     if ph.buy_block and row["list"] != "universe":
         row["list"], row["reason"] = "universe", ph.buy_block
-    elif ph.radar and not ph.buy_block and row["list"] == "universe" and ph.current is not None:
+    elif ph.basing and not ph.buy_block and row["list"] == "universe" and ph.current is not None:
         cur = ph.current
-        row["list"] = "radar"
+        for k in SETUP_FIELDS:  # left over from a bearish, finished or rejected setup: not this stock's readiness
+            row.pop(k, None)
+        row["list"] = "basing"
         row["reason"] = f"Accumulating ₹{cur.range_low:,.2f}–{cur.range_high:,.2f}, price near the low: watch for a sweep of the low."
     return row
 

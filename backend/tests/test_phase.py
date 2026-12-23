@@ -94,14 +94,14 @@ def test_aggression_none_when_quiet():
     assert aggression_read(c).side == "none"
 
 
-def test_buy_block_and_radar():
+def test_buy_block_and_basing():
     acc = fall_then_range()
     res = analyze_phase(acc, "1d", ["ranging"] * len(acc))
     assert res.buy_block is None
     md = series([1.0] * 40 + [-3.0] * 15, wick=0.3)
     res = analyze_phase(md, "1d", ["bearish"] * len(md))
     assert res.buy_block and res.buy_block.startswith("Daily in markdown")
-    assert not res.radar
+    assert not res.basing
     off = analyze_phase(md, "1d", ["bearish"] * len(md), PhaseParams(block_markdown=0))
     assert off.buy_block is None
     # Weekly markdown blocks a Daily that looks fine.
@@ -109,13 +109,13 @@ def test_buy_block_and_radar():
     assert w.buy_block and w.buy_block.startswith("Weekly in markdown")
 
 
-def test_radar_near_the_range_low():
+def test_basing_near_the_range_low():
     c = fall_then_range()
     px = c[-1].close
     c.append(bar(len(c), px + 1.5, px - 0.5, up_wick=0.2, lo_wick=0.6, vol=600))
-    res = analyze_phase(c, "1d", ["ranging"] * len(c), PhaseParams(radar_low_pct=40))
+    res = analyze_phase(c, "1d", ["ranging"] * len(c), PhaseParams(basing_low_pct=40))
     assert res.current.phase == "accumulation"
-    assert res.radar
+    assert res.basing
 
 
 def test_scanner_uses_the_phase():
@@ -126,7 +126,16 @@ def test_scanner_uses_the_phase():
     read = PhaseRead(interval="1d", phase="accumulation", confidence="clear", candles=5, since=T0, reason="Sideways.",
                      checks=[], range_high=110, range_low=99, range_pos=10, context_pos=20)
     base = NS(symbol="ABC", candles=candles, htf_trend="bullish", seven_stage=NS(current=None), ote=NS(setups=[]))
-    row = scanner.classify(NS(**vars(base), phase=PhaseResult(current=read, radar=True)))
-    assert row["list"] == "radar" and "Accumulating" in row["reason"] and row["phase"] == "accumulation"
-    row = scanner.classify(NS(**vars(base), phase=PhaseResult(current=read, radar=True, buy_block="Weekly in markdown: falling.")))
+    row = scanner.classify(NS(**vars(base), phase=PhaseResult(current=read, basing=True)))
+    assert row["list"] == "basing" and "Accumulating" in row["reason"] and row["phase"] == "accumulation"
+    row = scanner.classify(NS(**vars(base), phase=PhaseResult(current=read, basing=True, buy_block="Weekly in markdown: falling.")))
     assert row["list"] == "universe"
+    # A leftover bearish setup must not lend a basing stock its score or its zone.
+    st = NS(sweep_index=0, direction="bearish", stages=[NS(stage="bias", status="pass")], passed=3, first_failed="trap", blocker="b", ote_id=None)
+    row = scanner.classify(NS(**{**vars(base), "seven_stage": NS(current=st)}, phase=PhaseResult(current=read, basing=True)))
+    assert row["list"] == "basing" and "passed" not in row and "zone_high" not in row
+    # A forming bullish setup stays on Radar with its score, even while the stock is basing.
+    st = NS(sweep_index=0, direction="bullish", stages=[NS(stage="bias", status="pass")], passed=3, first_failed="trap", blocker="b", ote_id=1)
+    o = NS(id=1, zone=[95.0, 98.0], limit_entry=96.0, stop=90.0, t1=110.0, final=120.0, r_final=4.0, state="waiting", outcome="open")
+    row = scanner.classify(NS(**{**vars(base), "seven_stage": NS(current=st), "ote": NS(setups=[o])}, phase=PhaseResult(current=read, basing=True)))
+    assert row["list"] == "radar" and row["passed"] == 3 and row["zone_high"] == 98.0
