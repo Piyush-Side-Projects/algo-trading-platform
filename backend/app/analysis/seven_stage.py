@@ -184,10 +184,10 @@ def rollout_backtest(results: list[float], target: int = 50) -> RolloutStats:
 def analyze_stages(candles: list[Candle], interval_minutes: int, external, liquidity, fvgs, order_blocks, trend_at,
                    pd_ranges, eq_pct: float, amd_periods: list | None, ote_setups: list[OteSetup],
                    p: StageParams | None = None, ote_params: OteParams | None = None, levels: list[LiqLevel] | None = None,
-                   rank: LiquidityRankParams | None = None) -> StageModelResult:
+                   rank: LiquidityRankParams | None = None, book: BaseModel | None = None) -> StageModelResult:
     p = p or StageParams()
     rank = rank or LiquidityRankParams()
-    version = rules_version(p, ote_params or OteParams(), rank)
+    version = rules_version(p, ote_params or OteParams(), rank, *([book] if book is not None else []))
     if levels is None:
         levels = build_levels(candles, None, liquidity.pools, fvgs)
     by_sweep = {o.sweep_index: o for o in ote_setups}

@@ -3,7 +3,7 @@
 // Radar = bias is clear and the model is waiting for levels / the trap / confirmation,
 // Universe = everything watched. Readiness = stages passed (each stage is a hard filter, so it counts in order).
 import type { StoredScanRow } from "../api";
-import type { AnalysisResult, MarketPhase, PhaseResult, Quote, StageResult, StageSetup, Trend, ZoneRead } from "../types";
+import type { AnalysisResult, BookRead, MarketPhase, PhaseResult, Quote, StageResult, StageSetup, Trend, ZoneRead } from "../types";
 
 export type List = "opportunity" | "radar" | "universe";
 export interface ScanRow {
@@ -22,6 +22,7 @@ export interface ScanRow {
   phaseWeekly: MarketPhase | null;
   phaseDetail: PhaseResult | null; // full read, from the stock's own Daily analysis
   zoneDetail: ZoneRead | null; // the candles at the call's demand zone
+  bookDetail: BookRead | null; // volume profile read of the call
 }
 
 const OPPORTUNITY_FROM = 5; // bias, levels, time, trap and confirmation passed
@@ -47,7 +48,7 @@ export function scan(q: Quote, d: AnalysisResult): ScanRow {
   return {
     symbol: q.symbol, ltp: q.ltp, changePct: q.change_pct, bias, score, stages: s?.stages ?? [], setup: s, rulesVersion: m.rules_version,
     list, blocker, phase: ph?.current?.phase ?? null, phaseEarly: ph?.current?.confidence === "early", phaseWeekly: ph?.higher?.phase ?? null,
-    phaseDetail: ph, zoneDetail: zr,
+    phaseDetail: ph, zoneDetail: zr, bookDetail: d.book ?? null,
   };
 }
 
@@ -58,7 +59,7 @@ export function fromStored(r: StoredScanRow): ScanRow {
   return {
     symbol: r.symbol, ltp: r.close ?? 0, changePct: r.change_pct ?? 0, bias: trend, score: r.passed ?? 0, stages: [], setup: null,
     rulesVersion: "", list: r.list, blocker: r.reason || null,
-    phase: r.phase ?? null, phaseEarly: r.phase_confidence === "early", phaseWeekly: r.phase_higher ?? null, phaseDetail: null, zoneDetail: null,
+    phase: r.phase ?? null, phaseEarly: r.phase_confidence === "early", phaseWeekly: r.phase_higher ?? null, phaseDetail: null, zoneDetail: null, bookDetail: null,
   };
 }
 

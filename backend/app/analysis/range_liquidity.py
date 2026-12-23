@@ -11,6 +11,8 @@ Every untaken level beyond the trade is ranked on five reads:
 3. Untouched: a level price already traded through is dropped (the orders are gone).
 4. Age: older untouched levels hold more orders.
 5. Path: the nearest clean external level in the bias direction gets a bonus.
+6. Fatigue: a level tested again and again is a thinning wall, more likely to give way (see level_book).
+7. Volume on the way: a thin corridor to the level is easier to cross, a heavy band in the way can stall the move.
 
 The final target is the best ranked untaken external level no further than `max_target_r`. Internal levels (and
 external ones skipped in between) are stepping stones: a partial or a stop move, never the full exit.
@@ -21,6 +23,8 @@ from datetime import timedelta, timezone
 
 from pydantic import BaseModel, Field
 
+from app.analysis.level_book import BookParams, count_tests, fatigue, path_read, profile_at
+from app.analysis.volume import VolumeParams
 from app.core.models import Candle
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -60,6 +64,8 @@ class RankedLevel(BaseModel):
     score: float
     age: int
     r: float | None = None
+    tests: int = 0  # times price came to the level and turned away (a thinning wall)
+    path: str | None = None  # volume on the way from T1: "thin" | "heavy" | "normal"
 
 
 class TargetPick(BaseModel):
@@ -216,26 +222,57 @@ def _cluster(cands: list[LiqLevel], bull: bool, tol: float, at: int, latest: dic
     return out
 
 
-def _score(cls: list[dict], side: str, age_full: int, ref: float | None = None, risk: float | None = None) -> list[RankedLevel]:
-    """Timeframe + obviousness (equal touches, stacked reads) + age + path (the nearest clean external level)."""
+def _book(cls: list[dict], candles: list[Candle] | None, at: int, bull: bool, beyond: float | None,
+          book: BookParams | None, vp: VolumeParams | None) -> None:
+    """Adds the tests each level has held (fatigue) and, for targets, the volume on the way from `beyond`."""
+    if not candles or book is None or at >= len(candles):
+        return
+    prof = profile_at(candles, at, vp or VolumeParams(), book) if beyond is not None else None
+    for c in cls:
+        start = at - c["age"]
+        t = count_tests(candles, c["price"], c["price"], "resistance" if bull else "support", start + 1, at, book)
+        c["tests"] = len(t.tests)
+        if prof is not None:
+            pr = path_read(prof, beyond, c["price"], book)
+            c["path"] = pr.kind if pr else None
+            c["band"] = pr.band if pr else None
+
+
+def _score(cls: list[dict], side: str, age_full: int, ref: float | None = None, risk: float | None = None,
+           book: BookParams | None = None) -> list[RankedLevel]:
+    """Timeframe + obviousness (equal touches, stacked reads) + age + path (the nearest clean external level)
+    + fatigue (tests held) + volume on the way."""
     first_ext = next((c for c in cls if c["scope"] == "external"), None)
+    bp = book or BookParams()
     out = []
     for c in cls:
         obvious = (1 + min(1.0, (c["touches"] - 2) * 0.5)) if c["touches"] >= 2 else 0.0
         stack = 0.5 if len(c["names"]) > 1 else 0.0
         path = 1.0 if c is first_ext else 0.0
-        score = round(c["tf_rank"] + obvious + stack + min(1.0, c["age"] / age_full) + path, 2)
+        tests, way = c.get("tests", 0), c.get("path")
+        f = fatigue(tests, bp)
+        tired = bp.fatigue_weight * (1.0 if f == "exhausted" else 0.5 if f == "worn" else 0.0)
+        flow = bp.path_weight * (1 if way == "thin" else -1 if way == "heavy" else 0)
+        score = round(c["tf_rank"] + obvious + stack + min(1.0, c["age"] / age_full) + path + tired + flow, 2)
         r = round(abs(c["price"] - ref) / risk, 2) if ref is not None and risk else None
         why = ", ".join(c["names"]) + f", untouched {c['age']} candles" + (", nearest clean level" if path else "")
+        if f in ("worn", "exhausted"):
+            why += f", tested {tests}× ({'likely to give way' if f == 'exhausted' else 'wall thinning'})"
+        if way == "thin":
+            why += ", thin volume on the way"
+        elif way == "heavy" and c.get("band"):
+            b = c["band"]
+            why += f", heavy volume {b[0]:,.2f}–{b[1]:,.2f} on the way"
         out.append(RankedLevel(price=round(c["price"], 2), side=side, scope=c["scope"], tag=c["tag"], why=why,
-                               score=score, age=c["age"], r=r))
+                               score=score, age=c["age"], r=r, tests=tests, path=way))
     return out
 
 
 def rank_targets(levels: list[LiqLevel], at: int, direction: str, beyond: float, ref: float | None, risk: float | None,
-                 p: LiquidityRankParams | None = None, tol_pct: float = 0.1) -> TargetPick:
+                 p: LiquidityRankParams | None = None, tol_pct: float = 0.1, candles: list[Candle] | None = None,
+                 book: BookParams | None = None, vp: VolumeParams | None = None) -> TargetPick:
     """Final target and stepping stones for a trade in `direction`, as known at candle `at`, beyond price `beyond`
-    (T1, the leg's extreme)."""
+    (T1, the leg's extreme). With `candles`, fatigue and the volume on the way (from candles up to `at`) count too."""
     p = p or LiquidityRankParams()
     bull = direction == "bullish"
     side = "buy_side" if bull else "sell_side"
@@ -246,7 +283,8 @@ def rank_targets(levels: list[LiqLevel], at: int, direction: str, beyond: float,
     if not cands:
         return TargetPick()
     cls = _cluster(cands, bull, tol_pct / 100, at, latest)
-    ranked = _score(cls, side, p.age_full, ref, risk)
+    _book(cls, candles, at, bull, beyond, book, vp)
+    ranked = _score(cls, side, p.age_full, ref, risk, book)
     ext = [x for x in ranked if x.scope == "external"]
     ok = [x for x in ext if x.r is None or x.r <= p.max_target_r]
     dist = lambda x: abs(x.price - beyond)  # noqa: E731
@@ -280,7 +318,7 @@ def swept_scope(levels: list[LiqLevel], sweep, pools) -> tuple[str, str]:
 
 
 def current_levels(levels: list[LiqLevel], at: int, price: float, tol_pct: float = 0.1, per_side: int = 4,
-                   age_full: int = 40) -> list[RankedLevel]:
+                   age_full: int = 40, candles: list[Candle] | None = None, book: BookParams | None = None) -> list[RankedLevel]:
     """Untaken levels on both sides of the last price, ranked, for the Liquidity overlay (a few per side)."""
     out: list[RankedLevel] = []
     live = _live(levels, at)
@@ -290,7 +328,9 @@ def current_levels(levels: list[LiqLevel], at: int, price: float, tol_pct: float
         cands = [x for x in live if x.side == side and ((x.level > price) if bull else (x.level < price))]
         if not cands:
             continue
-        pick = _score(_cluster(cands, bull, tol_pct / 100, at, latest), side, age_full)
+        cls = _cluster(cands, bull, tol_pct / 100, at, latest)
+        _book(cls, candles, at, bull, None, book, None)
+        pick = _score(cls, side, age_full, book=book)
         ext = sorted([x for x in pick if x.scope == "external"], key=lambda x: -x.score)[:per_side]
         out += sorted(ext, key=lambda x: x.price)
     return out

@@ -5,14 +5,14 @@ import type {
 } from "lightweight-charts";
 import type { Candle, ProfileRow } from "../types";
 
-export interface ProfileSettings { bins: number; hvn: number; lvn: number }
+export interface ProfileSettings { bins: number; hvn: number; lvn: number; va?: number }
 
 export function computeProfile(candles: Candle[], from: number, to: number, s: ProfileSettings) {
   const sub = candles.slice(Math.max(0, from), Math.min(candles.length - 1, to) + 1);
-  if (!sub.length) return { rows: [] as ProfileRow[], poc: null as number | null };
+  if (!sub.length) return { rows: [] as ProfileRow[], poc: null as number | null, vah: null as number | null, val: null as number | null };
   const lo = Math.min(...sub.map((c) => c.low)), hi = Math.max(...sub.map((c) => c.high));
   const n = Math.max(1, s.bins);
-  if (hi <= lo) return { rows: [{ low: lo, high: hi, volume: sub.reduce((a, c) => a + c.volume, 0), node: "normal" as const }], poc: lo };
+  if (hi <= lo) return { rows: [{ low: lo, high: hi, volume: sub.reduce((a, c) => a + c.volume, 0), node: "normal" as const }], poc: lo, vah: hi, val: lo };
   const step = (hi - lo) / n, vol = new Array<number>(n).fill(0);
   for (const c of sub) {
     if (c.high <= c.low) { vol[Math.min(n - 1, Math.floor((c.low - lo) / step))] += c.volume; continue; }
@@ -28,11 +28,20 @@ export function computeProfile(candles: Candle[], from: number, to: number, s: P
     node: mean && v >= s.hvn * mean ? "hvn" : v <= s.lvn * mean ? "lvn" : "normal",
   }));
   const top = vol.indexOf(Math.max(...vol));
-  return { rows, poc: lo + (top + 0.5) * step };
+  // Value area: from the POC row, add the busier neighbour until it holds `va`% of the volume.
+  const total = vol.reduce((a, v) => a + v, 0);
+  let a = top, b = top, have = vol[top];
+  while (total > 0 && have < (total * (s.va ?? 70)) / 100 && (a > 0 || b < n - 1)) {
+    const up = b < n - 1 ? vol[b + 1] : -1, down = a > 0 ? vol[a - 1] : -1;
+    if (up >= down) { b++; have += up; } else { a--; have += down; }
+  }
+  return { rows, poc: lo + (top + 0.5) * step, vah: lo + (b + 1) * step, val: lo + a * step };
 }
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
-const FILL = { hvn: "rgba(250,204,21,.45)", lvn: "rgba(148,163,184,.12)", normal: "rgba(148,163,184,.25)" };
+// Muted so candles stay on top: heavy rows a little stronger, thin rows barely there.
+const FILL = { hvn: "rgba(250,204,21,.30)", lvn: "rgba(148,163,184,.08)", normal: "rgba(148,163,184,.15)" };
+const VA_LINE = "rgba(148,163,184,.7)";
 
 export class ProfilePrimitive implements ISeriesPrimitive<Time> {
   private candles: Candle[] = [];
@@ -71,7 +80,7 @@ export class ProfilePrimitive implements ISeriesPrimitive<Time> {
     if (!chart || !series || !this.visible || !this.candles.length) return;
     const r = chart.timeScale().getVisibleLogicalRange();
     if (!r) return;
-    const { rows, poc } = computeProfile(this.candles, Math.ceil(r.from), Math.floor(r.to), this.settings);
+    const { rows, poc, vah, val } = computeProfile(this.candles, Math.ceil(r.from), Math.floor(r.to), this.settings);
     const max = Math.max(...rows.map((x) => x.volume), 0);
     if (!max) return;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
@@ -82,6 +91,14 @@ export class ProfilePrimitive implements ISeriesPrimitive<Time> {
         const w = (row.volume / max) * maxW, h = Math.max(1, Math.abs(y2 - y1) - 1);
         ctx.fillStyle = FILL[row.node];
         ctx.fillRect(right - w, Math.min(y1, y2), w, h);
+      }
+      ctx.font = "10px 'JetBrains Mono', ui-monospace, monospace";
+      for (const [p, label] of [[vah, "VAH"], [val, "VAL"]] as const) {
+        const y = p == null ? null : series.priceToCoordinate(p);
+        if (y == null) continue;
+        ctx.strokeStyle = VA_LINE; ctx.setLineDash([2, 3]); ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(right - maxW, y); ctx.lineTo(right, y); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = VA_LINE; ctx.fillText(label, right - maxW, label === "VAH" ? y - 3 : y + 11);
       }
       if (poc !== null) {
         const y = series.priceToCoordinate(poc);
