@@ -15,12 +15,16 @@ import os
 import tempfile
 import time
 from abc import ABC, abstractmethod
+from collections import OrderedDict
 from datetime import datetime, timezone
 from functools import lru_cache
 
 from app.core.models import Candle
 
 CACHE_SECONDS = 600
+# Series kept in memory per warm Lambda. Unbounded, the evening job held every stock's 1h + 1d bars at once
+# (~1M Candle objects for 376 stocks) and ran out of its 1 GB once Upstox 1h data started to load.
+CACHE_MAX_SERIES = 64
 COLUMNS = "{'ts': 'BIGINT', 'open': 'DOUBLE', 'high': 'DOUBLE', 'low': 'DOUBLE', 'close': 'DOUBLE', 'volume': 'BIGINT'}"
 
 
@@ -88,7 +92,13 @@ class S3CandleStore(CandleStore):
         self.bucket, self.prefix = bucket, prefix.strip("/")
         self.s3 = client or boto3.client("s3")
         # Per warm Lambda. The evening job writes from another function, so API reads re-check S3 after CACHE_SECONDS.
-        self._cache: dict[tuple[str, str], tuple[float, list[Candle]]] = {}
+        self._cache: OrderedDict[tuple[str, str], tuple[float, list[Candle]]] = OrderedDict()
+
+    def _remember(self, k: tuple[str, str], candles: list[Candle]) -> None:
+        self._cache[k] = (time.monotonic(), candles)
+        self._cache.move_to_end(k)
+        while len(self._cache) > CACHE_MAX_SERIES:
+            self._cache.popitem(last=False)
 
     def _key(self, key: str, interval: str) -> str:
         return f"{self.prefix}/{interval}/{key}.parquet"
@@ -96,6 +106,7 @@ class S3CandleStore(CandleStore):
     def load(self, key: str, interval: str) -> list[Candle]:
         hit = self._cache.get((key, interval))
         if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
+            self._cache.move_to_end((key, interval))
             return list(hit[1])
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "c.parquet")
@@ -106,7 +117,7 @@ class S3CandleStore(CandleStore):
                     return []
                 raise
             out = from_parquet(path)
-        self._cache[(key, interval)] = (time.monotonic(), out)
+        self._remember((key, interval), out)
         return list(out)
 
     def _write(self, key: str, interval: str, candles: list[Candle]) -> None:
@@ -114,7 +125,7 @@ class S3CandleStore(CandleStore):
             path = os.path.join(d, "c.parquet")
             to_parquet(candles, path)
             self.s3.upload_file(path, self.bucket, self._key(key, interval))
-        self._cache[(key, interval)] = (time.monotonic(), list(candles))
+        self._remember((key, interval), list(candles))
 
 
 @lru_cache

@@ -24,7 +24,7 @@ locals {
     evening = {
       handler     = "app.lambda_handler.evening"
       description = "NSE EOD + Upstox 1h -> analysis and 7-stage model -> Universe / Radar / Opportunity."
-      memory      = 1024
+      memory      = 2048 # 1 GB ran out once 8 months of Upstox 1h bars loaded for every stock
       timeout     = 900
       schedule    = "cron(30 18 ? * MON-FRI *)" # 6:30 PM, after NSE publishes the bhavcopy (about 6 PM)
       retries     = 1
