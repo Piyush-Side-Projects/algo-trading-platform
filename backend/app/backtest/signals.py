@@ -9,6 +9,8 @@ candles built from them, cut at that day), so later prices can never leak into a
   newest confirmed swing low (trail the stop).
 - `setups[sweep day]`: how far each dip below a key level got: the first step it failed, on the evening it got furthest.
 
+Signals and setups are worked out for today's rules and for the other rule sets the Test tab compares (rules.py).
+
 This is slow (a few ms to tens of ms per stock per day) but does not depend on the amount, period or index tested, so
 the backtest job works it out once, adds one day each evening, and a test only replays the money (simulate.py).
 """
@@ -19,8 +21,10 @@ from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 
-from app.analysis.pipeline import AnalysisRequest, build_decision
+from app.analysis.pipeline import AnalysisRequest, DecisionBase
 from app.analysis.resample import IST, STEP, weekly
+from app.analysis.structure import analyze_structure, htf_lookup
+from app.backtest.rules import RULES, RuleSet, breakout
 from app.calls.sizing import buy_order
 from app.config import settings
 from app.core.models import Candle
@@ -44,7 +48,8 @@ def version() -> str:
     """Changes whenever the code or filters behind a call change, so stored signals are worked out again."""
     root = Path(__file__).resolve().parents[1]
     files = sorted((root / "analysis").glob("*.py")) + [root / "scan" / "scanner.py", root / "scan" / "universe.py",
-                                                         root / "calls" / "sizing.py", Path(__file__).resolve()]
+                                                         root / "calls" / "sizing.py", Path(__file__).resolve(),
+                                                         root / "backtest" / "rules.py"]
     h = hashlib.sha1(repr(vars(filter_rules())).encode())
     for f in files:
         h.update(f.name.encode() + f.read_bytes())
@@ -55,32 +60,17 @@ def _weeks_to(daily: list[Candle], t: int) -> list[Candle]:
     return weekly(daily[:t + 1])
 
 
-def read_day(symbol: str, daily: list[Candle], t: int, req: AnalysisRequest | None = None,
-             weeks: list[Candle] | None = None) -> tuple[list | None, list | None, list | None]:
-    """(signal, event, setup) for the evening of bar t. signal = [action, price, stop, t1, final, setup day]; event =
-    ["choch"] or ["bos", swing low, its day]; setup = [sweep day, steps passed, what stopped it ("" = a buy call)]."""
-    rules = filter_rules()
-    known = daily[max(0, t + 1 - WINDOW):t + 1]
-    if t + 1 < rules.min_history_days:
-        return None, None, None
-    tradable = (daily[t].close >= rules.min_price
-                and avg_turnover(daily[max(0, t + 1 - rules.turnover_days):t + 1], rules.turnover_days) / CRORE >= rules.min_turnover_cr)
-    req = req or AnalysisRequest(symbol=symbol, interval="1d", bars=WINDOW)
-    res = build_decision(symbol, "1d", known, req, ("1w", weeks or _weeks_to(daily, t), STEP["1w"]), setups=tradable)
-    last = len(known) - 1
-    event = None
-    today = [e for e in res.external.events if e.index == last]
-    if any(e.kind == "CHoCH" and e.direction == "bearish" for e in today):
-        event = ["choch"]
-    elif any(e.kind == "BOS" and e.direction == "bullish" for e in today):
-        lows = [s for s in res.external.swings if s.kind == "low" and s.confirmed_index <= last]
-        if lows:
-            s = max(lows, key=lambda x: x.confirmed_index)
-            event = ["bos", round(s.price, 2), ist_day(known[s.index]).isoformat()]
+def _bias_code(s) -> str | None:
+    """Why the trend step didn't allow a buy: "down" | "flat" | "range" | "half" | "draw"."""
+    return s.bias_missing if s.first_failed == "bias" or s.direction != "bullish" else None
+
+
+def _call(res) -> tuple[list | None, list | None]:
+    """(signal, setup) of one rule set's decision for the evening."""
     if res.seven_stage is None:
-        return None, event, None
+        return None, None
     row, order, s = classify(res), buy_order(res), res.seven_stage.current
-    setup_day = ist_day(known[s.sweep_index]).isoformat()
+    setup_day = ist_day(res.candles[s.sweep_index]).isoformat()
     if res.zone_read is not None and res.zone_read.hold_buy:
         blocked = "zone"
     elif res.phase.buy_block:
@@ -91,19 +81,79 @@ def read_day(symbol: str, daily: list[Candle], t: int, req: AnalysisRequest | No
         blocked = ""
     if s.first_failed not in (None, "entry"):  # the 7 steps come first; phase and zone only stop a setup that got there
         blocked = s.first_failed
-    setup = [setup_day, s.passed, blocked]
+    passed, bias = s.passed, _bias_code(s)
+    if bias:  # a dip in a falling Weekly trend counts as stopped by the trend, whatever a sell setup did with it
+        passed, blocked = 0, bias
     if blocked:
-        return None, event, setup
+        return None, [setup_day, passed, blocked]
     final = s.final if s.final is not None and s.final > order["price"] else s.t1
     if final is None or final <= order["price"]:
-        return None, event, [setup_day, s.passed, "risk"]
+        return None, [setup_day, passed, "risk"]
     t1 = s.t1 if s.t1 is not None and order["price"] < s.t1 < final else None
-    return [order["action"], order["price"], s.stop, t1, final, setup_day], event, setup
+    return [order["action"], order["price"], s.stop, t1, final, setup_day], [setup_day, passed, ""]
+
+
+def tradable(daily: list[Candle], t: int) -> bool:
+    """The scan's price and turnover filters on the evening of bar t."""
+    rules = filter_rules()
+    return (daily[t].close >= rules.min_price
+            and avg_turnover(daily[max(0, t + 1 - rules.turnover_days):t + 1], rules.turnover_days) / CRORE >= rules.min_turnover_cr)
+
+
+def read_day(symbol: str, daily: list[Candle], t: int, req: AnalysisRequest | None = None, weeks: list[Candle] | None = None,
+             rules: list[RuleSet] | None = None) -> tuple[dict[str, tuple[list | None, list | None]], list | None, bool]:
+    """({rule set: (signal, setup)}, event, tradable) for the evening of bar t. signal = [action, price, stop, t1, final,
+    setup day]; setup = [sweep day, steps passed, what stopped it ("" = a buy call)]; event = ["choch"] or ["bos", swing
+    low, its day]. A rule set with nothing to say is left out."""
+    if t + 1 < filter_rules().min_history_days:
+        return {}, None, True
+    known, ok = daily[max(0, t + 1 - WINDOW):t + 1], tradable(daily, t)
+    req = req or AnalysisRequest(symbol=symbol, interval="1d", bars=WINDOW)
+    weeks = weeks or _weeks_to(daily, t)
+    base = DecisionBase(symbol, "1d", known, req, ("1w", weeks, STEP["1w"]), setups=ok)
+    last = len(known) - 1
+    event = None
+    today = [e for e in base.external.events if e.index == last]
+    if any(e.kind == "CHoCH" and e.direction == "bearish" for e in today):
+        event = ["choch"]
+    elif any(e.kind == "BOS" and e.direction == "bullish" for e in today):
+        lows = [s for s in base.external.swings if s.kind == "low" and s.confirmed_index <= last]
+        if lows:
+            s = max(lows, key=lambda x: x.confirmed_index)
+            event = ["bos", round(s.price, 2), ist_day(known[s.index]).isoformat()]
+    out = {}
+    for r in (RULES if rules is None else rules) if ok else []:
+        sig, setup = _breakout(known, weeks, req) if r.key == "breakout" else _call(base.decide(r.ote, r.tweaks))
+        if sig or setup:
+            out[r.key] = (sig, setup)
+    return out, event, ok
+
+
+def _breakout(known: list[Candle], weeks: list[Candle], req: AnalysisRequest) -> tuple[list | None, list | None]:
+    b = breakout(known)
+    if b is None:
+        return None, None
+    s = req.structure
+    h = analyze_structure(weeks, s.resolved_swing_length("1w"), s.choch_to_reverse, s.intermediate_min_candles, s.major_min_candles, req.choch, req.bos)
+    day = ist_day(known[-1]).isoformat()
+    if htf_lookup(h, weeks, STEP["1w"])(known[-1].ts) == "bearish":
+        return None, [day, 0, "down"]
+    return ["buy", *b, day], [day, 7, ""]
 
 
 def blank(symbol: str) -> dict:
-    """first = the first stored candle; days / o / h / l / c = the bars from the last KEEP_DAYS, for the replay."""
-    return {"symbol": symbol, "first": None, "days": [], "o": [], "h": [], "l": [], "c": [], "done": [], "signals": {}, "events": {}, "setups": {}}
+    """first = the first stored candle; days / o / h / l / c = the bars from the last KEEP_DAYS, for the replay; thin = the
+    days it was under the price or turnover filter. signals / setups are kept per rule set, see `view`."""
+    return {"symbol": symbol, "first": None, "days": [], "o": [], "h": [], "l": [], "c": [], "done": [], "thin": [], "events": {},
+            "rules": {r.key: {"signals": {}, "setups": {}} for r in RULES}}
+
+
+def view(entry: dict, rule: str = "now") -> dict:
+    """The entry as one rule set sees it: with its `signals` and `setups`. Bundles from before the rule sets only have
+    today's rules, at the top level."""
+    if "rules" in entry:
+        return {**entry, **entry["rules"][rule]}
+    return entry
 
 
 def refresh_bars(entry: dict, daily: list[Candle]) -> dict:
@@ -140,16 +190,20 @@ def fill(entry: dict, daily: list[Candle], since: date, stop=lambda: False) -> b
             while k > 0 and ist_day(daily[k - 1]) >= monday:
                 k -= 1
             base = (monday, weekly(daily[:k]), k)
-        sig, ev, setup = read_day(entry["symbol"], daily, t, req, base[1] + weekly(daily[base[2]:t + 1]))
+        calls, ev, ok = read_day(entry["symbol"], daily, t, req, base[1] + weekly(daily[base[2]:t + 1]))
         key = d.isoformat()
-        if sig:
-            entry["signals"][key] = sig
         if ev:
             entry["events"][key] = ev
-        if setup:
-            old = entry["setups"].get(setup[0])
-            if old is None or not setup[2] or (old[1] and setup[1] > old[0]):
-                entry["setups"][setup[0]] = setup[1:]
+        if not ok:
+            entry["thin"].append(key)
+        for name, (sig, setup) in calls.items():
+            kept = entry["rules"][name]
+            if sig:
+                kept["signals"][key] = sig
+            if setup:
+                old = kept["setups"].get(setup[0])
+                if old is None or not setup[2] or (old[1] and setup[1] > old[0]):
+                    kept["setups"][setup[0]] = setup[1:]
         done.add(key)
     entry["done"] = sorted(done)
     return ok

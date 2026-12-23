@@ -28,7 +28,7 @@ from datetime import timedelta, timezone
 
 from pydantic import BaseModel, Field
 
-from app.analysis.ote import OteParams, OteSetup
+from app.analysis.ote import OteParams, OteSetup, RuleTweaks
 from app.analysis.premium_discount import half_of, location_at
 from app.analysis.range_liquidity import LiqLevel, LiquidityRankParams, RankedLevel, build_levels, swept_scope
 from app.core.models import Candle
@@ -73,6 +73,7 @@ class StageSetup(BaseModel):
     passed: int  # stages passed in a row from stage 1
     first_failed: str | None
     blocker: str | None
+    bias_missing: str | None = None  # what kept the bias from being bullish, see stage_bias
     levels: list[dict]
     ote_id: int | None = None
     entry_index: int | None = None
@@ -122,9 +123,11 @@ class StageModelResult(BaseModel):
 
 
 
-def stage_bias(k: int, candles: list[Candle], external, trend_at, pd_ranges, eq_pct: float, pools, votes_needed: int) -> tuple[str, list[str]]:
+def stage_bias(k: int, candles: list[Candle], external, trend_at, pd_ranges, eq_pct: float, pools, votes_needed: int,
+               trend_only: bool = False) -> tuple[str, list[str], str | None]:
     """Stage 1 as of the candle before the sweep: higher-timeframe structure, premium / discount of that close, and an
-    untouched draw on liquidity (a pool still waiting beyond price in that direction). All must agree."""
+    untouched draw on liquidity (a pool still waiting beyond price in that direction). All must agree.
+    Returns (bias, the reads, what kept it from being bullish: "down" | "flat" | "range" | "half" | "draw" | None)."""
     j = k - 1
     votes, why = [], []
     ht = (trend_at(candles[j].ts) if trend_at else None) or external.trend_by_bar[j]
@@ -152,10 +155,14 @@ def stage_bias(k: int, candles: list[Candle], external, trend_at, pd_ranges, eq_
             why.append(f"untouched draw on liquidity {pl.level:,.2f}")
         else:
             why.append("no untouched liquidity to draw price")
+    missing = ("down" if ht == "bearish" else "flat" if ht != "bullish" else None if trend_only else "range" if not rng
+               else "half" if half != "discount" else "draw" if not draw else None)
+    if trend_only:
+        return (ht if ht in ("bullish", "bearish") else "none"), why, missing
     for d in ("bullish", "bearish"):
         if votes.count(d) >= votes_needed and votes.count(d) == len(votes):
-            return d, why
-    return "none", why
+            return d, why, missing
+    return "none", why, missing
 
 
 def rules_version(*params: BaseModel) -> str:
@@ -184,8 +191,9 @@ def rollout_backtest(results: list[float], target: int = 50) -> RolloutStats:
 def analyze_stages(candles: list[Candle], interval_minutes: int, external, liquidity, fvgs, order_blocks, trend_at,
                    pd_ranges, eq_pct: float, amd_periods: list | None, ote_setups: list[OteSetup],
                    p: StageParams | None = None, ote_params: OteParams | None = None, levels: list[LiqLevel] | None = None,
-                   rank: LiquidityRankParams | None = None, book: BaseModel | None = None) -> StageModelResult:
-    p = p or StageParams()
+                   rank: LiquidityRankParams | None = None, book: BaseModel | None = None,
+                   tweaks: RuleTweaks | None = None) -> StageModelResult:
+    p, tw = p or StageParams(), tweaks or RuleTweaks()
     rank = rank or LiquidityRankParams()
     version = rules_version(p, ote_params or OteParams(), rank, *([book] if book is not None else []))
     if levels is None:
@@ -198,7 +206,7 @@ def analyze_stages(candles: list[Candle], interval_minutes: int, external, liqui
             continue
         res: dict[str, tuple[bool, str]] = {}
         # Stage 1: bias at the sweep candle's open, all three reads (structure, premium/discount, draw on liquidity).
-        bias, why = stage_bias(k, candles, external, trend_at, pd_ranges, eq_pct, liquidity.pools, p.bias_votes)
+        bias, why, missing = stage_bias(k, candles, external, trend_at, pd_ranges, eq_pct, liquidity.pools, p.bias_votes, tw.trend_only)
         d = bias if bias != "none" else sw.direction
         bull = d == "bullish"
         res["bias"] = (bias != "none", f"{bias}: " + "; ".join(why) if bias != "none" else "Reads disagree (" + "; ".join(why) + ").")
@@ -273,7 +281,8 @@ def analyze_stages(candles: list[Candle], interval_minutes: int, external, liqui
                     failed = s
         passed = sum(1 for s in stages if s.status == "pass")
         st = StageSetup(id=len(out) + 1, sweep_index=k, direction=d, stages=stages, passed=passed, first_failed=failed,
-                        blocker=BLOCKER.get(failed) if failed else None, levels=lv, swept_tag=tag or None, swept_scope=scope)
+                        blocker=BLOCKER.get(failed) if failed else None, levels=lv, swept_tag=tag or None, swept_scope=scope,
+                        bias_missing=missing)
         st.cash_note = None if bull else "Cash delivery can't short: a bearish 7-stage setup is a reason to take profits or not buy."
         if o is not None:
             st.ote_id = o.id
@@ -295,6 +304,9 @@ def analyze_stages(candles: list[Candle], interval_minutes: int, external, liqui
     counts["all_passed"] = sum(1 for x in out if x.first_failed is None)
     results = [x.result_r for x in out if x.first_failed is None and x.result_r is not None]
     cur = out[-1] if out else None
+    if tw.keep_setup:  # the newest buy setup that is still good, whatever was swept after it
+        cur = next((x for x in reversed(out) if x.direction == "bullish" and x.sweep_index >= len(candles) - 20 and x.stop is not None
+                    and candles[-1].close > x.stop and (x.plan_ready or (x.first_failed is None and x.outcome == "open"))), cur)
     return StageModelResult(setups=out, current=cur, stage_counts=counts, rollout=rollout_backtest(results, p.backtest_setups),
                             rules_version=version)
 

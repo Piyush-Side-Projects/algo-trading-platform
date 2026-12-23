@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.analysis.breaks import BreakParams, BreakResult, analyze_breaks
 from app.analysis.power_of_three import AmdParams, AmdResult, analyze_amd
-from app.analysis.ote import OteParams, OteResult, analyze_ote
+from app.analysis.ote import OteParams, OteResult, RuleTweaks, analyze_ote
 from app.analysis.phase import PhaseParams, PhaseResult, analyze_phase
 from app.analysis.zone_read import ZoneRead, ZoneReadParams, read_zone
 from app.analysis.level_book import BookParams, BookRead, read_book
@@ -171,6 +171,67 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
                           key_levels=key, book=read_book(candles, stages.current, req.volume, req.book))
 
 
+class DecisionBase:
+    """The reads every rule set shares for one evening, worked out once: see build_decision."""
+
+    def __init__(self, symbol: str, interval: str, candles: list[Candle], req: AnalysisRequest,
+                 htf: tuple[str, list[Candle], timedelta], setups: bool = True, lookback: int = 20) -> None:
+        self.symbol, self.interval, self.candles, self.req = symbol, interval, candles, req
+        s = req.structure
+        levels = (s.intermediate_min_candles, s.major_min_candles)
+        self.external = analyze_structure(candles, s.resolved_swing_length(interval), s.choch_to_reverse, *levels, req.choch, req.bos)
+        self.newest_bullish = self.any_bullish = False
+        if not setups:
+            return
+        self.liquidity = analyze_liquidity(candles, self.external.swings, req.liquidity, req.choch.snapback_candles)
+        recent = [x for x in self.liquidity.sweeps if x.index >= max(1, len(candles) - lookback)]
+        self.any_bullish = any(x.direction == "bullish" for x in recent)
+        self.newest_bullish = bool(recent) and recent[-1].direction == "bullish"
+        self._htf, self._levels = htf, levels
+        self._ready = False
+
+    def _read(self) -> None:
+        if self._ready:
+            return
+        self._ready = True
+        candles, req, interval, s = self.candles, self.req, self.interval, self.req.structure
+        self.internal = analyze_structure(candles, s.internal_swing_length, s.choch_to_reverse, *self._levels, req.choch, req.bos)
+        self.htf_name, hc, step = self._htf
+        self.h = analyze_structure(hc, s.resolved_swing_length(self.htf_name), s.choch_to_reverse, *self._levels, req.choch, req.bos)
+        annotate_htf(self.external, self.h, hc, step)
+        annotate_htf(self.internal, self.h, hc, step)
+        self.trend_at = htf_lookup(self.h, hc, step)
+        upto = bisect.bisect_right([c.ts for c in hc], candles[-1].ts)
+        higher = (self.htf_name, hc[:upto], self.h.trend_by_bar[:upto])
+        self.fvgs = analyze_fvgs(candles, interval, self.external.events, self.external.trend_by_bar, req.fvg, self.trend_at)
+        self.order_blocks = analyze_order_blocks(candles, self.external.swings, self.external.events, self.liquidity.sweeps,
+                                                 self.external.trend_by_bar, req.order_blocks, self.trend_at, self.fvgs)
+        self.mins, self.eqp = INTERVAL_MINUTES.get(interval, 24 * 60), req.premium_discount.equilibrium_pct
+        self.pd = analyze_premium_discount(candles, self.mins, self.external, self.h.trend, self.trend_at, [], self.order_blocks,
+                                           self.liquidity.sweeps, req.premium_discount)
+        self.amd = analyze_amd(candles, interval, self.external, self.internal, self.fvgs, self.liquidity.pools, self.trend_at,
+                               self.pd.ranges, self.eqp, req.amd)
+        self.ranked = build_levels(candles, self.mins, self.liquidity.pools, self.fvgs, req.liquidity.equal_tolerance_pct)
+        self.phase = analyze_phase(candles, interval, self.external.trend_by_bar, req.phase, higher)
+
+    def decide(self, ote_params: OteParams | None = None, tweaks: RuleTweaks | None = None) -> AnalysisResult:
+        """The call under the request's rules, or with other entry settings / test switches."""
+        out = dict(symbol=self.symbol, interval=self.interval, candles=self.candles, external=self.external, seven_stage=None, zone_read=None)
+        if not (self.any_bullish if tweaks and tweaks.keep_setup else self.newest_bullish):
+            return AnalysisResult.model_construct(**out)
+        self._read()
+        c, req, op = self.candles, self.req, ote_params or self.req.ote
+        ote = analyze_ote(c, self.external, self.internal, self.liquidity, self.fvgs, self.order_blocks, self.trend_at, self.amd.periods, op,
+                          self.ranked, req.liquidity_rank, req.book, req.volume, tweaks)
+        stages = analyze_stages(c, self.mins, self.external, self.liquidity, self.fvgs, self.order_blocks, self.trend_at, self.pd.ranges,
+                                self.eqp, self.amd.periods, ote.setups, req.seven_stage, op, self.ranked, req.liquidity_rank, req.book, tweaks)
+        out.update(internal=self.internal, htf_interval=self.htf_name, htf_trend=self.h.trend, liquidity=self.liquidity, fvgs=self.fvgs,
+                   order_blocks=self.order_blocks, ote=ote, seven_stage=stages, phase=self.phase,
+                   zone_read=read_zone(c, stages.current, self.order_blocks, self.fvgs, self.external.swings, [], self.h.trend, self.htf_name,
+                                       req.candle, req.volume, req.zone_read, req.book))
+        return AnalysisResult.model_construct(**out)
+
+
 def build_decision(symbol: str, interval: str, candles: list[Candle], req: AnalysisRequest,
                    htf: tuple[str, list[Candle], timedelta], setups: bool = True, lookback: int = 20) -> AnalysisResult:
     """Only the parts of build_analysis that decide a call (scanner.classify and sizing.buy_order), for replaying
@@ -179,38 +240,4 @@ def build_decision(symbol: str, interval: str, candles: list[Candle], req: Analy
 
     `seven_stage` is None when no buy call is possible, so the slow steps are skipped: `setups` is off, or the latest
     sweep isn't a bullish one from the last `lookback` candles (the scanner drops those)."""
-    s = req.structure
-    levels = (s.intermediate_min_candles, s.major_min_candles)
-    external = analyze_structure(candles, s.resolved_swing_length(interval), s.choch_to_reverse, *levels, req.choch, req.bos)
-    out = dict(symbol=symbol, interval=interval, candles=candles, external=external, seven_stage=None, zone_read=None)
-    if not setups:
-        return AnalysisResult.model_construct(**out)
-    liquidity = analyze_liquidity(candles, external.swings, req.liquidity, req.choch.snapback_candles)
-    last = next((x for x in reversed(liquidity.sweeps) if x.index >= 1), None)
-    if last is None or last.direction != "bullish" or last.index < len(candles) - lookback:
-        return AnalysisResult.model_construct(**out)
-    internal = analyze_structure(candles, s.internal_swing_length, s.choch_to_reverse, *levels, req.choch, req.bos)
-    htf_name, hc, step = htf
-    h = analyze_structure(hc, s.resolved_swing_length(htf_name), s.choch_to_reverse, *levels, req.choch, req.bos)
-    annotate_htf(external, h, hc, step)
-    annotate_htf(internal, h, hc, step)
-    trend_at = htf_lookup(h, hc, step)
-    upto = bisect.bisect_right([c.ts for c in hc], candles[-1].ts)
-    higher = (htf_name, hc[:upto], h.trend_by_bar[:upto])
-    fvgs = analyze_fvgs(candles, interval, external.events, external.trend_by_bar, req.fvg, trend_at)
-    order_blocks = analyze_order_blocks(candles, external.swings, external.events, liquidity.sweeps,
-                                        external.trend_by_bar, req.order_blocks, trend_at, fvgs)
-    mins = INTERVAL_MINUTES.get(interval, 24 * 60)
-    eqp = req.premium_discount.equilibrium_pct
-    pd = analyze_premium_discount(candles, mins, external, h.trend, trend_at, [], order_blocks, liquidity.sweeps, req.premium_discount)
-    amd = analyze_amd(candles, interval, external, internal, fvgs, liquidity.pools, trend_at, pd.ranges, eqp, req.amd)
-    ranked = build_levels(candles, mins, liquidity.pools, fvgs, req.liquidity.equal_tolerance_pct)
-    ote = analyze_ote(candles, external, internal, liquidity, fvgs, order_blocks, trend_at, amd.periods, req.ote,
-                      ranked, req.liquidity_rank, req.book, req.volume)
-    stages = analyze_stages(candles, mins, external, liquidity, fvgs, order_blocks, trend_at, pd.ranges, eqp, amd.periods,
-                            ote.setups, req.seven_stage, req.ote, ranked, req.liquidity_rank, req.book)
-    out.update(internal=internal, htf_interval=htf_name, htf_trend=h.trend, liquidity=liquidity, fvgs=fvgs, order_blocks=order_blocks,
-               ote=ote, seven_stage=stages, phase=analyze_phase(candles, interval, external.trend_by_bar, req.phase, higher),
-               zone_read=read_zone(candles, stages.current, order_blocks, fvgs, external.swings, [], h.trend, htf_name,
-                                   req.candle, req.volume, req.zone_read, req.book))
-    return AnalysisResult.model_construct(**out)
+    return DecisionBase(symbol, interval, candles, req, htf, setups, lookback).decide()

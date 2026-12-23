@@ -52,6 +52,13 @@ class OteParams(BaseModel):
     avg_lookback: int = Field(20, ge=5, le=100, description="Candles for the average candle range.")
 
 
+class RuleTweaks(BaseModel):
+    """Switches the strategy test compares (app/backtest/rules.py). All off = the live rules; live calls never set them,
+    so they are not part of the rules version."""
+    keep_setup: bool = False  # a newer sweep doesn't cancel a setup that is still good, and a later, stronger break counts
+    trend_only: bool = False  # stage 1 reads only the higher-timeframe trend
+
+
 class OteFactor(BaseModel):
     key: str  # "fvg" | "order_block" | "period_open" | "session"
     met: bool | None  # None = not applicable
@@ -121,6 +128,35 @@ def _retrace_pct(origin: float, extreme: float, px: float) -> float:
     return (extreme - px) / span * 100 if span else 0.0
 
 
+def _leg(candles: list[Candle], o: int, brk: int, bull: bool, p: OteParams) -> tuple[float, int, float, int, float] | None:
+    """(origin, its candle, extreme, its candle, size in average ranges) of the leg from sweep `o` through break `brk`,
+    or None without displacement."""
+    n = len(candles)
+    # Origin: the sweep extreme (or a deeper wick before the break, so the fib is always wick to wick).
+    seg = candles[o:brk + 1]
+    origin = min(x.low for x in seg) if bull else max(x.high for x in seg)
+    oi = o + [x.low if bull else x.high for x in seg].index(origin)
+    # Leg extreme: keep extending while new extremes come; confirmed after `end_confirm` candles without one.
+    e = brk
+    best = candles[e].high if bull else candles[e].low
+    for k in range(oi, brk + 1):
+        v = candles[k].high if bull else candles[k].low
+        if (v > best) if bull else (v < best):
+            best, e = v, k
+    k = brk + 1
+    while k < n and k - e <= p.end_confirm:
+        v = candles[k].high if bull else candles[k].low
+        if (v > best) if bull else (v < best):
+            best, e = v, k
+        k += 1
+    avg = _avg_range(candles, oi, p.avg_lookback)
+    size = abs(best - origin) / avg
+    body = max(abs(x.close - x.open) for x in candles[oi:e + 1]) / avg
+    if size < p.displacement_ranges or body < p.body_ratio:
+        return None  # no displacement: not a qualifying leg
+    return origin, oi, best, e, size
+
+
 def _walk(candles: list[Candle], s: OteSetup, start: int, p: OteParams) -> None:
     """Outcome with the management hook: `partial_pct` off at T1, the rest at breakeven or the final target."""
     bull = s.direction == "bullish"
@@ -155,7 +191,7 @@ def analyze_ote(candles: list[Candle], external: StructureResult, internal: Stru
                 fvgs: list[Fvg], order_blocks: list[OrderBlock], trend_at=None, amd_periods: list | None = None,
                 p: OteParams | None = None, levels: list[LiqLevel] | None = None,
                 rank: LiquidityRankParams | None = None, book: BookParams | None = None,
-                vp: VolumeParams | None = None) -> OteResult:
+                vp: VolumeParams | None = None, tweaks: RuleTweaks | None = None) -> OteResult:
     p = p or OteParams()
     if levels is None:
         levels = build_levels(candles, None, liquidity.pools, fvgs)
@@ -163,38 +199,26 @@ def analyze_ote(candles: list[Candle], external: StructureResult, internal: Stru
     n = len(candles)
     events = sorted(list(external.events) + list(internal.events), key=lambda ev: ev.index)
     out: list[OteSetup] = []
-    used_breaks: set[int] = set()
+    used_breaks: dict[int, int] = {}  # break -> the sweep its leg started from
+    tw = tweaks or RuleTweaks()
     for sw in liquidity.sweeps:
         d = sw.direction
         bull = d == "bullish"
         o = sw.index
-        brk = next((ev for ev in events if ev.direction == d and ev.kind in ("BOS", "CHoCH") and o < ev.index <= o + p.leg_max_candles), None)
-        if brk is None or brk.index in used_breaks:
+        breaks = [ev for ev in events if ev.direction == d and ev.kind in ("BOS", "CHoCH") and o < ev.index <= o + p.leg_max_candles]
+        leg = None
+        for brk in (breaks if tw.keep_setup else breaks[:1]):
+            start = used_breaks.get(brk.index)
+            if start is not None and not tw.keep_setup:
+                break
+            leg = _leg(candles, o if start is None else start, brk.index, bull, p)
+            if leg is not None:
+                used_breaks.setdefault(brk.index, o)
+                break
+        if leg is None:
             continue
-        # Origin: the sweep extreme (or a deeper wick before the break, so the fib is always wick to wick).
-        seg = candles[o:brk.index + 1]
-        origin = min(x.low for x in seg) if bull else max(x.high for x in seg)
-        oi = o + [x.low if bull else x.high for x in seg].index(origin)
-        # Leg extreme: keep extending while new extremes come; confirmed after `end_confirm` candles without one.
-        e = brk.index
-        best = candles[e].high if bull else candles[e].low
-        for k in range(oi, brk.index + 1):
-            v = candles[k].high if bull else candles[k].low
-            if (v > best) if bull else (v < best):
-                best, e = v, k
-        k = brk.index + 1
-        while k < n and k - e <= p.end_confirm:
-            v = candles[k].high if bull else candles[k].low
-            if (v > best) if bull else (v < best):
-                best, e = v, k
-            k += 1
+        origin, oi, best, e, leg_ranges = leg
         known = e + p.end_confirm
-        avg = _avg_range(candles, oi, p.avg_lookback)
-        leg_ranges = abs(best - origin) / avg
-        body = max(abs(x.close - x.open) for x in candles[oi:e + 1]) / avg
-        if leg_ranges < p.displacement_ranges or body < p.body_ratio:
-            continue  # no displacement: not a qualifying leg
-        used_breaks.add(brk.index)
         lv = {"50": _level(origin, best, p.shallow_pct), "62": _level(origin, best, p.zone_low_pct),
               "70.5": _level(origin, best, p.sweet_spot_pct), "79": _level(origin, best, p.zone_high_pct)}
         z_lo, z_hi = sorted((lv["62"], lv["79"]))

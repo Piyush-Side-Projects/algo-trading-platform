@@ -384,6 +384,12 @@ export interface TestTrade {
   symbol: string; opened: string; closed: string | null; entry: number; exit: number | null; shares: number; invested: number;
   gross: number; charges: number; net: number; result_r: number; days_held: number; reason: ExitReason;
 }
+export interface TestRuleRow {
+  key: string; label: string; about: string; trades: number; win_rate_pct: number | null; net_profit: number; return_pct: number;
+  first_half_pct: number; second_half_pct: number; max_drawdown_pct: number | null; expectancy_r: number | null; rallies_bought: number;
+}
+export interface TestRally { symbol: string; low_day: string; high_day: string; rise_pct: number; running: boolean; bought: string | null; late_pct: number | null; why: string }
+export interface TestRallies { rise_pct: number; fall_pct: number; total: number; bought: number; late_pct: number | null; missed: { label: string; count: number }[]; rows: TestRally[] }
 export interface TestResult {
   status: "ok" | "preparing"; message: string; stocks_ready: number; stocks_total: number;
   as_of: string | null; start: string | null; end: string | null; days: number; universe: string; stocks: number; amount: number; risk_pct: number;
@@ -394,4 +400,5 @@ export interface TestResult {
   profit_factor: number | null; expectancy_r: number | null; losing_streak: number; avg_days_held: number | null; exposure_pct: number;
   calls: number; unfilled: number; no_money: number; blocked: number; dips: number; stopped_at: { label: string; count: number }[];
   curve: { date: string; value: number; drawdown: number; nifty: number | null }[]; months: { month: string; pnl: number; pct: number }[]; rows: TestTrade[];
+  rules: string; rules_label: string; compare: TestRuleRow[]; rallies: TestRallies | null;
 }

@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { SutraLoader } from "../brand/SutraMark";
 import { useTheme } from "../theme";
-import type { ExitReason, TestResult, TestTrade } from "../types";
+import type { ExitReason, TestRally, TestRallies, TestResult, TestRuleRow, TestTrade } from "../types";
 import { Empty, KV, Metric, Panel, ZeroChart } from "./ReportView";
 
 const TIMES: [number, string][] = [[3, "3 months"], [6, "6 months"], [12, "1 year"], [24, "2 years"]];
@@ -27,7 +27,7 @@ const day = (s: string) => new Date(s).toLocaleDateString("en-IN", { day: "2-dig
 const toneOf = (n: number | null | undefined) => (n == null || n === 0 ? undefined : n > 0 ? "text-bull" : "text-bear");
 
 // The last test stays on screen when you leave the tab and come back.
-let kept: { months: number; universe: string; amount: string; result: TestResult | null } = { months: 12, universe: "nifty50", amount: "100000", result: null };
+let kept = { months: 12, universe: "nifty50", amount: "100000", result: null as TestResult | null, tested: { months: 12, universe: "nifty50", amount: 100_000 } };
 
 export default function TestView() {
   const [months, setMonths] = useState(kept.months);
@@ -36,13 +36,23 @@ export default function TestView() {
   const [r, setR] = useState<TestResult | null>(kept.result);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => { kept = { months, universe, amount, result: r }; }, [months, universe, amount, r]);
+  const tested = useRef(kept.tested);
+  useEffect(() => { kept = { months, universe, amount, result: r, tested: tested.current }; }, [months, universe, amount, r]);
 
   const value = Number(amount || 0);
   const amountError = value < MIN ? `Enter at least ${inr(MIN)}` : value > MAX ? `Enter at most ${inr(MAX)}` : "";
+  const scroller = useRef<HTMLDivElement>(null);
+  // Another rule set replays the test on screen, not what the inputs were changed to since.
+  const pick = async (rules: string) => {
+    if (!r || busy || rules === r.rules) return;
+    setError("");
+    try { setR(await api.backtest(tested.current.months, tested.current.universe, tested.current.amount, rules)); scroller.current?.scrollTo({ top: 0 }); }
+    catch (x) { setError(x instanceof Error ? x.message : String(x)); }
+  };
   const run = async (e: React.FormEvent) => {
     e.preventDefault();
     if (amountError || busy) return;
+    tested.current = { months, universe, amount: value };
     setBusy(true); setError("");
     try { setR(await api.backtest(months, universe, value)); }
     catch (x) { setR(null); setError(x instanceof Error ? x.message : String(x)); }
@@ -50,7 +60,7 @@ export default function TestView() {
   };
 
   return (
-    <div className="h-full overflow-auto p-4">
+    <div ref={scroller} className="h-full overflow-auto p-4">
       <h2 className="sr-only">Test the strategy</h2>
       <form onSubmit={run} className="mb-4 flex flex-wrap items-end gap-x-5 gap-y-3 rounded-sm border border-hairline bg-panel px-4 py-3">
         <Choice label="Time" value={months} options={TIMES} onChange={setMonths} />
@@ -75,7 +85,7 @@ export default function TestView() {
         : error ? <p role="alert" className="px-1 text-[13px] text-bear">{error}</p>
         : !r ? <Empty h={320}>Pick the time, stocks and amount, then run the test.</Empty>
         : r.status === "preparing" ? <Preparing r={r} />
-        : <Result r={r} />}
+        : <Result r={r} onRules={pick} />}
     </div>
   );
 }
@@ -105,7 +115,7 @@ function Preparing({ r }: { r: TestResult }) {
   );
 }
 
-function Result({ r }: { r: TestResult }) {
+function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => void }) {
   const label = STOCKS.find(([k]) => k === r.universe)?.[1] ?? r.universe;
   const closed = r.trades - r.open_trades;
   return (
@@ -115,6 +125,7 @@ function Result({ r }: { r: TestResult }) {
         <span className="num">{r.start && day(r.start)} to {r.end && day(r.end)}</span>
         <span className="num">{inr(r.amount)} start</span>
         <span><span className="num">{r.risk_pct}%</span> risk per trade</span>
+        {r.compare.length > 0 && <span className="text-fg">{r.rules_label}</span>}
       </p>
       {r.warnings.length > 0 && (
         <div role="status" className="mb-4 flex gap-2.5 rounded-sm bg-warn-tint px-3 py-2.5 text-[13px] leading-snug text-warn">
@@ -131,6 +142,13 @@ function Result({ r }: { r: TestResult }) {
         <Metric label="Win rate" value={r.win_rate_pct == null ? "–" : `${r.win_rate_pct.toFixed(1)}%`} info={closed ? `${r.wins} won, ${r.losses} lost, after charges.` : "No closed trades yet."} />
         <Metric label="Charges" value={inr(r.charges_total)} info="All Zerodha delivery charges, already taken out of the profit." />
       </section>
+
+      <div className="mb-4">
+        <Panel title="Compare rules">
+          {r.compare.length > 0 ? <Compare r={r} onRules={onRules} /> : <Empty h={72}>The other rules and the missed rallies are still being worked out for each stock.</Empty>}
+        </Panel>
+      </div>
+      {r.rallies && <RallyPanels x={r.rallies} />}
 
       <div className="mb-4 grid gap-4 min-[1180px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Panel title="Account value"><ValueChart r={r} /></Panel>
@@ -241,13 +259,83 @@ function ChargeList({ r }: { r: TestResult }) {
   );
 }
 
+function Bars({ rows }: { rows: { label: string; count: number }[] }) {
+  const max = Math.max(1, ...rows.map((s) => s.count));
+  return (
+    <ul className="mt-1.5">
+      {rows.map((s) => (
+        <li key={s.label} className="grid grid-cols-[minmax(0,1fr)_minmax(60px,34%)_32px] items-center gap-3 py-1">
+          <span className="text-fg">{s.label}</span>
+          <span aria-hidden className="h-1.5 rounded-full bg-elevated"><span className="block h-full rounded-full bg-fg-3" style={{ width: `${(s.count / max) * 100}%` }} /></span>
+          <span className="num text-right text-fg">{s.count}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// Every rule set over the same period, stocks and amount. Picking one shows its full result; live calls don't change.
+function Compare({ r, onRules }: { r: TestResult; onRules: (rules: string) => void }) {
+  const cols = [
+    rc.accessor("label", { header: "Rules", enableSorting: false, meta: { wrap: true, width: 290 }, cell: (c) => (
+      <span className="block py-1">
+        <button type="button" aria-pressed={c.row.original.key === r.rules} className={cn("text-left font-medium", c.row.original.key === r.rules ? "text-fg" : "text-cta")}>{c.getValue()}</button>
+        <span className="mt-0.5 block leading-snug text-fg-2">{c.row.original.about}</span>
+      </span>
+    ) }),
+    rc.accessor("trades", { header: "Trades", meta: { numeric: true } }),
+    rc.accessor("rallies_bought", { header: "Rallies", meta: { numeric: true }, cell: (c) => `${c.getValue()} of ${r.rallies?.total ?? 0}` }),
+    rc.accessor("win_rate_pct", { header: "Win rate", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : `${c.getValue()!.toFixed(0)}%`) }),
+    rc.accessor("net_profit", { header: "Profit", meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{inr(c.getValue(), true)}</span> }),
+    rc.accessor("first_half_pct", { header: "1st half", meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{pc(c.getValue())}</span> }),
+    rc.accessor("second_half_pct", { header: "2nd half", meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{pc(c.getValue())}</span> }),
+    rc.accessor("max_drawdown_pct", { header: "Drawdown", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : pc(c.getValue()!)) }),
+    rc.accessor("expectancy_r", { header: "Per trade", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : <span className={toneOf(c.getValue())}>{rr(c.getValue()!)}</span>) }),
+  ];
+  return (
+    <>
+      <DataTable className="min-w-[880px]" data={r.compare} columns={cols} rowKey={(x) => x.key} selectedKey={r.rules} onRowClick={(x) => onRules(x.key)} />
+      <p className="px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">Pick a row to see its full result. Trust a change only if both halves are positive and it has 30 or more trades. Your live calls keep today's rules.</p>
+    </>
+  );
+}
+
+function RallyPanels({ x }: { x: TestRallies }) {
+  return (
+    <div className="mb-4 grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      <Panel title="Rallies caught and missed">
+        <div className="px-4 py-3 text-[12px]">
+          <dl className="flex flex-col gap-1.5">
+            <KV k={`Rises of ${x.rise_pct}% or more`} v={String(x.total)} />
+            <KV k="Buy order filled" v={String(x.bought)} strong />
+            {x.late_pct != null && <KV k="Rise already over at the buy, average" v={`${x.late_pct}%`} />}
+            <KV k="Missed" v={String(x.total - x.bought)} />
+          </dl>
+          {x.missed.length > 0 && (
+            <>
+              <h4 className="mt-3 border-t border-hairline pt-3 text-fg-2">Why they were missed</h4>
+              <Bars rows={x.missed} />
+            </>
+          )}
+        </div>
+      </Panel>
+      <Panel title={x.total > x.rows.length ? `Biggest ${x.rows.length} rallies` : "Every rally"}>
+        <div className="max-h-[420px] overflow-auto">
+          <DataTable scroll={false} className="min-w-[620px]" data={x.rows} columns={rallyColumns} rowKey={(t) => `${t.symbol}${t.low_day}`} initialSort={[{ id: "rise_pct", desc: true }]}
+            empty={`No stock rose ${x.rise_pct}% in this period`} />
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
 // From every dip below a key level to a trade: how many became a buy call, what happened to the calls, where the rest stopped.
 function Calls({ r }: { r: TestResult }) {
-  const max = Math.max(1, ...r.stopped_at.map((s) => s.count));
+  const breakout = r.rules === "breakout";
   return (
     <div className="px-4 py-3 text-[12px]">
       <dl className="flex flex-col gap-1.5">
-        <KV k="Dips below a key level checked" v={String(r.dips)} />
+        <KV k={breakout ? "Breakouts checked" : "Dips below a key level checked"} v={String(r.dips)} />
         <KV k="Became a buy call" v={String(r.calls)} strong />
         <KV k="Bought" v={String(r.trades)} />
         {r.unfilled > 0 && <KV k="Price never reached the buy price" v={String(r.unfilled)} />}
@@ -256,16 +344,8 @@ function Calls({ r }: { r: TestResult }) {
       </dl>
       {r.stopped_at.length > 0 && (
         <>
-          <h4 className="mt-3 border-t border-hairline pt-3 text-fg-2">Why the other dips were not a buy</h4>
-          <ul className="mt-1.5">
-            {r.stopped_at.map((s) => (
-              <li key={s.label} className="grid grid-cols-[minmax(0,1fr)_minmax(60px,34%)_32px] items-center gap-3 py-1">
-                <span className="text-fg">{s.label}</span>
-                <span aria-hidden className="h-1.5 rounded-full bg-elevated"><span className="block h-full rounded-full bg-fg-3" style={{ width: `${(s.count / max) * 100}%` }} /></span>
-                <span className="num text-right text-fg">{s.count}</span>
-              </li>
-            ))}
-          </ul>
+          <h4 className="mt-3 border-t border-hairline pt-3 text-fg-2">Why the other {breakout ? "breakouts" : "dips"} were not a buy</h4>
+          <Bars rows={r.stopped_at} />
         </>
       )}
     </div>
@@ -295,6 +375,18 @@ function Months({ r }: { r: TestResult }) {
 const REASON: Record<ExitReason, string> = {
   stop: "Stop-loss", breakeven: "Stop at buy price", trail: "Trailed stop", target: "Final target", choch: "Trend turned", open: "Still open",
 };
+const rc = columnHelper<TestRuleRow>();
+const yc = columnHelper<TestRally>();
+const rallyColumns = [
+  yc.accessor("symbol", { header: "Stock", cell: (c) => <span className="font-medium text-fg">{c.getValue()}</span> }),
+  yc.accessor("rise_pct", { header: "Rise", meta: { numeric: true }, cell: (c) => `+${c.getValue().toFixed(0)}%` }),
+  yc.accessor("low_day", { header: "Low", cell: (c) => <span className="num">{day(c.getValue())}</span> }),
+  yc.accessor("high_day", { header: "Top", cell: (c) => <span className="num">{c.row.original.running ? "Still rising" : day(c.getValue())}</span> }),
+  yc.accessor("why", { header: "What happened", meta: { wrap: true }, cell: (c) => {
+    const x = c.row.original;
+    return x.bought ? <span className="text-bull">Bought {day(x.bought)}, {x.late_pct}% of the rise over</span> : c.getValue();
+  } }),
+];
 const cc = columnHelper<TestTrade>();
 const columns = [
   cc.accessor("opened", { header: "Bought", cell: (c) => <span className="num">{day(c.getValue())}</span> }),
