@@ -53,10 +53,10 @@ HISTORY_TRIP = 8            # consecutive Upstox failures that switch it off for
 RESERVE_S = 150             # seconds kept back for the analysis and saving the scan
 HISTORY_PARALLEL = 4        # Upstox calls at once (app/data/upstox.py also spaces them under its rate limit)
 NSE_WORKERS = 4             # parallel NSE archive downloads
-HISTORY_DAYS = 430          # calendar days of NSE daily files for the first load (~300 sessions)
-HISTORY_TARGET = 260        # sessions a stock should have before the NSE backfill stops for it
+HISTORY_DAYS = 760          # calendar days of NSE daily files to load (~2 years, about 520 sessions)
+HISTORY_TARGET = 500        # sessions (~2 years) a stock should have before the NSE backfill stops for it
 SOFT_SOURCES = {"results_calendar"}  # badge-only data (results soon)
-BACKFILL_BELOW = 200        # stored daily bars under which Upstox is asked for the full (adjusted) history
+BACKFILL_BELOW = 500        # stored daily bars (~2 years) under which Upstox is asked for the full adjusted history (4 years)
 WEEKLY_TREND_SESSIONS = 130  # about 6 months: fewer Daily bars than this rarely form a Weekly trend
 
 

@@ -42,18 +42,39 @@ def _alert_name(symbol: str) -> str:
     return f"{PREFIX}{symbol} buy zone"
 
 
+def _ours(a: dict) -> bool:
+    return str(a.get("name", "")).startswith(PREFIX)
+
+
+def clear_triggered_alerts(kite: KiteClient, alerts: list[dict] | None = None) -> int:
+    """Kite disables a simple alert once it fires. Ours are deleted instead (Piyush's ask), so the Alerts tab never
+    fills with disabled copies; the next scan sets a fresh one if the stock is still on Radar."""
+    done = [a["uuid"] for a in (kite.alerts() if alerts is None else alerts) if _ours(a) and a.get("status") != "enabled"]
+    kite.delete_alerts(done)
+    return len(done)
+
+
 def sync_price_alerts(store: Store, kite: KiteClient, rows: list[dict]) -> dict:
-    existing = [a for a in kite.alerts() if a.get("status") == "enabled"]
-    ours = {a["lhs_tradingsymbol"]: a for a in existing if str(a.get("name", "")).startswith(PREFIX)}
-    others = len(existing) - len(ours)
+    alerts = kite.alerts()
+    deleted = clear_triggered_alerts(kite, alerts)
+    existing = [a for a in alerts if a.get("status") == "enabled"]
+    ours: dict[str, dict] = {}
+    dupes = []
+    for a in existing:
+        if _ours(a):
+            if a["lhs_tradingsymbol"] in ours:
+                dupes.append(a["uuid"])  # one alert per stock
+            else:
+                ours[a["lhs_tradingsymbol"]] = a
+    others = len(existing) - len(ours) - len(dupes)
     room = max(0, KITE_ALERT_LIMIT - KEEP_FREE - others)
     radar = sorted((r for r in rows if r.get("list") == "radar" and r.get("zone_high")), key=lambda r: (-(r.get("passed") or 0), r["symbol"]))
     wanted = {r["symbol"]: round(float(r["zone_high"]), 2) for r in radar[:room]}
-    created = modified = deleted = 0
-    stale = [a["uuid"] for sym, a in ours.items() if sym not in wanted]
+    created = modified = 0
+    stale = dupes + [a["uuid"] for sym, a in ours.items() if sym not in wanted]
     if stale:
         kite.delete_alerts(stale)
-        deleted = len(stale)
+        deleted += len(stale)
     for sym, price in wanted.items():
         a = ours.get(sym)
         if a is None:

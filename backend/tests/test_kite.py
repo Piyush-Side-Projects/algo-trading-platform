@@ -254,3 +254,20 @@ def test_kite_account_reads_through_the_session():
     fake.holdings = [{"tradingsymbol": "TCS", "quantity": 2, "t1_quantity": 0, "average_price": 4000, "last_price": 4100, "pnl": 200}]
     assert acct.status().connected is True and acct.status().user == "AB1234"
     assert acct.holdings()[0].symbol == "TCS"
+
+
+def test_fired_alerts_are_deleted_not_left_disabled():
+    # Kite disables a simple alert once it fires; ours are deleted (and duplicates of one stock collapse to one).
+    store, fake = MemoryStore(), FakeKite()
+    logged_in(store, fake)
+    fake.alerts = [{"uuid": "mine-off", "status": "disabled", "name": "my alert", "lhs_tradingsymbol": "ITC", "operator": ">=", "rhs_constant": 1},
+                   {"uuid": "b1", "status": "disabled", "name": "algo BAJAJ-AUTO buy zone", "lhs_tradingsymbol": "BAJAJ-AUTO", "operator": "<=", "rhs_constant": 10325.72},
+                   {"uuid": "b2", "status": "disabled", "name": "algo BAJAJ-AUTO buy zone", "lhs_tradingsymbol": "BAJAJ-AUTO", "operator": "<=", "rhs_constant": 10325.72},
+                   {"uuid": "c1", "status": "enabled", "name": "algo CRISIL buy zone", "lhs_tradingsymbol": "CRISIL", "operator": "<=", "rhs_constant": 3911.99},
+                   {"uuid": "c2", "status": "enabled", "name": "algo CRISIL buy zone", "lhs_tradingsymbol": "CRISIL", "operator": "<=", "rhs_constant": 3911.99}]
+    assert session.guarded(store, watch.clear_triggered_alerts, transport=fake) == 2
+    assert {a["uuid"] for a in fake.alerts} == {"mine-off", "c1", "c2"}  # Piyush's own disabled alert stays
+    rows = [{"symbol": "CRISIL", "list": "radar", "zone_high": 3911.99}]
+    out = session.guarded(store, lambda k: watch.sync_price_alerts(store, k, rows), transport=fake)
+    assert out["deleted"] == 1 and out["created"] == 0
+    assert sorted(a["uuid"] for a in fake.alerts) == ["c1", "mine-off"]
