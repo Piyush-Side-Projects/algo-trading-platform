@@ -14,6 +14,8 @@ export interface ScanRow {
   score: number; // stages passed, 0-7
   stages: StageResult[];
   setup: StageSetup | null;
+  setupFrom: string | null; // Daily candle where the setup's leg ended (its levels are drawn from there)
+  sweptAt: string | null; // Daily candle that swept the level
   rulesVersion: string;
   list: List;
   blocker: string | null;
@@ -43,9 +45,11 @@ export function scan(q: Quote, d: AnalysisResult): ScanRow {
   const ph = d.phase ?? null;
   if (ph?.buy_block && list !== "universe") { list = "universe"; blocker = ph.buy_block; }
   else if (ph?.radar && !ph.buy_block && list === "universe") list = "radar";
+  const leg = s && d.ote.setups.find((x) => x.id === s.ote_id);
   const bias: Trend = s && score >= 1 ? s.direction : d.htf_trend ?? d.external.trend;
   return {
-    symbol: q.symbol, ltp: q.ltp, changePct: q.change_pct, bias, score, stages: s?.stages ?? [], setup: s, rulesVersion: m.rules_version,
+    symbol: q.symbol, ltp: q.ltp, changePct: q.change_pct, bias, score, stages: s?.stages ?? [], setup: s,
+    setupFrom: s ? d.candles[leg ? leg.end_index : s.sweep_index]?.ts ?? null : null, sweptAt: s ? d.candles[s.sweep_index]?.ts ?? null : null, rulesVersion: m.rules_version,
     list, blocker, phase: ph?.current?.phase ?? null, phaseEarly: ph?.current?.confidence === "early", phaseWeekly: ph?.higher?.phase ?? null,
     phaseDetail: ph, zoneDetail: zr,
   };
@@ -56,7 +60,7 @@ export function scan(q: Quote, d: AnalysisResult): ScanRow {
 export function fromStored(r: StoredScanRow): ScanRow {
   const trend = (r.htf_trend === "bullish" || r.htf_trend === "bearish" ? r.htf_trend : "ranging") as Trend;
   return {
-    symbol: r.symbol, ltp: r.close ?? 0, changePct: r.change_pct ?? 0, bias: trend, score: r.passed ?? 0, stages: [], setup: null,
+    symbol: r.symbol, ltp: r.close ?? 0, changePct: r.change_pct ?? 0, bias: trend, score: r.passed ?? 0, stages: [], setup: null, setupFrom: null, sweptAt: null,
     rulesVersion: "", list: r.list, blocker: r.reason || null,
     phase: r.phase ?? null, phaseEarly: r.phase_confidence === "early", phaseWeekly: r.phase_higher ?? null, phaseDetail: null, zoneDetail: null,
   };

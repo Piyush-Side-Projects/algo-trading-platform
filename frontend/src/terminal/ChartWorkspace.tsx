@@ -8,10 +8,12 @@ import type { Trend } from "../types";
 import { TIMEFRAMES, useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
 import { PhaseMark } from "./bits";
+import { chartCall } from "./chartCall";
+import { ACTION_TAG, readPlan } from "./TradePanel";
 
 type Overlay = "call" | "swings" | "structure" | "retests" | "ob" | "fvg" | "breaker" | "pd" | "ote" | "idm" | "liquidity" | "volume";
 const OVERLAYS: { key: Overlay; label: string; title: string }[] = [
-  { key: "call", label: "Call", title: "The live call: swept level, buy zone, stop, T1, stepping stones and the final target" },
+  { key: "call", label: "Call", title: "The Daily call: buy zone, stop, T1 and final target, or the level to wait for. Dashed = not an order yet" },
   { key: "swings", label: "Swings", title: "Swing points HH / HL / LH / LL" },
   { key: "structure", label: "BOS/CHoCH", title: "Breaks of structure and changes of character" },
   { key: "retests", label: "Retests", title: "Retest / confirmed / reclaimed markers after each BOS and CHoCH" },
@@ -24,7 +26,7 @@ const OVERLAYS: { key: Overlay; label: string; title: string }[] = [
   { key: "liquidity", label: "Liquidity", title: "Untaken external liquidity (previous day / week / month highs and lows, equal highs / lows) and sweeps" },
   { key: "volume", label: "Vol", title: "Volume bars" },
 ];
-// A clean chart by default: only the live call. Everything else is one toggle away.
+// A clean chart by default: only the call. Everything else is one toggle away.
 const DEFAULT_ON: Overlay[] = ["call", "volume"];
 
 // Start from a quiet chart: every layer off, then switch on what the overlay toggles ask for.
@@ -49,7 +51,7 @@ function layersFor(on: Set<Overlay>): Layers {
 const trendTone = (t: Trend | null | undefined) => (t === "bullish" ? "text-bull" : t === "bearish" ? "text-bear" : "text-fg-2");
 
 export default function ChartWorkspace() {
-  const { analysis, analysisError, analysisLoading, symbol, interval, setInterval, offline, scanning, live } = useDesk();
+  const { analysis, analysisError, analysisLoading, symbol, interval, setInterval, offline, scanning, live, selectedRow: row, calls } = useDesk();
   const q = live[symbol];
   const [theme] = useTheme();
   const [on, setOn] = useState<Set<Overlay>>(() => new Set(DEFAULT_ON));
@@ -66,17 +68,30 @@ export default function ChartWorkspace() {
   const chg = c && prev ? ((c.close - prev.close) / prev.close) * 100 : null;
   const pd = data?.premium_discount.current;
   const fmt = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // The call is read on the Daily and drawn on whichever timeframe is open. Memoised on its parts, not the row: the
+  // row is rebuilt with every live price.
+  const pos = calls.find((x) => x.symbol === symbol);
+  const setup = row?.setup, phaseDetail = row?.phaseDetail, zoneDetail = row?.zoneDetail;
+  const call = useMemo(() => (analysis?.symbol === symbol ? chartCall(row, pos) : null),
+    [analysis?.symbol, symbol, pos, setup, phaseDetail, zoneDetail]); // eslint-disable-line react-hooks/exhaustive-deps
+  // No order and nothing held: say why, so an empty-looking chart still answers "what is the call?".
+  const plan = data && row && !pos && on.has("call") && (setup || phaseDetail || zoneDetail) ? readPlan(row.setup, row.ltp, row.phaseDetail, row.zoneDetail) : null;
+  const note = plan && (plan.action === "wait" || plan.action === "none") ? plan : null;
+  // Phase of the timeframe on screen; 4H shows the Daily phase.
+  const phase = interval === "4h" ? phaseDetail?.current ?? data?.phase?.higher : data?.phase?.current;
   const stale = !!analysis && (analysisLoading || analysis.symbol !== symbol || analysis.interval !== interval);
 
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label="Chart">
-      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-hairline px-3 py-1">
+      <div className="@container h-9 shrink-0 border-b border-hairline">
+        {/* One line at every width: the least needed figures drop out first, and a phone can scroll the rest. */}
+        <div className="flex h-full items-center gap-x-4 overflow-x-auto px-3 whitespace-nowrap">
         {symbol && <span className="text-[12px] font-semibold text-fg">{symbol}</span>}
         {c ? (
-          <dl className="num flex flex-wrap items-baseline gap-x-3 text-[11px]">
-            <dt className="sr-only">Date</dt><dd className="text-fg-2">{new Date(c.ts).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "2-digit" })}</dd>
+          <dl className="num flex items-baseline gap-x-3 text-[11px]">
+            <dt className="sr-only">Date</dt><dd className="hidden text-fg-2 @min-[900px]:block">{new Date(c.ts).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "2-digit" })}</dd>
             {(["open", "high", "low", "close"] as const).map((k) => (
-              <div key={k} className="flex gap-1"><dt className="text-fg-3 uppercase">{k[0]}</dt><dd className="text-fg">{fmt(c[k])}</dd></div>
+              <div key={k} className={cn("gap-1", k === "close" ? "flex" : q ? "hidden @min-[1040px]:flex" : "hidden @min-[720px]:flex")}><dt className="text-fg-3 uppercase">{k[0]}</dt><dd className="text-fg">{fmt(c[k])}</dd></div>
             ))}
             {chg !== null && <dd className={chg >= 0 ? "text-bull" : "text-bear"}>{chg >= 0 ? "+" : ""}{chg.toFixed(2)}%</dd>}
             {q && (
@@ -92,20 +107,15 @@ export default function ChartWorkspace() {
           <div className="ml-auto flex items-center gap-3 text-[11px]">
             <span><span className="label mr-1 text-[10px]">Ext</span><span className={trendTone(data.external.trend)}>{data.external.trend}</span></span>
             <span><span className="label mr-1 text-[10px]">Int</span><span className={trendTone(data.internal.trend)}>{data.internal.trend}</span></span>
-            {data.htf_interval && <span><span className="label mr-1 text-[10px]">{data.htf_interval} trend</span><span className={trendTone(data.htf_trend)}>{data.htf_trend ?? "–"}</span></span>}
-            {data.phase?.current && (
-              <span className="flex items-center" title={data.phase.current.reason}>
-                <span className="label mr-1.5 text-[10px]">Phase</span><PhaseMark phase={data.phase.current.phase} early={data.phase.current.confidence === "early"} />
+            {phase && (
+              <span className="flex items-center" title={phase.reason}>
+                <span className="label mr-1.5 text-[10px]">Phase</span><PhaseMark phase={phase.phase} early={phase.confidence === "early"} />
               </span>
             )}
-            {data.phase?.higher && (
-              <span className="flex items-center" title={data.phase.higher.reason}>
-                <span className="label mr-1.5 text-[10px]">{data.phase.higher.interval} phase</span><PhaseMark phase={data.phase.higher.phase} early={data.phase.higher.confidence === "early"} />
-              </span>
-            )}
-            {pd && <span className="num"><span className="label mr-1 font-sans text-[10px]">EQ</span><span className="text-fg">{fmt(pd.equilibrium)}</span></span>}
+            {pd && <span className="num hidden @min-[960px]:inline"><span className="label mr-1 font-sans text-[10px]">EQ</span><span className="text-fg">{fmt(pd.equilibrium)}</span></span>}
           </div>
         )}
+        </div>
       </div>
 
       <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-hairline px-2 py-1">
@@ -134,8 +144,14 @@ export default function ChartWorkspace() {
         {analysis && (
           <div className="absolute inset-0">
             <StructureChart key={theme} data={analysis} layers={layers} selected={pinned} onHover={setHover}
-              onSelect={(x) => setPinned((p) => (p === x ? null : x))} height="100%" initialBars={interval === "1w" ? 120 : 160} />
+              onSelect={(x) => setPinned((p) => (p === x ? null : x))} height="100%" call={call} initialBars={interval === "1w" ? 120 : 160} />
           </div>
+        )}
+        {note && !stale && (
+          <p className="pointer-events-none absolute top-2 left-2 z-10 flex max-w-[calc(100%-96px)] items-center gap-2 rounded-sm border border-hairline bg-panel px-2 py-1 text-[12px] leading-snug text-fg" role="status">
+            <span className={cn("inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[11px] font-medium", ACTION_TAG[note.action].tone)}>{ACTION_TAG[note.action].label}</span>
+            {note.say}
+          </p>
         )}
         {(analysisLoading || (!analysis && !analysisError && !offline && (!!symbol || scanning))) && (
           <div className="absolute inset-0 flex items-center justify-center">

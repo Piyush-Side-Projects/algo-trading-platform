@@ -10,9 +10,9 @@ import { useDesk } from "./desk";
 const jc = columnHelper<JournalEntry>();
 const d = (ts: string | null) => (ts ? new Date(ts).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "–");
 const columns = [
-  jc.accessor("opened_at", { header: "Opened", cell: (c) => d(c.getValue()) }),
+  jc.accessor("opened_at", { header: "Opened", meta: { width: 76 }, cell: (c) => d(c.getValue()) }),
   jc.accessor("symbol", {
-    header: "Symbol",
+    header: "Symbol", meta: { width: 168 },
     cell: (c) => (
       <span className="font-medium text-fg">
         {c.getValue()}
@@ -21,15 +21,15 @@ const columns = [
     ),
   }),
   jc.accessor((r) => r.result_r ?? -999, {
-    id: "r", header: "R", meta: { numeric: true },
+    id: "r", header: "R", meta: { numeric: true, width: 56 },
     cell: (c) => { const r = c.row.original.result_r; return r == null ? <span className="text-fg-3">open</span> : <span className={r >= 0 ? "text-bull" : "text-bear"}>{r >= 0 ? "+" : ""}{r.toFixed(2)}</span>; },
   }),
-  jc.accessor((r) => r.exit_reason ?? "", { id: "exit", header: "Exit", cell: (c) => <span className="text-fg-2">{c.getValue().replace(/_/g, " ") || "–"}</span> }),
-  jc.accessor((r) => [r.emotions.before, r.emotions.during, r.emotions.after].map((x) => x ?? "–").join(" / "), { id: "feel", header: "Feelings", meta: { truncate: true } }),
-  jc.accessor((r) => r.emotions.note, { id: "note", header: "Notes", meta: { truncate: true }, cell: (c) => <span className="text-fg-2" title={c.getValue()}>{c.getValue() || "–"}</span> }),
+  jc.accessor((r) => r.exit_reason ?? "", { id: "exit", header: "Exit", meta: { width: 100, wrap: true }, cell: (c) => <span className="text-fg-2">{c.getValue().replace(/_/g, " ") || "–"}</span> }),
+  jc.accessor((r) => [r.emotions.before, r.emotions.during, r.emotions.after].map((x) => x ?? "–").join(" / "), { id: "feel", header: "Feelings", meta: { width: 128, wrap: true } }),
+  jc.accessor((r) => r.emotions.note, { id: "note", header: "Notes", meta: { wrap: true }, cell: (c) => <span className="text-fg-2">{c.getValue() || "–"}</span> }),
   jc.accessor((r) => [...r.gate_breaches, ...r.flags.map((f) => f.title), ...r.warnings].join("; "), {
-    id: "flags", header: "Flags", meta: { truncate: true },
-    cell: (c) => <span className={c.getValue() ? "text-warn" : "text-fg-3"} title={c.getValue()}>{c.getValue() || "clean"}</span>,
+    id: "flags", header: "Flags", meta: { wrap: true },
+    cell: (c) => <span className={c.getValue() ? "text-warn" : "text-fg-3"}>{c.getValue() || "clean"}</span>,
   }),
 ];
 
@@ -55,7 +55,7 @@ export default function JournalView() {
       {(t?.blocked || guard?.blocked) && <p className="mb-3 max-w-[72ch] rounded-sm bg-bear-tint px-3 py-2 text-[12px] text-bear">{t?.blocked ? t.reason : guard?.reason}</p>}
       {t?.journal_needed && <p className="mb-3 max-w-[72ch] rounded-sm bg-warn-tint px-3 py-2 text-[12px] text-warn">The last losing trade needs a line in its notes before the next buy.</p>}
       <section className="rounded-sm border border-hairline bg-panel">
-        <DataTable className="table-fixed" data={entries} columns={columns} rowKey={(r) => r.plan_id} initialSort={[{ id: "opened_at", desc: true }]}
+        <DataTable className="min-w-[760px] table-fixed" data={entries} columns={columns} rowKey={(r) => r.plan_id} initialSort={[{ id: "opened_at", desc: true }]}
           empty="No trades yet" />
       </section>
     </div>

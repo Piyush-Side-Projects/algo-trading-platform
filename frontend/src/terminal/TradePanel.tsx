@@ -18,7 +18,7 @@ const fmt = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2,
 const fromBuy = (p: number, buy: number) => { const v = ((p - buy) / buy) * 100; return `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`; };
 
 type Action = "buy" | "limit" | "wait" | "none";
-const ACTION_TAG: Record<Action, { label: string; tone: string }> = {
+export const ACTION_TAG: Record<Action, { label: string; tone: string }> = {
   buy: { label: "Buy now", tone: "border-bull/40 bg-bull-tint text-bull" },
   limit: { label: "Limit buy", tone: "border-cta/40 bg-cta-tint text-fg" },
   wait: { label: "Wait", tone: "border-warn/40 bg-warn-tint text-warn" },
@@ -34,7 +34,7 @@ export interface Plan {
 }
 
 // What the setup means today, for a long-only cash delivery account.
-function readPlan(s: StageSetup | null, ltp: number, ph: PhaseResult | null = null, zr: ZoneRead | null = null): Plan {
+export function readPlan(s: StageSetup | null, ltp: number, ph: PhaseResult | null = null, zr: ZoneRead | null = null): Plan {
   const plan = readSetup(s, ltp);
   // The candles at the zone win: once it has closed through, nobody is defending it, so no buy on it.
   if (zr?.hold_buy && (plan.action === "buy" || plan.action === "limit"))
