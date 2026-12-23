@@ -9,7 +9,7 @@ import { chartColors } from "./chartTheme";
 import { ZonesPrimitive, type Zone } from "./zones";
 import { BandsPrimitive, type Band } from "./bands";
 import { ProfilePrimitive, type ProfileSettings } from "./profile";
-import type { StageSetup, VolumeTag, AnalysisResult, BosRetest, Fvg, OrderBlock, Pool, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
+import type { VolumeTag, AnalysisResult, BosRetest, Fvg, OrderBlock, Pool, ChochConfirmation, ChochStrength, Pattern, StructureEvent, StructureResult, Swing, SwingLevel } from "../types";
 
 export interface Layers {
   externalSwings: boolean;
@@ -54,7 +54,7 @@ export interface Layers {
   breakers: boolean; // breaker / mitigation blocks (flipped order blocks)
   amd: boolean; // period open line, accumulation box, manipulation and AMD entries
   ote: boolean; // OTE zone (62-79%, 70.5% line) of qualifying legs, entries with T1 and final target
-  plan?: boolean; // the live call only: swept level, buy zone, stop, T1, stepping stones and the final target
+  plan?: boolean; // the call passed in `call`: swept level, buy zone, stop, T1, stepping stones and the final target
   keyLevels?: boolean; // ranked untaken external liquidity around the price (PDH / PWH / PMH, equal highs / lows, swings)
 }
 
@@ -153,17 +153,21 @@ function structureMarkers(s: StructureResult, swings: boolean, events: boolean, 
   return out;
 }
 
-const CLOSED = new Set(["stopped", "final", "t1_then_be"]);
-const LIVE = new Set(["waiting", "forming", "entry"]);
-// The call worth drawing: a long setup whose buy zone is still ahead or whose trade is still open.
-// Only a setup that passed every step (trade on) or is ready for a limit buy; anything else stays off the chart.
-export function liveSetup(data: AnalysisResult): StageSetup | null {
-  const s = data.seven_stage.current;
-  if (!s || s.direction !== "bullish" || s.stop == null || s.ote_state == null || !LIVE.has(s.ote_state)) return null;
-  if (!(s.first_failed === null || s.plan_ready)) return null;
-  const o = data.ote.setups.find((x) => x.id === s.ote_id);
-  if ((o && CLOSED.has(o.outcome)) || (s.outcome && CLOSED.has(s.outcome))) return null;
-  return s;
+// The call to draw (built by terminal/chartCall.ts from the Daily call). planned / watch lines are dashed: not an order yet.
+export interface ChartCallLine { price: number; label: string; sub?: string; tone: "buy" | "stop" | "target" | "watch" | "quiet"; main?: boolean }
+export interface ChartCall {
+  kind: "position" | "live" | "planned" | "watch";
+  from?: string; // Daily candle the lines start at; the last stretch of the chart when unknown
+  lines: ChartCallLine[];
+  zone?: [number, number];
+  swept?: { price: number; ts: string; tag: string | null };
+}
+// The candle holding a Daily timestamp on any timeframe: that day's first 4H candle, or the week it falls in.
+function candleAt(candles: AnalysisResult["candles"], ts: string): number {
+  const t = Date.parse(ts), day = ts.slice(0, 10);
+  let i = 0;
+  while (i + 1 < candles.length && Date.parse(candles[i + 1].ts) <= t) i++;
+  return candles[i].ts.slice(0, 10) !== day && candles[i + 1]?.ts.slice(0, 10) === day ? i + 1 : i;
 }
 const px = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -178,10 +182,11 @@ interface Props {
   profile?: ProfileSettings;
   extraZones?: Zone[]; // drawn on top of the analysis markings (e.g. multi-timeframe zones)
   extraMarkers?: SeriesMarker<Time>[];
+  call?: ChartCall | null;
   initialBars?: number; // show only the last N candles at first (the rest stays scrollable)
 }
 
-export default function StructureChart({ data, layers, selected, onHover, onSelect, onVisibleRange, height = 520, profile, extraZones, extraMarkers, initialBars }: Props) {
+export default function StructureChart({ data, layers, selected, onHover, onSelect, onVisibleRange, height = 520, profile, extraZones, extraMarkers, call, initialBars }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -231,6 +236,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
   }, [height]);
 
   // Price + volume data.
+  const hasCall = !!layers.plan && !!call;
   useEffect(() => {
     indexByTime.current = new Map(data.candles.map((k, i) => [toTime(k.ts) as number, i]));
     candles.current!.setData(data.candles.map((k) => ({ time: toTime(k.ts), open: k.open, high: k.high, low: k.low, close: k.close })));
@@ -240,12 +246,12 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
       color: `rgba(${k.close >= k.open ? "22,163,74" : "220,38,38"},${({ high: 0.75, average: 0.35, low: 0.15 })[data.volume.candles[i]?.level ?? "average"]})`,
     })));
     const n = data.candles.length;
-    // With a live call on the chart, leave about a fifth of the width blank on the right for its labels.
-    const room = (layers.plan && liveSetup(data)) || (layers.keyLevels && data.key_levels?.length) ? Math.round((initialBars && n > initialBars ? initialBars : n) * 0.3) : 2;
+    // With a call on the chart, leave about a fifth of the width blank on the right for its labels.
+    const room = hasCall || (layers.keyLevels && data.key_levels?.length) ? Math.round((initialBars && n > initialBars ? initialBars : n) * 0.3) : 2;
     if (initialBars && n > initialBars) chart.current!.timeScale().setVisibleLogicalRange({ from: n - initialBars, to: n + room });
     else if (room > 2) chart.current!.timeScale().setVisibleLogicalRange({ from: 0, to: n + room });
     else chart.current!.timeScale().fitContent();
-  }, [data, initialBars, layers.plan, layers.keyLevels]);
+  }, [data, initialBars, hasCall, layers.keyLevels]);
 
   useEffect(() => { volume.current!.applyOptions({ visible: layers.volume }); }, [layers.volume]);
   useEffect(() => {
@@ -604,35 +610,25 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
         z.push({ from, to, top: k.price, bottom: k.price, fill: "transparent", border: col, label: `${k.tag} ${px(k.price)}`, extend: true });
       }
     }
-    // The live call, and only that: what was swept, where to buy, the stop, T1, stepping stones and the final target.
-    const plan = layers.plan ? liveSetup(data) : null;
-    if (plan) {
-      const o = data.ote.setups.find((x) => x.id === plan.ote_id);
-      const startIdx = o ? o.end_index : plan.sweep_index;
-      const from = toTime(data.candles[Math.min(startIdx, lastIdx)].ts), to = toTime(data.candles[lastIdx].ts);
-      const ref = plan.entry ?? plan.limit_entry;
-      const risk = ref != null && plan.stop != null ? ref - plan.stop : null;
-      const rOf = (p: number) => (risk && ref != null && risk > 0 ? `, ${((p - ref) / risk).toFixed(1)}R` : "");
-      const swept = plan.levels.find((l) => l.name === "swept level")?.price;
-      if (swept != null) {
-        const a = toTime(data.candles[Math.max(0, plan.sweep_index - 12)].ts), b = toTime(data.candles[Math.min(lastIdx, plan.sweep_index + 2)].ts);
-        z.push({ from: a, to: b, top: swept, bottom: swept, fill: "transparent", border: AMBER });
-        m.push({ time: toTime(data.candles[plan.sweep_index].ts), position: "belowBar", shape: "arrowUp", color: AMBER, size: 1,
-          text: plan.swept_tag ? `Swept ${/^[A-Z]{2,}/.test(plan.swept_tag) ? plan.swept_tag : plan.swept_tag.toLowerCase()}` : "Swept" });
+    // The call: order or open trade in solid lines, a setup still forming (or only a level to watch) dashed.
+    if (layers.plan && call && lastIdx >= 0) {
+      const from = toTime(data.candles[call.from ? candleAt(data.candles, call.from) : Math.max(0, lastIdx - 40)].ts), to = toTime(data.candles[lastIdx].ts);
+      const dash = call.kind === "planned" || call.kind === "watch";
+      if (call.swept) {
+        const at = candleAt(data.candles, call.swept.ts), tag = call.swept.tag;
+        const a = toTime(data.candles[Math.max(0, at - 12)].ts), b = toTime(data.candles[Math.min(lastIdx, at + 2)].ts);
+        z.push({ from: a, to: b, top: call.swept.price, bottom: call.swept.price, fill: "transparent", border: AMBER });
+        m.push({ time: toTime(data.candles[at].ts), position: "belowBar", shape: "arrowUp", color: AMBER, size: 1,
+          text: tag ? `Swept ${/^[A-Z]{2,}/.test(tag) ? tag : tag.toLowerCase()}` : "Swept" });
       }
-      const line = (p: number, color: string, label: string, extra: Partial<Zone> = {}) =>
-        z.push({ from, to, top: p, bottom: p, fill: "transparent", border: color, label, extend: true, ...extra });
-      if (plan.zone) z.push({ from, to, top: plan.zone[1], bottom: plan.zone[0], fill: CHART.accent + "1f", border: "transparent", extend: true });
-      if (ref != null) line(ref, ACCENT, `${plan.entry != null ? "Entry" : "Buy"} ${px(ref)}`);
-      if (plan.stop != null) line(plan.stop, DOWN, `Stop ${px(plan.stop)}`);
-      if (plan.t1 != null && plan.final != null && plan.final !== plan.t1) line(plan.t1, UP, `T1 ${px(plan.t1)}${rOf(plan.t1)}`);
-      for (const st of plan.steps ?? []) line(st.price, MUTED, `${st.tag} ${px(st.price)}`);
-      const goal = plan.final ?? plan.t1;
-      if (goal != null) {
-        line(goal, UP, `Target ${px(goal)}${rOf(goal)}`, { width: 2, bold: true, sub: plan.final_tag ?? undefined });
-        priceLines.current.push(candles.current!.createPriceLine({ price: goal, color: UP, lineVisible: false, axisLabelVisible: true, title: "" }));
+      if (call.zone) z.push({ from, to, top: call.zone[1], bottom: call.zone[0], fill: CHART.accent + "1f", border: "transparent", extend: true, fit: true });
+      const tone = { buy: ACCENT, stop: DOWN, target: UP, watch: AMBER, quiet: MUTED };
+      for (const l of call.lines) {
+        z.push({ from, to, top: l.price, bottom: l.price, fill: "transparent", border: tone[l.tone], label: l.label, sub: l.sub, extend: true, fit: true, dash,
+          ...(l.main && !dash ? { width: 2, bold: true } : {}) });
+        if (l.main || l.tone === "stop")
+          priceLines.current.push(candles.current!.createPriceLine({ price: l.price, color: tone[l.tone], lineVisible: false, axisLabelVisible: true, title: "" }));
       }
-      if (plan.stop != null) priceLines.current.push(candles.current!.createPriceLine({ price: plan.stop, color: DOWN, lineVisible: false, axisLabelVisible: true, title: "" }));
     }
     // premium (upper half) / discount (lower half) of the impulse leg that broke structure; only 0 / 50 / 100.
     if (layers.premiumDiscount || layers.pastRanges) {
@@ -661,7 +657,7 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
     }
     if (layers.externalEvents) addLines(data.external, false);
     if (layers.internalEvents) addLines(data.internal, true);
-  }, [data, layers, selected, extraZones, extraMarkers]);
+  }, [data, layers, call, selected, extraZones, extraMarkers]);
 
   return <div ref={box} style={{ height }} />;
 }

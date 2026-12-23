@@ -218,7 +218,7 @@ function Scorecard({ r }: { r: Report | null }) {
           </div>
         </div>
       </div>
-      <DataTable className="table-fixed" dense data={s?.calls ?? []} columns={callColumns} rowKey={(c) => `${c.symbol}${c.as_of}${c.entry}`}
+      <DataTable className="min-w-[600px] table-fixed" dense data={s?.calls ?? []} columns={callColumns} rowKey={(c) => `${c.symbol}${c.as_of}${c.entry}`}
         initialSort={[{ id: "as_of", desc: true }]} empty="No calls yet" />
     </div>
   );

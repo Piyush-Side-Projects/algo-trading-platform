@@ -1,4 +1,5 @@
-// Dense, sortable table on TanStack Table v9 with a sticky header. The parent decides the height and scroll.
+// Dense, sortable table on TanStack Table v9 with a sticky header. Wider than its box, it scrolls sideways instead of
+// being cut off; `scroll={false}` when the parent already scrolls (the rail, whose header sticks to it).
 import { ArrowDown, ArrowUp } from "lucide-react";
 import {
   createColumnHelper, createSortedRowModel, rowSortingFeature, sortFn_alphanumeric, sortFn_basic, tableFeatures, useTable,
@@ -16,7 +17,7 @@ type F = typeof tableFeaturesDesk;
 export const columnHelper = <T extends RowData>() => createColumnHelper<F, T>();
 
 // Per-column layout hints read by the table.
-export interface ColMeta { align?: "left" | "right"; numeric?: boolean; width?: number; truncate?: boolean }
+export interface ColMeta { align?: "left" | "right"; numeric?: boolean; width?: number; truncate?: boolean; wrap?: boolean } // wrap: long text shows in full on more lines
 
 interface Props<T extends RowData> {
   data: T[];
@@ -27,10 +28,11 @@ interface Props<T extends RowData> {
   onRowClick?: (row: T) => void;
   empty?: React.ReactNode;
   className?: string;
+  scroll?: boolean;
   dense?: boolean; // tighter cell padding for the 260px rail
 }
 
-export default function DataTable<T extends RowData>({ data, columns, initialSort = [], rowKey, selectedKey, onRowClick, empty, className, dense }: Props<T>) {
+export default function DataTable<T extends RowData>({ data, columns, initialSort = [], rowKey, selectedKey, onRowClick, empty, className, dense, scroll = true }: Props<T>) {
   const table = useTable({
     features: tableFeaturesDesk, columns, data,
     initialState: { sorting: initialSort },
@@ -38,7 +40,7 @@ export default function DataTable<T extends RowData>({ data, columns, initialSor
   });
   const rows = table.getRowModel().rows;
 
-  return (
+  const body = (
     <table className={cn("w-full border-collapse text-[12px]", className)}>
       <thead className="sticky top-0 z-10 bg-panel">
         {table.getHeaderGroups().map((g) => (
@@ -78,7 +80,7 @@ export default function DataTable<T extends RowData>({ data, columns, initialSor
               {r.getAllCells().map((c) => {
                 const meta = (c.column.columnDef.meta ?? {}) as ColMeta;
                 return (
-                  <td key={c.id} className={cn("h-8 whitespace-nowrap", dense ? "px-1.5" : "px-2", meta.truncate && "max-w-0 overflow-hidden", (meta.align === "right" || meta.numeric) && "text-right", meta.numeric && "num")}>
+                  <td key={c.id} className={cn("h-8", meta.wrap ? "py-1.5 leading-snug break-words" : "whitespace-nowrap", dense ? "px-1.5" : "px-2", meta.truncate && "max-w-0 overflow-hidden", (meta.align === "right" || meta.numeric) && "text-right", meta.numeric && "num")}>
                     <table.FlexRender cell={c} />
                   </td>
                 );
@@ -89,4 +91,5 @@ export default function DataTable<T extends RowData>({ data, columns, initialSor
       </tbody>
     </table>
   );
+  return scroll ? <div className="overflow-x-auto">{body}</div> : body;
 }

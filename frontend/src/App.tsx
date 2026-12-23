@@ -64,7 +64,8 @@ function Cockpit() {
   const onChart = view === "chart";
   const rightOpen = rightDocked ? rightShown : rightDrawer;
   const toggleRight = () => (rightDocked ? setRightShown(!rightShown) : setRightDrawer((o) => !o));
-  const showLeft = leftDocked ? leftOpen : leftOpen && !rightDrawer;
+  // Left panel: Chart tab only, like its button.
+  const showLeft = onChart && leftOpen && (leftDocked || !rightDrawer);
 
   // Gate, tilt, positions and calls: refresh whenever the view changes.
   useEffect(() => { refreshAccount(); }, [view, refreshAccount]);
