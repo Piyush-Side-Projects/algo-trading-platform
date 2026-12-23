@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Runs one of the backend Lambdas now and prints its result as a GitHub annotation.
 #   infra/run-job.sh evening '{"refresh_universe": true}'     the evening scan (data load + Universe/Radar/Opportunity)
-#   infra/run-job.sh morning | market
+#   infra/run-job.sh morning | market | backtest
 # Needs AWS credentials (the deploy workflow's). Fails when the function raised an error.
 set -euo pipefail
-job="${1:?job name: evening, morning or market}"
+job="${1:?job name: evening, morning, market or backtest}"
 payload="${2:-}"
 [ -n "$payload" ] || payload="{}"
 fn="${NAME:-algo-trading}-$job"
 out="$(mktemp)"
-# The evening job returns "partial": true when it ran out of time mid-download (first load of ~200 stocks); the next
-# run continues where it stopped, so run it again, up to MAX_RUNS times.
+# The evening and backtest jobs return "partial": true when they ran out of time (first load of ~500 stocks); the next
+# run continues where they stopped, so run it again, up to MAX_RUNS times.
 for run in $(seq 1 "${MAX_RUNS:-3}"); do
   echo "Run $run: invoking $fn with $payload (can take up to 15 minutes)"
   meta=$(aws lambda invoke --function-name "$fn" --payload "$payload" --cli-binary-format raw-in-base64-out \

@@ -1,0 +1,302 @@
+"""The Test tab: same calls as the live scan with no later prices, fills and exits, charges, metrics, warnings, the job."""
+from __future__ import annotations
+
+import math
+import random
+import time
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.analysis.pipeline import AnalysisRequest, build_analysis, build_decision
+from app.analysis.range_liquidity import LiquidityRankParams
+from app.analysis.resample import STEP, weekly
+from app.analysis.seven_stage import StageParams
+from app.backtest import signals
+from app.backtest.charges import buy_charges, sell_charges
+from app.backtest.report import months_back, run_test
+from app.backtest.simulate import simulate
+from app.backtest.store import BundleStore, get_bundle_store
+from app.calls.sizing import buy_order
+from app.cloud.candles import MemoryCandleStore
+from app.cloud.store import MemoryStore
+from app.core.models import Candle
+from app.jobs import backtest as job
+from app.main import app
+from app.report.report import NIFTY
+from app.risk.rules import RiskParams
+from app.scan.scanner import classify
+
+IST = timezone(timedelta(hours=5, minutes=30))
+FLAT = RiskParams(live_rollout=0, risk_pct=1, max_position_pct=100)
+
+
+def weekdays(n: int, end: date = date(2026, 12, 23)) -> list[date]:
+    out, d = [], end
+    while len(out) < n:
+        if d.weekday() < 5:
+            out.append(d)
+        d -= timedelta(days=1)
+    return out[::-1]
+
+
+def walk(seed: int, n: int = 520) -> list[Candle]:
+    r, out = random.Random(seed), []
+    p, mu, m = r.uniform(200, 2500), 0.001, 0.0
+    v = r.uniform(0.009, 0.02)
+    for d in weekdays(n):
+        if r.random() < 0.04:
+            mu = r.choice([0.0035, 0.002, 0, -0.0025])
+        m = 0.15 * m + r.gauss(0, v)
+        o, c = p * (1 + r.gauss(0, v / 5)), p * math.exp(mu + m)
+        h, lo = max(o, c) * (1 + abs(r.gauss(0, v / 2))), min(o, c) * (1 - abs(r.gauss(0, v / 2)))
+        out.append(Candle(ts=datetime(d.year, d.month, d.day, 9, 15, tzinfo=IST).astimezone(timezone.utc), open=round(o, 2), high=round(h, 2),
+                          low=round(lo, 2), close=round(c, 2), volume=int(r.uniform(0.6, 1.8) * 9e8 / p)))
+        p = c
+    return out
+
+
+# ---------- the calls ----------
+
+def test_fast_path_gives_the_same_call_as_the_full_analysis():
+    """build_decision against build_analysis. Looser stages, on days picked because they give buy calls, plus others."""
+    req = AnalysisRequest(symbol="X", seven_stage=StageParams(bias_votes=2, min_rr=1.5, require_open_side=0),
+                          liquidity_rank=LiquidityRankParams(trap_external=0))
+    picked = {13: [376], 46: [483], 73: [472], 78: [344], 81: [420], 155: [493, 494]}
+    actions = set()
+    for seed, days in picked.items():
+        daily = walk(seed)
+        for t in days + list(range(300, 520, 37)):
+            known = daily[t - 249:t + 1]
+            htf = ("1w", weekly(daily[:t + 1]), STEP["1w"])
+            fast, full = build_decision("X", "1d", known, req, htf), build_analysis("X", "1d", known, req, htf)
+            assert [(e.kind, e.direction, e.index) for e in fast.external.events] == [(e.kind, e.direction, e.index) for e in full.external.events]
+            assert fast.external.swings == full.external.swings
+            if fast.seven_stage is None:
+                assert classify(full)["list"] in ("universe", "basing") and t not in days
+                continue
+            assert classify(fast) == classify(full)
+            assert buy_order(fast) == buy_order(full)
+            assert fast.seven_stage == full.seven_stage
+            assert (fast.zone_read and fast.zone_read.hold_buy) == (full.zone_read and full.zone_read.hold_buy)
+            actions.add(buy_order(fast)["action"])
+    assert {"buy", "limit"} <= actions
+
+
+def test_later_candles_never_change_a_past_call():
+    daily = walk(3)
+    cut = 430
+    since = signals.ist_day(daily[cut - 60])
+    short, long = (signals.refresh_bars(signals.blank("X"), d) for d in (daily[:cut], daily))
+    signals.fill(short, daily[:cut], since)
+    signals.fill(long, daily, since)
+    for part in ("signals", "events"):
+        assert short[part] == {d: v for d, v in long[part].items() if d in short["days"]}
+    assert short["events"]
+
+
+def test_a_changed_history_is_worked_out_again():
+    daily = walk(5)
+    e = signals.refresh_bars(signals.blank("X"), daily[:-1])
+    signals.fill(e, daily[:-1], signals.ist_day(daily[-6]))
+    assert len(e["done"]) == 5
+    assert len(signals.refresh_bars(e, daily)["done"]) == 5  # one more day: kept
+    halved = [c.model_copy(update={k: getattr(c, k) / 2 for k in ("open", "high", "low", "close")}) for c in daily]
+    assert signals.refresh_bars(e, halved)["done"] == []  # split-adjusted history: start over
+
+
+# ---------- the replay ----------
+
+def stock(bars: list[tuple], sigs: dict[int, list], events: dict[int, list] | None = None, sym: str = "X") -> tuple[dict, list[str]]:
+    days = [d.isoformat() for d in weekdays(len(bars))]
+    e = signals.blank(sym)
+    e.update(first=days[0], days=days, o=[b[0] for b in bars], h=[b[1] for b in bars], l=[b[2] for b in bars], c=[b[3] for b in bars],
+             signals={days[i]: s for i, s in sigs.items()}, events={days[i]: v for i, v in (events or {}).items()})
+    return e, days
+
+
+LIMIT = ["limit", 100.0, 95.0, 110.0, 120.0, "s1"]
+IDLE = (105, 106, 104, 105)
+
+
+def test_limit_buy_t1_half_then_final_with_charges():
+    s, days = stock([IDLE, (102, 103, 99, 101), (103, 111, 102, 110), (112, 121, 111, 119)], {0: LIMIT})
+    r = simulate([s], days, 100_000, FLAT)
+    t = r.trades[0]
+    assert (t.opened, t.entry, t.shares) == (days[1], 100.0, 200)  # 1% of 1 lakh / 5 a share
+    assert [(x["shares"], x["price"], x["reason"]) for x in t.exits] == [(100, 110.0, "t1"), (100, 120.0, "target")]
+    ch = buy_charges(20_000).total + sell_charges(11_000).total + sell_charges(12_000).total
+    assert r.charges.total == pytest.approx(ch)
+    assert r.curve[-1][1] == pytest.approx(100_000 + 3_000 - ch, abs=0.01)
+
+
+def test_limit_not_reached_and_gap_below_the_stop_are_not_bought():
+    s, days = stock([IDLE, (105, 107, 101, 106)], {0: LIMIT})
+    r = simulate([s], days, 100_000, FLAT)
+    assert (r.trades, r.calls, r.unfilled) == ([], 1, 1)
+    s, days = stock([IDLE, (94, 96, 90, 95)], {0: LIMIT})
+    assert simulate([s], days, 100_000, FLAT).trades == []
+
+
+def test_stop_wins_over_target_in_one_candle_and_gaps_fill_at_the_open():
+    s, days = stock([IDLE, (102, 103, 99, 101), (101, 125, 94, 120)], {0: LIMIT})
+    t = simulate([s], days, 100_000, FLAT).trades[0]
+    assert (t.reason, t.exits[0]["price"]) == ("stop", 95.0)
+    s, days = stock([IDLE, (102, 103, 99, 101), (90, 92, 88, 91)], {0: LIMIT})
+    assert simulate([s], days, 100_000, FLAT).trades[0].exits[0]["price"] == 90
+
+
+def test_same_day_high_is_not_counted_after_an_intraday_fill():
+    s, days = stock([IDLE, (108, 125, 99, 101)], {0: LIMIT})
+    t = simulate([s], days, 100_000, FLAT).trades[0]
+    assert t.exits == [] and not t.t1_hit
+
+
+def test_breakeven_trail_and_choch_exits():
+    after_t1 = [IDLE, (102, 103, 99, 101), (103, 111, 102, 110)]
+    s, days = stock([*after_t1, (108, 109, 99, 100)], {0: LIMIT})
+    t = simulate([s], days, 100_000, FLAT).trades[0]
+    assert (t.reason, t.exits[-1]["price"]) == ("breakeven", 100.0)
+    bars = [*after_t1, (110, 115, 109, 114), (113, 114, 105, 106)]
+    s, days = stock(bars, {0: LIMIT}, {3: ["bos", 108.0, weekdays(5)[2].isoformat()]})
+    t = simulate([s], days, 100_000, FLAT).trades[0]
+    assert (t.reason, t.exits[-1]["price"]) == ("trail", 107.95)
+    s, days = stock([IDLE, (102, 103, 99, 101), (101, 104, 100, 102), (103, 104, 102, 103)], {0: LIMIT}, {2: ["choch"]})
+    t = simulate([s], days, 100_000, FLAT).trades[0]
+    assert (t.reason, t.closed, t.exits[0]["price"]) == ("choch", days[3], 103)
+
+
+def test_exits_agree_with_the_live_management_call():
+    """The same plan and candles through calls/manage.py: same exit reason and the same stop in force."""
+    from types import SimpleNamespace as N
+
+    from app.calls.manage import manage_position
+    from app.risk.management import ManagementRules, TargetLeg, TradePlan
+    plan = TradePlan(symbol="X", entry=100, stop=95, rules=ManagementRules(stop_mode="trail_structure"),
+                     targets=[TargetLeg(price=110, close_pct=50), TargetLeg(price=120, close_pct=100)])
+    seen = set()
+    for seed in range(60):
+        r = random.Random(seed)
+        bars, p = [IDLE, (101, 102, 99, 101)], 101.0
+        for _ in range(25):
+            o = p + r.gauss(0, 0.5)
+            c = o + r.gauss(0.2, 2)
+            bars.append((o, max(o, c) + r.random(), min(o, c) - r.random(), c))
+            p = c
+        days = weekdays(len(bars))
+        ev, live, swings = {}, [], []
+        for k in range(4, len(bars), 5):
+            low = min(b[2] for b in bars[k - 2:k + 1])
+            swings.append(N(kind="low", index=k - 1, price=low, confirmed_index=k))
+            kind = "CHoCH" if r.random() < 0.15 else "BOS"
+            live.append(N(kind=kind, index=k, direction="bearish" if kind == "CHoCH" else "bullish"))
+            ev[k] = ["choch"] if kind == "CHoCH" else ["bos", low, days[k - 1].isoformat()]
+        s, iso = stock(bars, {0: LIMIT}, ev)
+        t = simulate([s], iso, 100_000, FLAT).trades[0]
+        candles = [Candle(ts=datetime(d.year, d.month, d.day, 4, tzinfo=timezone.utc), open=b[0], high=b[1], low=b[2], close=b[3], volume=1)
+                   for d, b in zip(days, bars)]
+        call = manage_position(plan, candles, 1, 100, 200, 100, bars[-1][3], swings, live)
+        ours = {"stop": "stop", "breakeven": "stop", "trail": "stop", "target": "target", "choch": "opposing_choch", None: None}[t.reason]
+        if call.exit_reason == "opposing_choch" and t.reason is None:
+            assert t.exit_next_open  # the sign came on the last candle: the sale is at the next open
+        else:
+            assert ours == (call.exit_reason if call.action == "exit" else None)
+        assert t.stop == pytest.approx(call.stop, abs=0.01)
+        seen.add(t.reason)
+    assert {"stop", "target", "choch"} <= seen
+
+
+def test_cash_is_never_overspent_and_a_setup_is_bought_once():
+    a, days = stock([IDLE, (102, 103, 99, 101), (101, 103, 100, 102)], {0: LIMIT, 1: LIMIT}, sym="A")
+    b, _ = stock([IDLE, (102, 103, 99, 101), (101, 103, 100, 102)], {0: LIMIT}, sym="B")
+    tight = ["limit", 100.0, 99.5, 101.0, 104.0, "s1"]
+    a["signals"] = {d: tight for d in a["signals"]}
+    r = simulate([a, b], days, 100_000, FLAT)
+    assert sum(t.entry * t.shares + buy_charges(t.entry * t.shares).total for t in r.trades) <= 100_000
+    assert [t.symbol for t in r.trades] == ["A"] and r.no_money == 1
+
+
+def test_new_trades_a_day_limit():
+    many = [stock([IDLE, (102, 103, 99, 101)], {0: LIMIT}, sym=f"S{i}")[0] for i in range(5)]
+    r = simulate(many, many[0]["days"], 1_000_000, FLAT)
+    assert (len(r.trades), r.blocked) == (3, 2)
+
+
+def test_charges_match_zerodha_rates():
+    assert buy_charges(100_000).total == pytest.approx(100 + 3.07 + 0.1 + 0.18 * 3.17 + 15)
+    assert sell_charges(100_000).total == pytest.approx(100 + 3.07 + 0.1 + 0.18 * 3.17 + 15.34)
+    assert sell_charges(100_000, first_sale_today=False).dp == 0
+
+
+# ---------- the report ----------
+
+def bundle(n: int = 520, sigs: bool = True) -> dict:
+    days = [d.isoformat() for d in weekdays(n)]
+    bars = [IDLE] * n
+    k = n - 100
+    if sigs:
+        bars[k + 1], bars[k + 2], bars[k + 3] = (102, 103, 99, 101), (103, 111, 102, 110), (112, 121, 111, 119)
+    s, _ = stock(bars, {k: LIMIT} if sigs else {})
+    s["setups"] = {days[k]: [5, ""], days[k + 9]: [0, "bias"]}
+    return {"version": "v", "as_of": days[-1], "indices": {"nifty50": ["I1"]}, "stocks": {"I1": s}, "stocks_ready": 1, "stocks_total": 1,
+            "nifty": {d: 100 + i * 0.1 for i, d in enumerate(days)}}
+
+
+def test_report_numbers():
+    r = run_test(bundle(540), 12, "nifty50", 100_000, FLAT)
+    assert r.warnings == [] and r.start > "2025-12-23" and r.end == "2026-12-23"
+    assert (r.trades, r.wins, r.win_rate_pct, r.calls, r.dips) == (1, 1, 100.0, 1, 2)
+    assert r.net_profit == pytest.approx(3000 - r.charges_total, abs=0.02) and r.gross_profit == pytest.approx(3000, abs=0.02)
+    assert r.end_value == pytest.approx(100_000 + r.net_profit) and r.rows[0].net == pytest.approx(r.net_profit, abs=0.02)
+    assert sum(m.pnl for m in r.months) == pytest.approx(r.net_profit, abs=0.05)
+    assert r.cagr_pct == pytest.approx(r.return_pct, abs=0.1) and r.max_drawdown_pct <= 0 and r.nifty_return_pct > 0
+    assert [(c.label, c.count) for c in r.stopped_at] == [("Trend unclear", 1)]
+
+
+def test_warns_without_a_year_of_candles_before_the_start():
+    assert "needs candles from 23 Dec 2023" in run_test(bundle(540), 24, "nifty50", 100_000).warnings[0]
+    w = run_test(bundle(200, sigs=True), 12, "nifty50", 100_000).warnings
+    assert len(w) == 2 and "the test starts there" in w[1]
+    assert run_test(bundle(540), 3, "nifty50", 100_000).cagr_pct is not None
+
+
+def test_no_calls_is_a_normal_result():
+    r = run_test(bundle(540, sigs=False), 12, "nifty50", 100_000)
+    assert (r.trades, r.net_profit, r.charges_total, r.win_rate_pct) == (0, 0, 0, None)
+
+
+def test_months_back_at_month_ends():
+    assert months_back(date(2026, 5, 31), 3) == date(2026, 2, 28)
+    assert months_back(date(2026, 12, 23), 12) == date(2025, 12, 23)
+
+
+# ---------- the job and the API ----------
+
+def test_job_continues_where_it_stopped_and_serves_the_tab(monkeypatch):
+    monkeypatch.setattr(job, "FIRST_PASS_DAYS", 20)
+    monkeypatch.setattr(signals, "KEEP_DAYS", 40)
+    st, cs, bs = MemoryStore(), MemoryCandleStore(), BundleStore()
+    for i in range(3):
+        cs.save(f"I{i}", "1d", walk(i, 300))
+    cs.save(NIFTY, "1d", walk(99, 300))
+    fetch = lambda url: [{"symbol": f"S{i}", "isin": f"I{i}"} for i in range(3)]
+    client = TestClient(app)
+    app.dependency_overrides[get_bundle_store] = lambda: bs
+    try:
+        today = date(2026, 12, 23)
+        r = job.run(st, cs, bs, today, deadline=time.monotonic() + job.SAVE_RESERVE_S - 1, fetch=fetch)  # already out of time
+        assert r["partial"] and bs.load("ready") is None
+        assert client.get("/api/backtest").json()["status"] == "preparing"
+        r = job.run(st, cs, bs, today, fetch=fetch)
+        assert not r["partial"] and r["stocks_ready"] == 3
+        res = client.get("/api/backtest?months=3&universe=nifty50&amount=250000").json()
+        assert res["status"] == "ok" and res["amount"] == 250000 and res["stocks"] == 3 and res["warnings"]
+        assert client.get("/api/backtest?amount=5").status_code == 422
+        done = {i: list(e["done"]) for i, e in bs.load("ready")["stocks"].items()}
+        cs.save("I0", "1d", [walk(0, 300)[-1].model_copy(update={"ts": datetime(2026, 12, 24, 3, 45, tzinfo=timezone.utc)})])
+        job.run(st, cs, bs, date(2026, 12, 24), fetch=fetch)
+        after = bs.load("ready")["stocks"]
+        assert set(after["I0"]["done"]) - set(done["I0"]) == {"2026-12-24"} and after["I1"]["done"] == done["I1"]
+    finally:
+        app.dependency_overrides.pop(get_bundle_store)

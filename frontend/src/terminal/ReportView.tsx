@@ -79,7 +79,7 @@ export default function ReportView() {
   );
 }
 
-function Metric({ label, value, tone, info }: { label: string; value: string | null; tone?: number | null; info: string }) {
+export function Metric({ label, value, tone, info }: { label: string; value: string | null; tone?: number | null; info: string }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -94,7 +94,7 @@ function Metric({ label, value, tone, info }: { label: string; value: string | n
   );
 }
 
-function Panel({ title, children }: { title: string; children: React.ReactNode }) {
+export function Panel({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="min-w-0 rounded-sm border border-hairline bg-panel">
       <h3 className="flex h-9 items-center border-b border-hairline px-3 text-[12px] font-medium text-fg-2">{title}</h3>
@@ -103,7 +103,7 @@ function Panel({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-function Empty({ h, children }: { h: number; children: React.ReactNode }) {
+export function Empty({ h, children }: { h: number; children: React.ReactNode }) {
   return <div className="grid place-items-center px-4 text-center text-[12px] text-fg-3" style={{ height: h }}>{children}</div>;
 }
 
@@ -325,7 +325,7 @@ function RunwayList({ e }: { e: Edge | undefined }) {
   );
 }
 
-function KV({ k, v, note, tone, strong }: { k: string; v: string; note?: string; tone?: string; strong?: boolean }) {
+export function KV({ k, v, note, tone, strong }: { k: string; v: string; note?: string; tone?: string; strong?: boolean }) {
   return (
     <div className="flex items-baseline gap-2">
       <dt className="text-fg-2">{k}</dt>
@@ -338,7 +338,7 @@ function KV({ k, v, note, tone, strong }: { k: string; v: string; note?: string;
 }
 
 // A line around zero: above in the bull colour, below in the bear colour (cumulative R; drawdown sits at or below 0).
-function ZeroChart({ points, unit, label }: { points: { date: string; v: number }[]; unit: "R" | "%"; label: string }) {
+export function ZeroChart({ points, unit, label }: { points: { date: string; v: number }[]; unit: "R" | "%"; label: string }) {
   const [theme] = useTheme();
   const box = useRef<HTMLDivElement>(null);
   const last = points[points.length - 1];

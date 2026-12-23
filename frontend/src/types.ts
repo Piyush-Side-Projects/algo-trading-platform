@@ -376,3 +376,22 @@ export interface Runway {
 export interface Recovery { current_drawdown_pct: number | null; recovery_needed_pct: number | null; max_drawdown_pct: number | null; max_recovery_pct: number | null }
 export interface Edge { audit: TradeAudit; runway: Runway | null; recovery: Recovery; r_curve: { date: string; r: number }[]; drawdown: { date: string; dd: number }[] }
 export interface Report { metrics: ReportMetrics; curve: CurvePoint[]; sectors: SectorSlice[]; scorecard: Scorecard; edge?: Edge; notes: string[] }
+
+// ---- Strategy test (backend app/backtest/report.py) ----
+export interface TestCharges { brokerage: number; stt: number; exchange: number; sebi: number; gst: number; stamp: number; dp: number }
+export type ExitReason = "stop" | "breakeven" | "trail" | "target" | "choch" | "open";
+export interface TestTrade {
+  symbol: string; opened: string; closed: string | null; entry: number; exit: number | null; shares: number; invested: number;
+  gross: number; charges: number; net: number; result_r: number; days_held: number; reason: ExitReason;
+}
+export interface TestResult {
+  status: "ok" | "preparing"; message: string; stocks_ready: number; stocks_total: number;
+  as_of: string | null; start: string | null; end: string | null; days: number; universe: string; stocks: number; amount: number; risk_pct: number;
+  warnings: string[]; end_value: number; net_profit: number; return_pct: number; cagr_pct: number | null;
+  max_drawdown_pct: number | null; max_drawdown_rs: number; nifty_return_pct: number | null; gross_profit: number;
+  charges: TestCharges; charges_total: number; trades: number; open_trades: number; wins: number; losses: number; win_rate_pct: number | null;
+  avg_win: number | null; avg_loss: number | null; avg_win_r: number | null; avg_loss_r: number | null; best: number | null; worst: number | null;
+  profit_factor: number | null; expectancy_r: number | null; losing_streak: number; avg_days_held: number | null; exposure_pct: number;
+  calls: number; unfilled: number; no_money: number; blocked: number; dips: number; stopped_at: { label: string; count: number }[];
+  curve: { date: string; value: number; drawdown: number; nifty: number | null }[]; months: { month: string; pnl: number; pct: number }[]; rows: TestTrade[];
+}

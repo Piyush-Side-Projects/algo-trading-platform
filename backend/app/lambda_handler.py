@@ -6,7 +6,8 @@ evening  the 6:30 PM IST scan; invoke by hand with {"refresh_universe": true} to
 morning  8:30 AM IST: the Kite login link alert
 market   every 5 minutes, 9:15-15:35 IST: new fills booked (saved in DynamoDB) with a check-in alert, holdings
          from before the app adopted, and alerts when a management call asks to change the stop-loss, book or exit
-Each scheduled run ends by sending new alerts to Telegram and web push (app/notify/dispatch.py), once each.
+backtest every 20 minutes, 7:00-9:40 PM IST: works out past calls for the Test tab; quits at once when up to date
+The evening, morning and market runs end by sending new alerts to Telegram and web push (app/notify/dispatch.py), once each.
 """
 import logging
 
@@ -119,4 +120,18 @@ def market(event, context):
             logging.warning("clearing fired Kite alerts failed: %s", e)
     result["delivered"] = _deliver(store)
     logging.info("market poll: %s", result)
+    return result
+
+
+def backtest(event, context):
+    import time
+
+    from app.backtest.store import get_bundle_store
+    from app.cloud.candles import get_candle_store
+    from app.cloud.store import get_store
+    from app.jobs.backtest import run
+
+    deadline = time.monotonic() + context.get_remaining_time_in_millis() / 1000 if context else None
+    result = run(get_store(), get_candle_store(), get_bundle_store(), deadline=deadline)
+    logging.info("backtest signals: %s", result)
     return result

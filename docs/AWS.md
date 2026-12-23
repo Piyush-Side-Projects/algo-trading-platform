@@ -17,6 +17,7 @@ EventBridge Scheduler, weekdays 6:30 PM IST ─▶ evening Lambda
 | --- | --- | --- |
 | API | Lambda function URL | Refuses any request without a valid Cloudflare Access token (401/403), so the URL is useless on its own. No CORS: the browser only talks to the UI's own address. |
 | Evening scan | Lambda, 15 min max | Nifty 200, weekly hard filters, badges; see `backend/app/jobs/evening.py` |
+| Past calls | Lambda, every 20 min 7:00-9:40 PM | For the Test tab: what the app would have said on each past evening, for every Nifty 500 stock. The first run takes a few rounds, then one day is added each evening; saved as `backtest/ready.json.gz` in the candles bucket |
 | State | DynamoDB, on-demand, 1 table | Keys in `backend/app/cloud/store.py`; conditional writes so retries never alert twice |
 | Candles | S3, Parquet (DuckDB) | `candles/1d/<ISIN>.parquet`, `candles/1h/<ISIN>.parquet` |
 | Secrets (Kite, Telegram, push keys; next PRs) | SSM Parameter Store SecureString under `/algo-trading/` | Free. Never in the repo, GitHub or the UI bundle. |
@@ -76,7 +77,7 @@ GitHub > **Actions** > **Deploy backend to AWS** > **Run workflow** (`main`). Af
 merge to `main` that touches `backend/` or `infra/`. Each run:
 1. creates the Terraform state bucket `algo-trading-tfstate-<account id>` if it doesn't exist (private, versioned);
 2. copies the Kite, Telegram and Upstox secrets into SSM Parameter Store (only the ones you set; GitHub never prints them);
-3. builds the Lambda package and runs `terraform apply` (DynamoDB table, candles bucket, 4 Lambdas, schedules, IAM
+3. builds the Lambda package and runs `terraform apply` (DynamoDB table, candles bucket, 5 Lambdas, schedules, IAM
    roles, log groups, budget alarm, and the GitHub deploy role for step 5);
 4. fails if the API answers without a Cloudflare login, then points the UI's `/api` at the Lambda.
 
@@ -84,7 +85,7 @@ AWS sends a "confirm subscription" email for the budget alarm: confirm it.
 
 While nothing has been scanned yet, the deploy also runs the evening job once (first data load: Nifty 200 filters
 and history for each stock, several minutes) and shows its result in the run summary. After that the schedule keeps
-it fresh. To run any job by hand: GitHub > **Actions** > **Run backend job now** > pick `evening`, `morning` or
+it fresh. To run any job by hand: GitHub > **Actions** > **Run backend job now** > pick `evening`, `backtest`, `morning` or
 `market` > **Run workflow**.
 
 The UI's `/api` setting (`API_ORIGIN`) lives in the Pages project settings, so the repo has no `wrangler.toml`: a

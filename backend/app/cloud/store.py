@@ -11,6 +11,7 @@ queries the app makes, so nothing ever needs a table Scan:
   INSTRUMENT#<ISIN>          META                     symbol, name, sector, series, Kite / Upstox ids
   SYMBOL#<SYMBOL>            ISIN                     symbol -> ISIN lookup
   UNIVERSE                   STATE                    weekly filter result (members, exclusions, refresh date)
+  INDEX                      nifty50 | nifty250 | ... members of an index, for the Test tab (jobs/backtest.py)
   EXTRA                      <SYMBOL>                 a stock outside the universe that was opened (an open position):
                                                       the evening job loads and updates its daily bars too
   QUALITY#<ISIN>             <interval>               data-quality flag of a candle series

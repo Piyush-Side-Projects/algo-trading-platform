@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: "evening = data load + scan, morning = Kite login link alert, market = fills check"
+        description: "evening = data load + scan, morning = Kite login link alert, market = fills check, backtest = past calls for the Test tab"
         type: choice
-        options: [evening, morning, market]
+        options: [evening, morning, market, backtest]
         default: evening
       refresh_universe:
         description: "Evening only: re-run the weekly Nifty 200 filters now"
@@ -27,7 +27,7 @@ jobs:
   run:
     name: Run ${{ inputs.job }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       HAS_ROLE: ${{ secrets.AWS_ROLE_ARN != '' }}
     steps:
@@ -49,6 +49,7 @@ jobs:
         env:
           JOB: ${{ inputs.job }}
           REFRESH: ${{ inputs.refresh_universe }}
+          MAX_RUNS: ${{ inputs.job == 'backtest' && 7 || 3 }}
         run: |
           payload='{}'
           if [ "$JOB" = "evening" ] && [ "$REFRESH" = "true" ]; then payload='{"refresh_universe": true}'; fi
