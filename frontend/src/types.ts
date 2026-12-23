@@ -97,7 +97,7 @@ export interface PhaseRead {
   range_high: number; range_low: number; range_pos: number; context_pos: number;
 }
 export interface Aggression { side: "buyers" | "sellers" | "none"; score: number; buyer_candles: number; seller_candles: number; window: number; reason: string }
-export interface PhaseResult { current: PhaseRead | null; higher: PhaseRead | null; aggression: Aggression | null; buy_block: string | null; radar: boolean }
+export interface PhaseResult { current: PhaseRead | null; higher: PhaseRead | null; aggression: Aggression | null; buy_block: string | null; basing: boolean }
 // Breaker and mitigation blocks
 export interface BreakerSetup {
   touch: number; touch_index: number; entry_index: number; entry_ts: string; entry: number; stop: number; target: number | null; target_source: string | null;

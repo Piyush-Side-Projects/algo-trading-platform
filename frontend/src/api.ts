@@ -57,9 +57,9 @@ export const api = {
   quotes: (symbols: string[]) => req<{ quotes: LiveQuote[] }>(`/quotes?symbols=${encodeURIComponent(symbols.join(","))}`),
 };
 
-// The evening job's scan (AWS): every universe stock sorted into Opportunity / Radar / Universe.
+// The evening job's scan (AWS): every universe stock sorted into Opportunity / Radar / Basing / Universe.
 export interface StoredScanRow {
-  symbol: string; list: "opportunity" | "radar" | "universe"; close?: number; change_pct?: number; htf_trend?: string | null;
+  symbol: string; list: "opportunity" | "radar" | "basing" | "universe"; close?: number; change_pct?: number; htf_trend?: string | null;
   passed?: number; first_failed?: string | null; reason?: string; zone_low?: number; zone_high?: number;
   phase?: MarketPhase; phase_confidence?: "clear" | "early"; phase_reason?: string; phase_higher?: MarketPhase; aggression?: "buyers" | "sellers" | "none";
 }

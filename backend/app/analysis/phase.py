@@ -16,7 +16,7 @@ threshold is in `PhaseParams` with a sensible default. Swing use: Weekly and Dai
 
 The phase feeds the calls: no new buy while the Daily is in markdown or clearly in distribution (an early read,
 sideways high with few weakness signs, only warns), or the Weekly is in markdown (each switchable), and a stock
-accumulating near its range low goes on Radar.
+accumulating near its range low goes on the Basing list.
 """
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ class PhaseParams(BaseModel):
     block_distribution: int = Field(1, ge=0, le=1, description="1 = no new buy while the Daily is clearly in distribution (an early read only warns).")
     block_markdown: int = Field(1, ge=0, le=1, description="1 = no new buy while the Daily is in markdown.")
     block_weekly_markdown: int = Field(1, ge=0, le=1, description="1 = no new buy while the Weekly is in markdown.")
-    radar_low_pct: float = Field(33, ge=0, le=100, description="Accumulation with price in the lowest this % of its range goes on Radar.")
+    basing_low_pct: float = Field(33, ge=0, le=100, description="Accumulation with price in the lowest this % of its range goes on the Basing list.")
 
     def resolved_window(self, interval: str) -> int:
         return self.window or WINDOW_BY_INTERVAL.get(interval, 20)
@@ -97,7 +97,7 @@ class PhaseResult(BaseModel):
     higher: PhaseRead | None = None  # the next timeframe up (Weekly for Daily, Daily for 4H)
     aggression: Aggression | None = None
     buy_block: str | None = None  # why no new buy is allowed in this phase, else None
-    radar: bool = False  # accumulating near the range low: worth watching for the sweep
+    basing: bool = False  # accumulating near the range low: worth watching for the sweep
 
 
 def _avg(xs: list[float]) -> float:
@@ -299,6 +299,6 @@ def analyze_phase(candles: list[Candle], interval: str, trend_by_bar: list[str],
     elif cur is not None and ((cur.phase == "distribution" and cur.confidence == "clear" and p.block_distribution)
                               or (cur.phase == "markdown" and p.block_markdown)):
         block = f"{TF_WORD.get(interval, interval)} in {cur.phase}: {cur.reason[0].lower()}{cur.reason[1:]}"
-    radar = (cur is not None and cur.phase == "accumulation" and cur.range_pos <= p.radar_low_pct
-             and not (hi is not None and hi.phase == "markdown"))
-    return PhaseResult(current=cur, higher=hi, aggression=agg, buy_block=block, radar=radar)
+    basing = (cur is not None and cur.phase == "accumulation" and cur.range_pos <= p.basing_low_pct
+              and not (hi is not None and hi.phase == "markdown"))
+    return PhaseResult(current=cur, higher=hi, aggression=agg, buy_block=block, basing=basing)

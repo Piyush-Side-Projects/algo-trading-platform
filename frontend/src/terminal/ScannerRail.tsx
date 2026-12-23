@@ -1,5 +1,5 @@
 // Left rail: open positions with their current call, then the scanner lists that drive entry calls.
-// Opportunity = in the buy zone, Radar = in range and waiting, Universe = everything watched (sorted by 7-stage readiness).
+// Opportunity = in the buy zone, Radar = in range and waiting, Basing = near a low with no setup yet, Universe = everything watched (sorted by 7-stage readiness).
 import { useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import DataTable, { columnHelper, type ColMeta } from "@/components/DataTable";
@@ -12,6 +12,7 @@ import type { List, ScanRow } from "./scanner";
 const LISTS: { key: List; label: string }[] = [
   { key: "opportunity", label: "Opportunity" },
   { key: "radar", label: "Radar" },
+  { key: "basing", label: "Basing" },
   { key: "universe", label: "Universe" },
 ];
 
@@ -44,7 +45,8 @@ const columns = [
     cell: (c) => { const v = c.getValue(); return <span className={v >= 0 ? "text-bull" : "text-bear"}>{v >= 0 ? "+" : ""}{v.toFixed(1)}%</span>; },
   }),
 ];
-
+// Basing stocks have no setup, so no readiness: the list stays in symbol order.
+const basingColumns = columns.filter((c) => !("accessorKey" in c && c.accessorKey === "score"));
 
 // Section open/closed, kept in this browser.
 function useOpen(key: string): [boolean, () => void] {
@@ -72,6 +74,7 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
   const counts = useMemo(() => ({
     opportunity: scanner.filter((r) => r.list === "opportunity").length,
     radar: scanner.filter((r) => r.list === "radar").length,
+    basing: scanner.filter((r) => r.list === "basing").length,
     universe: scanner.length,
   }), [scanner]);
   const rows = useMemo(() => (list === "universe" ? scanner : scanner.filter((r) => r.list === list)), [scanner, list]);
@@ -83,11 +86,11 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
         {scanning ? (scanOpen ? null : <SutraLoader size={14} label="Loading scan" />) : counts.universe || null}
       </SectionHead>
       {scanOpen && <>
-      <div role="tablist" aria-label="Scanner list" className="grid shrink-0 grid-cols-3 border-b border-hairline">
+      <div role="tablist" aria-label="Scanner list" className="flex shrink-0 border-b border-hairline">
         {LISTS.map((l) => (
           <button key={l.key} role="tab" type="button" aria-selected={list === l.key} onClick={() => setList(l.key)}
-            className={cn("relative flex h-9 flex-col items-center justify-center text-[12px] text-fg-2 transition-colors hover:text-fg",
-              list === l.key && "text-fg after:absolute after:inset-x-2 after:bottom-0 after:h-px after:bg-cta")}>
+            className={cn("relative flex h-9 flex-auto flex-col items-center justify-center px-1 text-[12px] text-fg-2 transition-colors hover:text-fg",
+              list === l.key && "text-fg after:absolute after:inset-x-1 after:bottom-0 after:h-px after:bg-cta")}>
             <span>{l.label}</span>
             <span className={cn("num text-[10px]", l.key === "opportunity" && counts.opportunity > 0 ? "text-bull" : "text-fg-3")}>{scanning || scanError ? "–" : counts[l.key]}</span>
           </button>
@@ -103,10 +106,10 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
             <button type="button" onClick={retryScan}
               className="mt-1 h-7 rounded-sm border border-hairline px-3 text-[12px] text-fg transition-colors hover:bg-elevated">Try again</button>
           </div>
-        ) : <DataTable className="table-fixed" dense scroll={false} data={rows} columns={columns} rowKey={(r) => r.symbol} selectedKey={symbol}
-          initialSort={[{ id: "score", desc: true }]}
+        ) : <DataTable key={list === "basing" ? "basing" : "ready"} className="table-fixed" dense scroll={false} data={rows} columns={list === "basing" ? basingColumns : columns} rowKey={(r) => r.symbol} selectedKey={symbol}
+          initialSort={list === "basing" ? [{ id: "symbol", desc: false }] : [{ id: "score", desc: true }]}
           onRowClick={(r) => { setSymbol(r.symbol); onPick?.(); }}
-          empty={offline ? "No symbols" : scanning ? "Scanning…" : list === "opportunity" ? "Nothing has reached the entry zone." : list === "radar" ? "No symbol has a clear bias yet." : "No symbols watched."} />}
+          empty={offline ? "No symbols" : scanning ? "Scanning…" : list === "opportunity" ? "Nothing has reached the entry zone." : list === "radar" ? "No buy setup is forming." : list === "basing" ? "No stock is basing near a low." : "No symbols watched."} />}
       </div>
       </>}
     </aside>
