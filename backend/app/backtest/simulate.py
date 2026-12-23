@@ -1,0 +1,260 @@
+"""Replay the stored calls (signals.py) with money: a starting amount, one shared account, whole shares, real charges.
+
+Each evening, after the close:
+- the day's calls become orders for the next session only: a limit buy at the call's price, or a buy at the open.
+  The best reward for its risk goes first. Size = risk % of the account / risk per share, cut by the largest position
+  and by free cash (limit orders block cash, as on Kite). A setup is bought once.
+- structure moves the open trades: after T1, a bullish BOS trails the stop below the newest higher low; a bearish CHoCH
+  sells at the next open.
+
+In the session (Daily candles, so when one candle touches both the stop and a target, the stop is taken first):
+- a limit buy fills at its price, or at the open when that is lower. No buy when the open is already at or below the stop.
+  A buy at the open is skipped if the price ran so far that the reward is under 2x the risk.
+- the stop sells everything at the stop, or at the open when price gaps below it. T1 sells half and moves the stop to
+  the buy price from the next candle. The final target sells the rest.
+- on the day a limit buy fills during the session only the stop is checked: a Daily candle can't show if the high came
+  before the fill.
+
+Account rules as in the app: new trades a day, weekly loss limit in R, half risk after losses in a row.
+Not modelled: slippage, income tax, dividends, and rules that need your input (feelings, notes, cooling-off minutes).
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from datetime import date
+
+from app.backtest.charges import Charges, buy_charges, sell_charges
+from app.calls.sizing import MIN_RR
+from app.risk.rules import RiskParams
+
+PARTIAL = 0.5
+TRAIL_BUFFER_PCT = 0.05  # ManagementRules.trail_buffer_pct
+EXITS = ("stop", "breakeven", "trail", "target", "choch")
+
+
+@dataclass
+class Order:
+    symbol: str
+    action: str
+    price: float
+    stop: float
+    t1: float | None
+    final: float
+    setup: str
+    shares: int
+    risk_money: float  # what one trade may lose, for re-sizing at the open
+
+
+@dataclass
+class Trade:
+    symbol: str
+    opened: str
+    entry: float
+    stop0: float
+    t1: float | None
+    final: float
+    shares: int
+    risk: float
+    stop: float = 0.0
+    left: int = 0
+    t1_hit: bool = False
+    exit_next_open: bool = False
+    proceeds: float = 0.0
+    charges: Charges = field(default_factory=Charges)
+    last_sell_day: str = ""
+    exits: list[dict] = field(default_factory=list)
+    closed: str | None = None
+    reason: str | None = None
+
+    def gross(self, mark: float) -> float:
+        return self.proceeds + self.left * mark - self.shares * self.entry
+
+
+@dataclass
+class Result:
+    start: float
+    curve: list[tuple[str, float]]
+    trades: list[Trade]
+    marks: dict[str, float]  # last close of the stocks still held
+    charges: Charges
+    calls: int  # setups that gave a buy call
+    unfilled: int  # price never came to the order, or it ran away
+    no_money: int  # not enough cash, or one share was over a size rule
+    blocked: int  # stopped by an account rule (trades a day, weekly loss limit)
+    exposure_pct: float  # average share of the account in stocks
+
+
+def risk_pct_of(p: RiskParams) -> float:
+    """What live calls risk now: 7-stage trades stay at the rollout risk (risk/gate.py, model_status)."""
+    return min(p.risk_pct, p.rollout_risk_pct) if p.live_rollout else p.risk_pct
+
+
+def fit(cash: float, price: float) -> int:
+    """Whole shares `cash` pays for with the buy charges on top."""
+    if price <= 0 or cash <= 0:
+        return 0
+    return max(0, math.floor(cash / (price + buy_charges(price).total) + 1e-9))
+
+
+def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams | None = None) -> Result:
+    """`stocks`: entries from signals.py. `days`: the sessions to trade, oldest first; calls from the evening before the
+    first one are used too, if stored."""
+    p = p or RiskParams()
+    risk_pct = risk_pct_of(p)
+    by = {s["symbol"]: s for s in stocks}
+    at = {sym: {d: i for i, d in enumerate(s["days"])} for sym, s in by.items() if s["signals"]}
+    calls_on: dict[str, list[tuple[str, list]]] = {}
+    for sym, s in by.items():
+        for d, sig in s["signals"].items():
+            calls_on.setdefault(d, []).append((sym, sig))
+
+    cash = amount
+    total = Charges()
+    held: dict[str, Trade] = {}
+    trades: list[Trade] = []
+    orders: list[Order] = []
+    curve: list[tuple[str, float]] = []
+    state: dict[tuple[str, str], str] = {}  # setup -> the best thing that happened to its call
+    week_r: dict[tuple[int, int], float] = {}
+    streak, exposure = 0, 0.0
+    marks: dict[str, float] = {}
+
+    def note(key: tuple[str, str], what: str) -> None:
+        if state.get(key) != "filled":
+            state[key] = what
+
+    def week(d: str) -> tuple[int, int]:
+        return date.fromisoformat(d).isocalendar()[:2]
+
+    def sell(t: Trade, d: str, n: int, price: float, reason: str) -> None:
+        nonlocal cash, total, streak
+        ch = sell_charges(n * price, first_sale_today=t.last_sell_day != d)
+        t.last_sell_day = d
+        t.charges, total = t.charges + ch, total + ch
+        cash += n * price - ch.total
+        t.proceeds += n * price
+        t.left -= n
+        t.exits.append({"date": d, "shares": n, "price": round(price, 2), "reason": reason})
+        week_r[week(d)] = week_r.get(week(d), 0.0) + (price - t.entry) * n / t.risk
+        if t.left == 0:
+            t.closed, t.reason = d, reason
+            streak = streak + 1 if t.gross(0) - t.charges.total < 0 else 0
+            held.pop(t.symbol)
+
+    def session(t: Trade, d: str, bar: tuple[float, float, float, float], stop_only: bool = False) -> None:
+        o, h, lo, _ = bar
+        if lo <= t.stop:
+            why = "stop" if t.stop == t.stop0 else "breakeven" if t.stop <= t.entry else "trail"
+            sell(t, d, t.left, min(t.stop, o), why)
+            return
+        if stop_only:
+            return
+        if t.t1 is not None and not t.t1_hit and h >= t.t1:
+            t.t1_hit = True
+            n = math.floor(t.shares * PARTIAL)
+            if n > 0:
+                sell(t, d, n, max(t.t1, o), "t1")
+            t.stop = max(t.stop, t.entry)
+        if h >= t.final:
+            sell(t, d, t.left, max(t.final, o), "target")
+
+    def bar_of(sym: str, d: str) -> tuple[float, float, float, float] | None:
+        i = at[sym].get(d)
+        s = by[sym]
+        return None if i is None else (s["o"][i], s["h"][i], s["l"][i], s["c"][i])
+
+    def equity() -> float:
+        return cash + sum(t.left * marks[t.symbol] for t in held.values())
+
+    def place(d: str) -> list[Order]:
+        """Orders for the next session from the evening of `d`."""
+        eq, free = equity(), cash
+        factor = 0.5 if p.halve_after_losses and streak >= p.halve_after_losses else 1.0
+        out = []
+        ranked = sorted(calls_on.get(d, []), key=lambda x: (-(x[1][4] - x[1][1]) / (x[1][1] - x[1][2]), x[0]))
+        for sym, (action, price, stop, t1, final, setup) in ranked:
+            key = (sym, setup)
+            if sym in held or state.get(key) == "filled":
+                continue
+            note(key, "unfilled")
+            risk_money = eq * risk_pct / 100 * factor
+            n = min(math.floor(risk_money / (price - stop)), math.floor(eq * p.max_position_pct / 100 / price), fit(free, price))
+            if n <= 0:
+                note(key, "no_money")
+                continue
+            free -= n * price + buy_charges(n * price).total
+            out.append(Order(sym, action, price, stop, t1, final, setup, n, risk_money))
+        return out
+
+    before = max((d for d in calls_on if days and d < days[0]), default=None)
+    prior = max((d for s in stocks for d in s["days"][-300:] if days and d < days[0]), default=None)
+    if before is not None and before == prior:
+        orders = place(before)
+
+    for d in days:
+        # sales first, then the day's buys
+        for t in list(held.values()):
+            b = bar_of(t.symbol, d)
+            if b is None:
+                continue
+            if t.exit_next_open:
+                sell(t, d, t.left, b[0], "choch")
+            else:
+                session(t, d, b)
+        opened = 0
+        for od in orders:
+            b = bar_of(od.symbol, d)
+            key = (od.symbol, od.setup)
+            if b is None or b[0] <= od.stop:
+                continue
+            o, _, lo, _ = b
+            at_open = od.action == "buy" or o <= od.price
+            if not at_open and lo > od.price:
+                continue
+            price = o if at_open else od.price
+            if od.action == "buy" and (od.final - price) / (price - od.stop) < MIN_RR:
+                continue
+            if (p.max_new_trades_day and opened >= p.max_new_trades_day) or week_r.get(week(d), 0.0) <= -p.weekly_limit_r:
+                note(key, "blocked")
+                continue
+            # a buy at the open is sized on the open; a limit order keeps the count it was placed with
+            n = od.shares if od.action == "limit" else min(od.shares, math.floor(od.risk_money / (price - od.stop)))
+            n = min(n, fit(cash, price))
+            if n <= 0:
+                note(key, "no_money")
+                continue
+            ch = buy_charges(n * price)
+            cash -= n * price + ch.total
+            total = total + ch
+            t = Trade(od.symbol, d, price, od.stop, od.t1 if od.t1 and od.t1 > price else None, od.final, n, (price - od.stop) * n,
+                      stop=od.stop, left=n, charges=ch)
+            held[od.symbol] = t
+            trades.append(t)
+            state[key] = "filled"
+            opened += 1
+            session(t, d, b, stop_only=not at_open)
+        # the evening
+        for t in held.values():
+            b = bar_of(t.symbol, d)
+            if b is None:
+                continue
+            marks[t.symbol] = b[3]
+            ev = by[t.symbol]["events"].get(d)
+            if not ev or t.opened == d:  # the plan is managed from the candle after the entry (calls/manage.py)
+                continue
+            if ev[0] == "choch":
+                t.exit_next_open = True
+            elif t.t1_hit and ev[2] > t.opened:
+                t.stop = max(t.stop, round(ev[1] * (1 - TRAIL_BUFFER_PCT / 100), 2))
+        eq = equity()
+        curve.append((d, round(eq, 2)))
+        exposure += (eq - cash) / eq if eq > 0 else 0.0
+        orders = place(d)
+
+    # a call given on the last evening has no session to fill in yet
+    waiting = {(o.symbol, o.setup) for o in orders}
+    outcomes = [v for k, v in state.items() if not (k in waiting and v == "unfilled")]
+    return Result(start=amount, curve=curve, trades=trades, marks={t.symbol: marks[t.symbol] for t in held.values()}, charges=total,
+                  calls=len(outcomes), unfilled=outcomes.count("unfilled"), no_money=outcomes.count("no_money"),
+                  blocked=outcomes.count("blocked"), exposure_pct=round(exposure / len(days) * 100, 1) if days else 0.0)

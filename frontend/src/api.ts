@@ -1,6 +1,6 @@
 // Backend calls. Read-only towards Kite: nothing here places, modifies or cancels an order.
 import type { AnalysisParamSpecs, MarketPhase, AnalysisResult, Candle, CheckIn, GateRisk, GuardStatus, Health, Journal, KiteSnapshot,
-  ModelStatus, PositionCall, Quote, Report, SyncResult, TiltInfo } from "./types";
+  ModelStatus, PositionCall, Quote, Report, SyncResult, TestResult, TiltInfo } from "./types";
 
 // Reads are retried when the backend is busy or starting (Lambda cold starts and throttling answer 429 / 502-504, or
 // the connection drops), so a page load never gives up on the first try. Writes are never retried.
@@ -53,6 +53,7 @@ export const api = {
   positionCalls: () => req<PositionCall[]>("/calls/positions"),
   journal: () => req<Journal>("/journal"),
   report: () => req<Report>("/report"),
+  backtest: (months: number, universe: string, amount: number) => req<TestResult>(`/backtest?months=${months}&universe=${universe}&amount=${amount}`),
   scan: () => req<StoredScan>("/scan"),
   quotes: (symbols: string[]) => req<{ quotes: LiveQuote[] }>(`/quotes?symbols=${encodeURIComponent(symbols.join(","))}`),
 };

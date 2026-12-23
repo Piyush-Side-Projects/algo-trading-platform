@@ -169,3 +169,48 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
                           zone_read=read_zone(candles, stages.current, order_blocks, fvgs, external.swings, order_flow.absorptions,
                                               htf_trend, htf_name, req.candle, req.volume, req.zone_read, req.book),
                           key_levels=key, book=read_book(candles, stages.current, req.volume, req.book))
+
+
+def build_decision(symbol: str, interval: str, candles: list[Candle], req: AnalysisRequest,
+                   htf: tuple[str, list[Candle], timedelta], setups: bool = True, lookback: int = 20) -> AnalysisResult:
+    """Only the parts of build_analysis that decide a call (scanner.classify and sizing.buy_order), for replaying
+    hundreds of days per stock in a backtest. The rest of the result is left unset. The steps, inputs and order are the
+    same as build_analysis; tests/test_backtest.py checks that both give the same call.
+
+    `seven_stage` is None when no buy call is possible, so the slow steps are skipped: `setups` is off, or the latest
+    sweep isn't a bullish one from the last `lookback` candles (the scanner drops those)."""
+    s = req.structure
+    levels = (s.intermediate_min_candles, s.major_min_candles)
+    external = analyze_structure(candles, s.resolved_swing_length(interval), s.choch_to_reverse, *levels, req.choch, req.bos)
+    out = dict(symbol=symbol, interval=interval, candles=candles, external=external, seven_stage=None, zone_read=None)
+    if not setups:
+        return AnalysisResult.model_construct(**out)
+    liquidity = analyze_liquidity(candles, external.swings, req.liquidity, req.choch.snapback_candles)
+    last = next((x for x in reversed(liquidity.sweeps) if x.index >= 1), None)
+    if last is None or last.direction != "bullish" or last.index < len(candles) - lookback:
+        return AnalysisResult.model_construct(**out)
+    internal = analyze_structure(candles, s.internal_swing_length, s.choch_to_reverse, *levels, req.choch, req.bos)
+    htf_name, hc, step = htf
+    h = analyze_structure(hc, s.resolved_swing_length(htf_name), s.choch_to_reverse, *levels, req.choch, req.bos)
+    annotate_htf(external, h, hc, step)
+    annotate_htf(internal, h, hc, step)
+    trend_at = htf_lookup(h, hc, step)
+    upto = bisect.bisect_right([c.ts for c in hc], candles[-1].ts)
+    higher = (htf_name, hc[:upto], h.trend_by_bar[:upto])
+    fvgs = analyze_fvgs(candles, interval, external.events, external.trend_by_bar, req.fvg, trend_at)
+    order_blocks = analyze_order_blocks(candles, external.swings, external.events, liquidity.sweeps,
+                                        external.trend_by_bar, req.order_blocks, trend_at, fvgs)
+    mins = INTERVAL_MINUTES.get(interval, 24 * 60)
+    eqp = req.premium_discount.equilibrium_pct
+    pd = analyze_premium_discount(candles, mins, external, h.trend, trend_at, [], order_blocks, liquidity.sweeps, req.premium_discount)
+    amd = analyze_amd(candles, interval, external, internal, fvgs, liquidity.pools, trend_at, pd.ranges, eqp, req.amd)
+    ranked = build_levels(candles, mins, liquidity.pools, fvgs, req.liquidity.equal_tolerance_pct)
+    ote = analyze_ote(candles, external, internal, liquidity, fvgs, order_blocks, trend_at, amd.periods, req.ote,
+                      ranked, req.liquidity_rank, req.book, req.volume)
+    stages = analyze_stages(candles, mins, external, liquidity, fvgs, order_blocks, trend_at, pd.ranges, eqp, amd.periods,
+                            ote.setups, req.seven_stage, req.ote, ranked, req.liquidity_rank, req.book)
+    out.update(internal=internal, htf_interval=htf_name, htf_trend=h.trend, liquidity=liquidity, fvgs=fvgs, order_blocks=order_blocks,
+               ote=ote, seven_stage=stages, phase=analyze_phase(candles, interval, external.trend_by_bar, req.phase, higher),
+               zone_read=read_zone(candles, stages.current, order_blocks, fvgs, external.swings, [], h.trend, htf_name,
+                                   req.candle, req.volume, req.zone_read, req.book))
+    return AnalysisResult.model_construct(**out)
