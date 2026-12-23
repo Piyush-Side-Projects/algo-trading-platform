@@ -22,7 +22,7 @@ from typing import Any, Callable, Literal
 from pydantic import BaseModel, Field
 
 from app.analysis.pipeline import AnalysisResult
-from app.broker.base import BrokerAccount, BrokerNotConnected, Fill
+from app.broker.base import BrokerAccount, BrokerNotConnected, Fill, account_value
 from app.calls.manage import PositionCall, entry_index, manage_position, untracked_call
 from app.cloud.store import Store, sort_key
 from app.core.models import OrderRequest, Side
@@ -166,6 +166,8 @@ class TradeDesk:
         g, kind = self.gate, e["kind"]
         clock = g.clock
         g.clock = (lambda t=self._at(e): t)  # gate rules read the time of the event, also on replay
+        if kind in ("fill", "adopt"):  # events saved before the value was read from Kite have none: risk % unknown
+            g.equity = float(e["equity"]) if e.get("equity") else None
         try:
             if kind == "fill":
                 self._apply_fill(e)
@@ -192,23 +194,24 @@ class TradeDesk:
             fills = self.account.trades()
             holdings = self.account.holdings()
             positions = self.account.positions()
+            value = account_value(self.account.funds(), holdings, positions)
         except BrokerNotConnected as e:
             return SyncResult(connected=False, message=str(e), check_ins=list(self.pending.values()))
         booked: list[CheckIn] = []
         with self._lock:
-            adopted = self._adopt(holdings)
+            adopted = self._adopt(holdings, value)
             for f in sorted(fills, key=lambda x: (x.filled_at or datetime.min.replace(tzinfo=timezone.utc), x.trade_id)):
                 if f.trade_id in self._seen:
                     continue
                 if self.store is not None and not self.store.once(f"deskfill#{f.trade_id}", days=400):
                     self.refresh()  # another process booked it; pick up its event
                     continue
-                booked.append(self.book(f))
+                booked.append(self.book(f, value))
             gone = self._closed_outside(holdings, positions, fills)
         return SyncResult(connected=True, message=st.message, new_fills=len(booked), check_ins=list(self.pending.values()),
                           booked=booked, adopted=adopted, closed_outside=gone)
 
-    def _adopt(self, holdings: list) -> list[str]:
+    def _adopt(self, holdings: list, value: float | None = None) -> list[str]:
         """Take over holdings the ledger does not have yet (bought before the app, or on a day it did not see)."""
         out = []
         for h in holdings:
@@ -228,7 +231,7 @@ class TradeDesk:
                 self.refresh()
                 continue
             self._emit("adopt", symbol=h.symbol, quantity=qty, price=round(price, 2), kite_avg=h.average_price,
-                       plan=plan.model_dump(mode="json"), at=datetime.now(timezone.utc).isoformat())
+                       plan=plan.model_dump(mode="json"), equity=value, at=datetime.now(timezone.utc).isoformat())
             out.append(h.symbol)
         return out
 
@@ -246,8 +249,9 @@ class TradeDesk:
             out.append(p.symbol)
         return out
 
-    def book(self, f: Fill) -> CheckIn:
-        """Book one fill through the gate and queue its check-in. Everything that depends on the chart (the plan of
+    def book(self, f: Fill, value: float | None = None) -> CheckIn:
+        """Book one fill through the gate and queue its check-in. `value` is the Kite account value at that moment,
+        saved with the event because the trade's risk % is measured against it. Everything that depends on the chart (the plan of
         a new buy, the exit reason of a sell) is worked out here and saved with the event, so a replay gives the
         same result without reading the chart again."""
         new_plan = None
@@ -268,7 +272,7 @@ class TradeDesk:
                 except ValueError:
                     reason = None
         e = self._emit("fill", fill=f.model_dump(mode="json"), new_plan=new_plan, exit_reason=reason, check_in_id=uuid.uuid4().hex[:10],
-                       at=_iso(f.filled_at) or datetime.now(timezone.utc).isoformat())
+                       equity=value, at=_iso(f.filled_at) or datetime.now(timezone.utc).isoformat())
         return self.pending[e["check_in_id"]]
 
     def _apply_fill(self, e: dict) -> None:

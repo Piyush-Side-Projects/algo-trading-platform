@@ -97,7 +97,7 @@ def test_depleted_after_three_touches():
 
 def test_gate_caps_mitigation_plan():
     d = SimulatedDataProvider()
-    g = RiskGate(d)
+    g = RiskGate(d, equity=1_000_000)
     ltp = d.quote("SBIN").ltp
     stop = round(ltp * 0.97, 2)
     full = int(10_000 // (ltp - stop))

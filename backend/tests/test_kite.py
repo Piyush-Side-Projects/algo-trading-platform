@@ -30,6 +30,7 @@ class FakeKite:
         self.trades: list[dict] = []
         self.positions = {"net": []}
         self.holdings: list[dict] = []
+        self.margins = {"equity": {"net": 9e5, "available": {"live_balance": 958_800.0}, "utilised": {"debits": 0}}}
         self.expired = False
 
     def __call__(self, method, url, headers, body):
@@ -63,6 +64,8 @@ class FakeKite:
             return 200, {"status": "success", "data": self.trades}
         if u.path == "/portfolio/positions":
             return 200, {"status": "success", "data": self.positions}
+        if u.path == "/user/margins":
+            return 200, {"status": "success", "data": self.margins}
         if u.path == "/portfolio/holdings":
             return 200, {"status": "success", "data": self.holdings}
         return 404, {"status": "error", "message": "no route"}
@@ -188,6 +191,10 @@ def test_fills_are_saved_and_management_alerts_say_what_to_change_on_kite():
     assert "stop-loss (SL or GTT) at ₹3,800.00" in by["fill"]["body"]
     assert "manage_book_partial" in by and "change the stop-loss to ₹3,900.00" in by["manage_book_partial"]["body"]
     assert not any(m == "POST" and p.startswith(("/orders", "/gtt")) for m, p, _ in fake.calls)  # nothing changed on Kite
+
+    # risk % is measured against the real account: 958,800 cash + 10 shares bought today at 4,120 = 10 lakh
+    d1 = _desk(store, fake)
+    assert next(iter(d1.gate.records.values())).risk_pct == round(1015 / 1_000_000 * 100, 4)
 
     # a fresh process (another Lambda) replays the saved trade: same plan, nothing booked or alerted twice
     d2 = _desk(store, fake)

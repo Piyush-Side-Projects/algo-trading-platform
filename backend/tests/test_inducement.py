@@ -97,7 +97,7 @@ def test_min_signs_param():
 
 def test_gate_refuses_buy_into_unswept_inducement():
     d = SimulatedDataProvider()
-    g = RiskGate(d)
+    g = RiskGate(d, equity=1_000_000)
     ltp = d.quote("SBIN").ltp
     base = dict(entry=ltp, stop=round(ltp * 0.97, 2), targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)],
                 setup_grade="B", checklist_done=True)

@@ -140,20 +140,33 @@ function reasons(s: StageSetup): Reason[] {
 }
 
 interface Sizing {
-  equity: number; riskPct: number; riskBudget: number; perShare: number; byRisk: number; byCap: number; shares: number; capPct: number;
+  equity: number; riskPct: number; riskBudget: number; perShare: number; byRisk: number; byCap: number; byCash: number; cash: number; shares: number; capPct: number;
   capital: number; loss: number; profit: number | null; cuts: string[];
 }
+
+type Account = "ok" | "loading" | "login" | "error" | "empty";
+const ACCOUNT: Record<Account, { blocked: string; detail: string; short: string }> = {
+  ok: { blocked: "", detail: "", short: "" },
+  loading: { blocked: "", detail: "", short: "–" },
+  login: { blocked: "log in to Kite for the share count", detail: "Shares are worked out from your real Kite balance.", short: "Log in to Kite" },
+  error: { blocked: "Kite balance could not be read", detail: "Shares are worked out from your real Kite balance. It is tried again every minute.", short: "No Kite balance" },
+  empty: { blocked: "no money in the Kite account", detail: "Add funds on Kite to get a share count.", short: "No funds on Kite" },
+};
 
 export interface GateRule { key: string; title: string; ok: boolean | null; detail: string; blocked: string } // blocked = verdict text when it fails
 
 // Client-side mirror of the backend RiskGate rules (app/risk/gate.py), so the block reason shows before the trade.
 function useCall(row: ScanRow | undefined, held: boolean) {
-  const { gate, tilt, guard, funds, model } = useDesk();
+  const { gate, tilt, guard, model, kite, kiteFailed } = useDesk();
   return useMemo(() => {
     const plan = readPlan(row?.setup ?? null, row?.ltp ?? 0, row?.phaseDetail ?? null, row?.zoneDetail ?? null);
     const fullRisk = gate?.params.risk_pct ?? 1;
     const capPct = gate?.params.max_position_pct ?? 50;
-    const equity = funds?.equity ?? 0;
+    // Real figures from Kite only. Without them there is no share count, never an assumed account size.
+    const equity = kite?.account_value ?? 0;
+    const cash = Math.max(0, kite?.funds?.cash ?? 0);
+    const account: Account = equity > 0 ? "ok" : !kite && !kiteFailed ? "loading" : kite && !kite.status.connected ? "login"
+      : kiteFailed || kite?.account_value == null ? "error" : "empty";
     // Risk per trade: the rule, lowered by the live rollout, the no-sizing-up-after-a-big-win cap and tilt.
     const cuts: string[] = [];
     let riskPct = fullRisk;
@@ -168,9 +181,10 @@ function useCall(row: ScanRow | undefined, held: boolean) {
       const riskBudget = (equity * riskPct) / 100;
       const byRisk = Math.floor(riskBudget / perShare);
       const byCap = Math.floor((equity * capPct) / 100 / plan.buy);
-      const shares = Math.max(0, Math.min(byRisk, byCap));
+      const byCash = Math.floor(cash / plan.buy);
+      const shares = Math.max(0, Math.min(byRisk, byCap, byCash));
       sizing = {
-        equity, riskPct, riskBudget, perShare, byRisk, byCap, shares, capPct, capital: shares * plan.buy, loss: shares * perShare,
+        equity, riskPct, riskBudget, perShare, byRisk, byCap, byCash, cash, shares, capPct, capital: shares * plan.buy, loss: shares * perShare,
         profit: plan.target != null ? shares * (plan.target - plan.buy) : null, cuts,
       };
     }
@@ -179,8 +193,11 @@ function useCall(row: ScanRow | undefined, held: boolean) {
     const rules: GateRule[] = [
       { key: "setup", title: "Setup ready to buy", ok: ready, blocked: ready ? "" : plan.block ? plan.block : plan.action === "wait" ? "setup not ready" : "no trade on this setup", detail: plan.say },
       { key: "held", title: "Not already holding it", blocked: "already holding it: manage the open trade", ok: !held, detail: held ? "Manage the open position above." : "" },
-      { key: "size", title: "At least 1 share fits the risk", blocked: "stop too far for the risk allowed", ok: sizing ? sizing.shares > 0 : null,
-        detail: sizing && sizing.shares === 0 ? `One share risks ₹${fmt(sizing.perShare)}, more than the ₹${fmt(sizing.riskBudget)} allowed.` : "" },
+      { key: "account", title: "Kite balance", blocked: ACCOUNT[account].blocked, ok: account === "ok" ? true : account === "loading" ? null : false, detail: ACCOUNT[account].detail },
+      { key: "cash", title: "Free cash for 1 share", blocked: "not enough free cash", ok: sizing ? sizing.byCash > 0 : null,
+        detail: sizing && sizing.byCash === 0 ? "Your free cash on Kite is less than the price of one share." : "" },
+      { key: "size", title: "At least 1 share fits the risk", blocked: sizing && sizing.byRisk > 0 ? "one share is over the largest-position rule" : "stop too far for the risk allowed", ok: sizing ? Math.min(sizing.byRisk, sizing.byCap) > 0 : null,
+        detail: sizing && sizing.byRisk === 0 ? `One share risks ₹${fmt(sizing.perShare)}, more than the ₹${fmt(sizing.riskBudget)} allowed.` : "" },
       { key: "day", title: "Daily loss limit", blocked: "daily loss limit hit", ok: st ? st.day_r > -st.daily_limit_r : null, detail: st ? `${st.day_r.toFixed(2)}R of −${st.daily_limit_r}R today.` : "" },
       { key: "week", title: "Weekly loss limit", blocked: "weekly loss limit hit", ok: st ? st.week_r > -st.weekly_limit_r : null, detail: st ? `${st.week_r.toFixed(2)}R of −${st.weekly_limit_r}R this week.` : "" },
       { key: "pause", title: "No break after losses", blocked: "break after losses", ok: g ? !g.blocked : null, detail: g?.blocked ? g.reason : "" },
@@ -189,8 +206,8 @@ function useCall(row: ScanRow | undefined, held: boolean) {
     ];
     if (st?.blocked && st.reason) rules.push({ key: "limits", title: "Loss limits", blocked: "loss limits", ok: false, detail: st.reason });
     const failed = rules.filter((r) => r.ok === false);
-    return { plan, rules, failed, sizing };
-  }, [gate, tilt, guard, funds, model, row, held]);
+    return { plan, rules, failed, sizing, account };
+  }, [gate, tilt, guard, model, kite, kiteFailed, row, held]);
 }
 
 export default function TradePanel() {
@@ -199,6 +216,8 @@ export default function TradePanel() {
   const call = useCall(row, !!pos);
   const blocked = call.failed.length > 0;
   const n = call.sizing?.shares ?? 0;
+  const reading = !blocked && !call.sizing; // the setup is ready and only the Kite balance is still loading
+  const login = call.failed[0]?.key === "account" && call.account === "login";
 
   // No verdict until the scan has loaded and a stock is open: a "Blocked" shown while loading would be wrong.
   if (!pos && (!symbol || (!row && scanning))) {
@@ -218,20 +237,22 @@ export default function TradePanel() {
       </div>
 
       {/* Signature element: the gate verdict. Green only when every rule passes. */}
-      <div className={cn("shrink-0 border-t px-3 py-2.5", blocked ? "border-bear/40 bg-bear-tint" : "border-bull/40 bg-bull-tint")} role="status" aria-live="polite">
-        <div className={cn("flex items-center gap-2 text-[13px] font-medium", blocked ? "text-bear" : "text-bull")}>
-          {blocked ? <OctagonX {...ICON} /> : <ShieldCheck {...ICON} />}
-          {blocked ? `Blocked: ${call.failed[0].blocked}` : "Gate clear"}
+      <div className={cn("shrink-0 border-t px-3 py-2.5", reading ? "border-hairline bg-elevated" : blocked ? "border-bear/40 bg-bear-tint" : "border-bull/40 bg-bull-tint")} role="status" aria-live="polite">
+        <div className={cn("flex items-center gap-2 text-[13px] font-medium", reading ? "text-fg-2" : blocked ? "text-bear" : "text-bull")}>
+          {reading ? <CircleDashed {...ICON} /> : blocked ? <OctagonX {...ICON} /> : <ShieldCheck {...ICON} />}
+          {reading ? "Reading your Kite balance" : blocked ? `Blocked: ${call.failed[0].blocked}` : "Gate clear"}
         </div>
         {blocked && call.failed[0].key !== "setup" && call.failed[0].detail && (
           <p className="mt-0.5 text-[11px] leading-snug text-fg-2">{call.failed[0].detail}{call.failed.length > 1 ? ` (+${call.failed.length - 1} more)` : ""}</p>
         )}
-        {blocked ? (
+        {reading ? null : login ? (
+          <a href="/api/kite/login" className="mt-2 flex h-7 w-full items-center justify-center rounded-sm bg-cta-fill text-[12px] font-medium text-[var(--on-accent)] transition-opacity hover:opacity-90">Log in to Kite</a>
+        ) : blocked ? (
           <button type="button" disabled className="mt-2 h-7 w-full rounded-sm bg-elevated text-[12px] text-fg-3">Don't take this trade</button>
         ) : (
           <a href={KITE_URL} target="_blank" rel="noreferrer"
             className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-sm bg-cta-fill text-[12px] font-medium text-[var(--on-accent)] transition-opacity hover:opacity-90">
-            {call.plan.action === "limit" ? `Place limit buy for ${n} on Kite` : `Buy ${n} on Kite`} <ExternalLink size={12} strokeWidth={1.5} />
+            {call.plan.action === "limit" ? `Place limit buy for ${n} ${n === 1 ? "share" : "shares"} on Kite` : `Buy ${n} ${n === 1 ? "share" : "shares"} on Kite`} <ExternalLink size={12} strokeWidth={1.5} />
           </a>
         )}
       </div>
@@ -268,7 +289,9 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
   const [showMoney] = useShowMoney();
   const rs = (v: number) => { const t = Math.round(v).toLocaleString("en-IN"); return `₹${showMoney ? t : mask(t)}`; };
   const { plan: p, sizing: z } = call;
-  const tag = ACTION_TAG[p.action];
+  // A ready setup the gate refuses (loss limit, already held, no cash): say don't buy, not a share count.
+  const stopRule = (p.action === "buy" || p.action === "limit") ? call.rules.find((r) => r.ok === false && r.key !== "setup" && r.key !== "account") : undefined;
+  const tag = ACTION_TAG[stopRule ? "none" : p.action];
   const s = row?.setup ?? null;
   // Model steps, then the volume profile reads (soft: they never block the buy).
   const why = s ? [...reasons(s), ...(row?.bookDetail?.notes ?? []).map((n) => ({ key: `vp-${n.key}`, ok: n.tone === "good" ? true : n.tone === "bad" ? false : null, text: n.text }))] : [];
@@ -296,9 +319,20 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
             <span className={cn("inline-flex h-5 items-center rounded-sm border px-1.5 font-medium", tag.tone)}>{tag.label}</span>
           </span>
         </div>
-        <p className="mt-1.5 text-[13px] leading-snug text-fg">
-          {order && z && z.shares > 0 ? <>{p.action === "limit" ? "Place a limit buy for" : "Buy"} <b className="num font-semibold">{z.shares}</b> shares at <span className="num">{fmt(p.buy!)}</span>. <span className="text-fg-2">{p.say}</span></> : p.say}
-        </p>
+        {stopRule ? (
+          <>
+            <p className="mt-2 text-[18px] leading-tight font-semibold text-fg">Don't buy now</p>
+            <p className="mt-1 text-[13px] leading-snug text-fg-2">{stopRule.detail || sentence(stopRule.blocked)}</p>
+          </>
+        ) : order ? (
+          <>
+            <p className="mt-2 text-[18px] leading-tight font-semibold text-fg">
+              Buy {z ? <><span className="num">{z.shares.toLocaleString("en-IN")}</span> {z.shares === 1 ? "share" : "shares"} </> : ""}at <span className="num">{fmt(p.buy!)}</span>
+            </p>
+            {!z && call.account === "login" && <p className="mt-1 text-[13px] leading-snug text-fg">Log in to Kite to see how many shares.</p>}
+            <p className="mt-1 text-[13px] leading-snug text-fg-2">{p.action === "limit" ? "Place it as a limit order. " : ""}{p.say}</p>
+          </>
+        ) : <p className="mt-1.5 text-[13px] leading-snug text-fg">{p.say}</p>}
       </div>
 
       {row?.phaseDetail?.current && <PhaseBlock ph={row.phaseDetail} />}
@@ -323,11 +357,11 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
           {fin != null && <Row k={t1 != null ? "Risk : Reward, final" : "Risk : Reward"} v={rrText(fin)} strong />}
           {fin != null && fin > ref! && <Row k="Break-even win rate" v={be(fin)} note={t1 != null && t1 > ref! ? `T1 ${be(t1)}` : undefined} />}
           {!order && fin != null && ltp > stop! && ltp > ref! && <Row k="Risk : Reward, buying today" v={`1 : ${((fin - ltp) / (ltp - stop!)).toFixed(1)}`} />}
-          {order && <Row k="Shares" v={z ? String(z.shares) : "–"} strong />}
+          {order && <Row k="Shares" v={stopRule ? "0" : z ? z.shares.toLocaleString("en-IN") : ACCOUNT[call.account].short} strong={!!z} />}
         </dl>
       )}
 
-      {order && z && z.shares > 0 && (
+      {order && z && z.shares > 0 && !stopRule && (
         <dl className="flex flex-col gap-1.5 border-t border-hairline pt-3 text-[12px]" aria-label="Money">
           <Row k="Money needed" v={rs(z.capital)} note={`${((z.capital * 100) / z.equity).toFixed(0)}% of account`} />
           <Row k="Risk (loss at stop)" v={rs(z.loss)} note={`1R, ${((z.loss * 100) / z.equity).toFixed(2)}% of account`} tone="text-bear" />
@@ -340,7 +374,8 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
         <div className="rounded-sm bg-elevated px-2.5 py-2 text-[11px] leading-relaxed text-fg-2" aria-label="How the shares are worked out">
           <div className="num">{rs(z.equity)} × {+z.riskPct.toFixed(2)}% = {rs(z.riskBudget)} risk</div>
           <div className="num">{rs(z.riskBudget)} ÷ ₹{fmt(z.perShare)} a share = {z.byRisk} shares</div>
-          {z.byCap < z.byRisk && <div>Cut to {z.byCap} by the {z.capPct}% largest-position rule</div>}
+          {z.byCash < Math.min(z.byRisk, z.byCap) && <div>Cut to {z.byCash} by your free cash of {rs(z.cash)}</div>}
+          {z.byCap < z.byRisk && z.byCap <= z.byCash && <div>Cut to {z.byCap} by the {z.capPct}% largest-position rule</div>}
           {z.cuts.length > 0 && <div className="text-warn">Risk lowered: {z.cuts.join(", ")}</div>}
         </div>
       )}

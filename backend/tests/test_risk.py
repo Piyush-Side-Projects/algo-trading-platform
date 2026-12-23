@@ -82,7 +82,7 @@ class _Feed(MarketDataProvider):
 def test_gate_records_r_and_blocks_new_buys_at_the_daily_limit():
     feed = _Feed()
     now = [datetime(2026, 12, 15, 5, 0, tzinfo=timezone.utc)]  # Tuesday 10:30 IST
-    b = RiskGate(feed, RiskParams(pause_after_losses=0, max_new_trades_day=0, cooldown_minutes=0, journal_after_loss=0, halve_after_losses=0), clock=lambda: now[0])
+    b = RiskGate(feed, RiskParams(pause_after_losses=0, max_new_trades_day=0, cooldown_minutes=0, journal_after_loss=0, halve_after_losses=0), clock=lambda: now[0], equity=1_000_000)
     plan = lambda: b.create_plan(_plan()).id
     for _ in range(3):  # (the 2-loss pause, cooling-off, journal check and half risk are off here to reach the -3R limit)  # three 1R losers: buy 100 at 100 with stop 98 → ₹200 risk; sell at 98
         feed.px = 100
@@ -109,7 +109,7 @@ def _plan(stop=98, targets=((106, 100),), **rules):
 
 def test_gate_rules_and_stop_never_widens():
     feed = _Feed()
-    b = RiskGate(feed)
+    b = RiskGate(feed, equity=1_000_000)
     buy = lambda **k: submit(b, OrderRequest(symbol="X", side=Side.BUY, **k))
     assert "write the trade plan first" in buy(quantity=10).message
     with pytest.raises(ValueError):
@@ -137,8 +137,8 @@ def test_max_position_cap_is_configurable_50_default_25_for_live():
     assert Settings().max_position_pct == 50 and RiskParams().max_position_pct == 50
     assert Settings(max_position_pct=25).max_position_pct == 25  # ALGO_MAX_POSITION_PCT=25
     order = lambda g: submit(g, OrderRequest(symbol="X", side=Side.BUY, quantity=3000, plan_id=g.create_plan(_plan(stop=99)).id))
-    assert order(RiskGate(feed)).status == "FILLED"  # ₹3 lakh = 30% of equity, under 50%
-    tight = RiskGate(feed, RiskParams(max_position_pct=25))
+    assert order(RiskGate(feed, equity=1_000_000)).status == "FILLED"  # ₹3 lakh = 30% of equity, under 50%
+    tight = RiskGate(feed, RiskParams(max_position_pct=25), equity=1_000_000)
     o = order(tight)
     assert o.status == "REJECTED" and "max position size (₹250,000, 25% of equity)" in o.message
     # sizing follows the same cap: a tight stop is cut below 1R rather than concentrated

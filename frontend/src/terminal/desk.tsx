@@ -2,7 +2,7 @@
 // position calls and the new-trade check-ins.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type AnalysisBody, type LiveQuote } from "../api";
-import type { AnalysisParamSpecs, AnalysisResult, CheckIn, Funds, GateRisk, GuardStatus, Health, KiteSnapshot, ModelStatus,
+import type { AnalysisParamSpecs, AnalysisResult, CheckIn, GateRisk, GuardStatus, Health, KiteSnapshot, ModelStatus,
   PositionCall, Quote, TiltInfo } from "../types";
 import { defaults } from "./layers";
 import { fromStored, scan, withDetail, type ScanRow } from "./scanner";
@@ -48,9 +48,9 @@ interface Desk {
   gate: GateRisk | null;
   tilt: TiltInfo | null;
   guard: GuardStatus | null;
-  funds: Funds | null;
   model: ModelStatus | null; // 7-stage rollout: risk allowed now
   kite: KiteSnapshot | null;
+  kiteFailed: boolean; // the last read of the Kite account failed, so its balance is not used
   calls: PositionCall[];
   checkIns: CheckIn[];
   answerCheckIn: (id: string, emotion: string, note: string) => Promise<void>;
@@ -79,9 +79,9 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [gate, setGate] = useState<GateRisk | null>(null);
   const [tilt, setTilt] = useState<TiltInfo | null>(null);
   const [guard, setGuard] = useState<GuardStatus | null>(null);
-  const [funds, setFunds] = useState<Funds | null>(null);
   const [model, setModel] = useState<ModelStatus | null>(null);
   const [kite, setKite] = useState<KiteSnapshot | null>(null);
+  const [kiteFailed, setKiteFailed] = useState(false);
   const [calls, setCalls] = useState<PositionCall[]>([]);
   const [checkIns, setCheckIns] = useState<CheckIn[]>([]);
 
@@ -93,27 +93,42 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     api.analysisParams().then(setSpecs).catch(() => {});
   }, []);
 
+  // A failed read drops the balance: no share count is worked out from an old figure.
+  const refreshKite = useCallback(() => {
+    api.kite().then((k) => { setKite(k); setKiteFailed(false); }).catch(() => {
+      setKite((k) => k && { ...k, funds: null, account_value: null });
+      setKiteFailed(true);
+    });
+  }, []);
+  useEffect(() => {
+    if (!kiteFailed) return;
+    const t = window.setInterval(refreshKite, SYNC_MS);
+    return () => window.clearInterval(t);
+  }, [kiteFailed, refreshKite]);
   const refreshAccount = useCallback(() => {
     api.gateRisk().then(setGate).catch(() => {});
     api.tilt().then(setTilt).catch(() => {});
     api.guard().then(setGuard).catch(() => {});
-    api.funds().then(setFunds).catch(() => {});
     api.modelStatus().then(setModel).catch(() => {});
-    api.kite().then(setKite).catch(() => {});
+    refreshKite();
     api.positionCalls().then(setCalls).catch(() => {});
     api.checkIns().then(setCheckIns).catch(() => {});
-  }, []);
+  }, [refreshKite]);
   useEffect(() => { refreshAccount(); }, [refreshAccount]);
 
   // New fills on Kite become trades in the journal (and a check-in) the moment the sync sees them.
   const connected = !!kite?.status.connected;
   useEffect(() => {
     if (!connected) return;
-    const tick = () => api.sync().then((r) => { if (r.new_fills || r.adopted?.length || r.closed_outside?.length) refreshAccount(); else setCheckIns(r.check_ins); }).catch(() => {});
+    const tick = () => api.sync().then((r) => {
+      if (r.new_fills || r.adopted?.length || r.closed_outside?.length) return refreshAccount();
+      setCheckIns(r.check_ins);
+      refreshKite(); // free cash also moves without a fill (an open order, money added)
+    }).catch(() => {});
     tick();
     const t = window.setInterval(tick, SYNC_MS);
     return () => window.clearInterval(t);
-  }, [connected, refreshAccount]);
+  }, [connected, refreshAccount, refreshKite]);
 
   const answerCheckIn = useCallback(async (id: string, emotion: string, note: string) => {
     await api.answerCheckIn(id, emotion, note);
@@ -229,7 +244,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const value: Desk = {
     health, offline, quotes, symbol, setSymbol, interval, setInterval, analysis, analysisError, analysisLoading, scanner: liveScanner, live, selectedRow,
     scanning: scanning || (stored === null && !scanError && !offline), scanError, retryScan,
-    gate, tilt, guard, funds, model, kite, calls, checkIns, answerCheckIn, refreshAccount,
+    gate, tilt, guard, model, kite, kiteFailed, calls, checkIns, answerCheckIn, refreshAccount,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

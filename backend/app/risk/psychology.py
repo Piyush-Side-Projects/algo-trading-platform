@@ -103,7 +103,7 @@ class GuardStatus(BaseModel):
     open_risk_r: float  # sleep test: total open risk in R
 
 
-def guard_status(records: list[TradeRecord], now: datetime, p, base_risk_amount: float) -> GuardStatus:
+def guard_status(records: list[TradeRecord], now: datetime, p) -> GuardStatus:
     """p: RiskParams (pause_after_losses, big_win_r, after_big_win, max_new_trades_day)."""
     today = _day(now)
     closed = sorted([r for r in records if r.status == "closed" and r.closed_at and _day(r.closed_at) == today], key=lambda r: r.closed_at)

@@ -79,6 +79,15 @@ class AccountFunds(BaseModel):
     net: float
 
 
+def account_value(funds: AccountFunds, holdings: list[Holding], positions: list[BrokerPosition]) -> float:
+    """What the account is worth: free cash + shares held (less those sold today, whose money is back in cash) +
+    delivery shares bought today, which Kite lists under positions until the next day. Trades are sized from this.
+    Cash blocked by an unfilled buy order is left out, so an open order can only make the next trade smaller."""
+    shares = sum((h.quantity - h.sold_today) * h.last_price for h in holdings)
+    today = sum(p.quantity * p.last_price for p in positions if p.product == "CNC" and p.quantity > 0)
+    return round(funds.cash + shares + today, 2)
+
+
 class BrokerAccount(ABC):
     name: str = ""
 

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 
 from app.broker.base import (AccountFunds, AccountStatus, BrokerAccount, BrokerNotConnected, BrokerOrder, BrokerPosition, Fill,
-                             Holding)
+                             Holding, account_value)
 from app.broker.kite import KiteAccount, fill_from_kite, funds_from_kite, holding_from_kite, order_from_kite, position_from_kite
 from app.calls.desk import CheckInAnswer, TradeDesk, plan_from_call
 from app.calls.manage import manage_position, untracked_call
@@ -46,6 +46,15 @@ def test_kite_not_wired_reports_not_connected_and_never_invents_data():
             raise AssertionError("expected BrokerNotConnected")
         except BrokerNotConnected:
             pass
+
+
+def test_account_value_is_cash_plus_shares():
+    holdings = [Holding(symbol="A", quantity=10, average_price=90, last_price=100, pnl=100),
+                Holding(symbol="B", quantity=10, average_price=90, last_price=100, pnl=100, sold_today=10)]  # money already in cash
+    positions = [BrokerPosition(symbol="C", product="CNC", quantity=5, average_price=200, last_price=210, pnl=50),  # bought today
+                 BrokerPosition(symbol="B", product="CNC", quantity=-10, average_price=100, last_price=100, pnl=0),
+                 BrokerPosition(symbol="D", product="MIS", quantity=5, average_price=200, last_price=210, pnl=50)]
+    assert account_value(AccountFunds(cash=5000, used=0, net=5000), holdings, positions) == 5000 + 1000 + 1050
 
 
 # ---------- management calls ----------
@@ -127,7 +136,7 @@ class _Kite(BrokerAccount):
         return [Holding(symbol="OLD", quantity=4, average_price=50, last_price=55, pnl=20)]
 
     def funds(self):
-        return AccountFunds(cash=0, used=0, net=0)
+        return AccountFunds(cash=999_780, used=0, net=999_780)  # with OLD (4 x 55) the account is worth 10 lakh
 
 
 def _chart(rows):
@@ -182,6 +191,17 @@ def test_a_buy_against_the_gate_is_still_booked_with_the_broken_rule():
     ci = d.sync().check_ins[0]
     assert "taken against the gate" in ci.message and g.records[ci.plan_id].refusals
     assert g.held("X") == 5000
+
+
+def test_unknown_account_value_blocks_a_new_buy_but_still_books_a_fill():
+    from app.core.models import OrderRequest
+    g = RiskGate(_Feed(), clock=lambda: D0 + timedelta(hours=1))
+    d = TradeDesk(_Kite(), g, lambda s: _chart([]))
+    pid = g.create_plan(plan_from_call("X", _chart([]))).id
+    assert "log in to Kite" in g.check(OrderRequest(symbol="X", side=Side.BUY, quantity=1, plan_id=pid))
+    ci = d.book(Fill(trade_id="t1", order_id="o1", symbol="X", side=Side.BUY, quantity=5000, price=100, filled_at=D0))  # saved before this field existed
+    rec = g.records[ci.plan_id]
+    assert g.held("X") == 5000 and rec.risk_pct is None and not rec.refusals and ci.message == "risk ₹25,000"
 
 
 # ---------- holdings from before the app, saved state ----------

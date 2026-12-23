@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
 from app.analysis.pipeline import AnalysisRequest
+from app.calls.sizing import LOG_IN, buy_order
 from app.cloud.candles import CandleStore
 from app.cloud.store import Store
 from app.config import settings
@@ -123,8 +124,11 @@ def _try(fn, *args, label: str, notes: dict[str, str]):
 
 class EveningJob:
     def __init__(self, store: Store, candles: CandleStore, today: date | None = None, sources: Sources | None = None,
-                 deadline: float | None = None, workers: int = WORKERS) -> None:
-        """deadline: time.monotonic() value after which no new downloads start (None = no limit)."""
+                 deadline: float | None = None, workers: int = WORKERS,
+                 sizer: Callable[[str, float, float], tuple[int | None, str]] | None = None) -> None:
+        """deadline: time.monotonic() value after which no new downloads start (None = no limit).
+        sizer(symbol, buy price, stop) -> (shares, why): the share count for a buy alert (app/calls/sizing.py)."""
+        self.sizer = sizer or (lambda *_: (None, LOG_IN))
         self.store, self.candles, self.src = _Serialized(store), candles, sources or Sources()
         self.deadline, self.workers = deadline, workers
         self._hist_fails, self._hist_off, self._lock = 0, "", threading.Lock()
@@ -440,6 +444,8 @@ class EveningJob:
             row["reason"] = (f"New listing: {len(res.candles)} sessions of history. The Weekly trend needs about "
                              f"{WEEKLY_TREND_SESSIONS // 5} weeks before a call.")
             row["new_listing"] = True
+        if row["list"] == "opportunity":
+            row["order"] = buy_order(res)
         if row["list"] != "universe":
             if hq["status"] == "missing":
                 row["h4"] = {"note": "4H data missing: Daily-only call."}
@@ -476,6 +482,25 @@ class EveningJob:
         except Exception as e:
             log.exception("hourly update failed for %s", m["symbol"])
             return {"status": "missing", "source": "upstox", "last": None, "note": f"error: {e}"}
+
+    def buy_text(self, r: dict) -> tuple[str, str]:
+        """Title and first sentence of a buy-zone alert: how many shares to buy, or why not to. The count is kept on
+        the row for the digest only (`shares`), after the scan is saved: it depends on that evening's Kite balance."""
+        o, sym = r.get("order") or {}, r["symbol"]
+        if o.get("action") not in ("buy", "limit"):
+            return f"{sym} in the buy zone, not a buy yet", o.get("why") or "The setup is not complete."
+        try:
+            n, why = self.sizer(sym, o["price"], r["stop"])
+        except Exception:  # the alert still goes out, without a count
+            log.exception("sizing failed for %s", sym)
+            n, why = None, "The Kite balance could not be read: open the app for the share count."
+        verb, at = "Limit buy" if o["action"] == "limit" else "Buy", f"₹{o['price']:,.2f}"
+        if n is None:
+            return f"{verb} {sym} at {at}", why
+        if n == 0:
+            return f"{sym}: don't buy now", why
+        r["shares"] = n
+        return f"{verb} {n:,} {'share' if n == 1 else 'shares'} of {sym} at {at}", f"Then set the stop-loss at ₹{r['stop']:,.2f} on Kite."
 
     # ---------- run ----------
     def run(self, refresh_universe: bool = False) -> dict:
@@ -523,20 +548,24 @@ class EveningJob:
         for r in rows:
             if r.get("list") != "opportunity":
                 continue
+            title, first = self.buy_text(r)
             key = f"opportunity#{r['isin']}#{r.get('entry')}#{r.get('stop')}"  # one alert per setup, however often it's seen
-            alert = self.store.add_alert(
-                "opportunity", f"{r['symbol']} in the buy zone",
-                f"₹{r['zone_low']:,.2f}–{r['zone_high']:,.2f}, stop ₹{r['stop']:,.2f}, T1 ₹{r['t1']:,.2f}"
+            is_buy = (r.get("order") or {}).get("action") in ("buy", "limit")
+            alert = self.store.add_alert(  # a setup first seen as "not yet" alerts once more when it becomes a buy
+                "opportunity", title,
+                f"{first} Zone ₹{r['zone_low']:,.2f}–{r['zone_high']:,.2f}, stop ₹{r['stop']:,.2f}, T1 ₹{r['t1']:,.2f}"
                 + (f", final ₹{r['final']:,.2f} ({(r['final_tag'] + ', ') if r.get('final_tag') else ''}{r['r_final']}R)" if r.get("final") else "") + "."
                 + "".join(f" {b['label']}." for b in r.get("badges", []) if b.get("level") == "warn"),
-                symbol=r["symbol"], dedupe=key)
-            if alert:
+                symbol=r["symbol"], dedupe=key + ("#buy" if is_buy else ""))
+            # the scorecard counts each setup once: a buy alert takes the plain key too, unless the setup already has it
+            if alert and (not is_buy or self.store.once(f"alert#{key}")):
                 call = {k: r.get(k) for k in ("symbol", "isin", "entry", "zone_low", "zone_high", "stop", "t1", "final", "final_tag", "r_final", "reason")}
                 self.store.add_call({**call, "kind": "entry", "as_of": as_of, "h4": (r.get("h4") or {}).get("note")})
         opp = [r["symbol"] for r in rows if r.get("list") == "opportunity"]
+        opp_text = [r["symbol"] + (f" (buy {r['shares']})" if r.get("shares") else "") for r in rows if r.get("list") == "opportunity"]
         radar = [r["symbol"] for r in rows if r.get("list") == "radar"]
         self.store.add_alert("digest", f"Evening scan {as_of}: {counts['opportunity']} in buy zone, {counts['radar']} on radar",
-                             " ".join(([f"Buy zone: {', '.join(opp)}."] if opp else []) + ([f"Radar: {', '.join(radar)}."] if radar else [])
+                             " ".join(([f"Buy zone: {', '.join(opp_text)}."] if opp else []) + ([f"Radar: {', '.join(radar)}."] if radar else [])
                                       + ([] if opp or radar else ["No setups today."])
                                       + ([f"{counts['basing']} basing near a low."] if counts["basing"] else [])),
                              dedupe=f"digest#{as_of}")

@@ -2,12 +2,13 @@
 and how the system's entry calls have played out.
 
 Definitions (also in the PR description and the UI tooltips):
-- Portfolio value: Kite holdings at their last price plus Kite cash when Kite is connected; otherwise the capital the
-  calls are sized from plus every booked trade at the latest close.
+- Portfolio value: Kite cash plus shares at their last price (app/broker/base.py, account_value). Not shown while Kite
+  is not connected.
 - Unrealised P&L: open positions at the last price minus what was paid for them.
 - Realised P&L: sell price minus buy price, times shares, for every exit booked from Kite.
-- Equity curve: rebuilt day by day from the booked trades (cash + shares held x that day's close), starting from the
-  configured capital on the day of the first trade.
+- Equity curve: rebuilt day by day from the booked trades (cash + shares held x that day's close), starting from today's
+  Kite account value less the P&L of every booked trade, so it ends at the real value. Needs Kite to be connected.
+  Money added to or taken out of the account since the first trade is not separated out.
 - CAGR: (last equity / first equity) ^ (365 / days) - 1. Needs at least MIN_CAGR_DAYS days, else not shown.
 - Alpha vs Nifty: portfolio return minus Nifty 50 return over the same days (percentage points; no beta adjustment).
 - Max drawdown: the largest fall from a running peak of the equity curve.
@@ -203,10 +204,10 @@ def sectors(positions: list[tuple[str, float]], sector_of: Callable[[str], str |
 
 # ---------- assembly ----------
 
-def build_report(*, records: list[TradeRecord], capital: float, app_value: float, app_unrealised: float,
+def build_report(*, records: list[TradeRecord], app_unrealised: float,
                  app_positions: list[tuple[str, float]], kite: dict | None, history: Callable[[str], list[Candle]],
                  calls: list[dict], sector_of: Callable[[str], str | None], risk: dict | None = None) -> Report:
-    """`kite` = {"holdings": [Holding], "cash": float} when Kite is connected, else None. `risk` = the inputs of
+    """`kite` = {"holdings": [Holding], "value": account value} when Kite is connected, else None. `risk` = the inputs of
     app/report/edge.build_edge other than records / curve / drawdown (risk per trade now, loss limits used, ...)."""
     notes: list[str] = []
 
@@ -221,17 +222,20 @@ def build_report(*, records: list[TradeRecord], capital: float, app_value: float
         notes.append("Nifty 50 history isn't stored yet; the evening scan saves it.")
     today = datetime.now(IST).date()
     days = sorted(d for d in nifty if d <= today) or [today]
-    curve = equity_curve(records, capital, closes, days)
-
     realised = sum((x.price - r.fill_price) * x.quantity for r in records if r.fill_price for x in r.exits)
+    curve: list[tuple[date, float]] = []
     if kite is not None:
-        value = sum(h.quantity * h.last_price for h in kite["holdings"]) + kite.get("cash", 0.0)
+        start = kite["value"] - realised - app_unrealised
+        curve = equity_curve(records, start, closes, days) if start > 0 else []
+    else:
+        notes.insert(0, "Log in to Kite to see your portfolio value and its curve.")
+    if kite is not None:
         unreal = sum(h.pnl for h in kite["holdings"])
         held = [(h.symbol, h.quantity * h.last_price) for h in kite["holdings"]]
-        m = Metrics(source="kite", portfolio_value=round(value, 2), unrealised_pnl=round(unreal, 2))
+        m = Metrics(source="kite", portfolio_value=round(kite["value"], 2), unrealised_pnl=round(unreal, 2))
     else:
         held = app_positions
-        m = Metrics(source="app", portfolio_value=round(app_value, 2), unrealised_pnl=round(app_unrealised, 2))
+        m = Metrics(source="app", unrealised_pnl=round(app_unrealised, 2))
     m.realised_pnl = round(realised, 2)
 
     points: list[CurvePoint] = []

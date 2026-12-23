@@ -38,13 +38,19 @@ def test_no_order_endpoints():
         assert client.post(path, json={"symbol": "TCS", "side": "BUY", "quantity": 1}).status_code in (404, 405)
 
 
+def test_no_account_value_without_kite():
+    k = client.get("/api/kite").json()
+    assert k["status"]["connected"] is False and k["account_value"] is None and k["funds"] is None
+    m = client.get("/api/report").json()["metrics"]
+    assert m["portfolio_value"] is None
+
+
 def test_risk_settings_round_trip():
     r = client.get("/api/risk").json()
     assert r["params"]["risk_pct"] == 1.0 and r["status"]["blocked"] is False
     p = {**r["params"], "max_position_pct": 25}
     assert client.put("/api/risk", json=p).json()["params"]["max_position_pct"] == 25
     client.put("/api/risk", json={**p, "max_position_pct": 50})
-    assert client.get("/api/account/funds").json()["equity"] == 1_000_000
     assert client.get("/api/risk/model-status").json()["risk_pct_now"] == 0.5
 
 

@@ -100,7 +100,7 @@ class _Depth(DepthProvider):
 def test_gate_refuses_market_buy_on_wide_spread_or_thin_period():
     d = SimulatedDataProvider()
     clock = [NOW.astimezone(timezone.utc)]
-    g = RiskGate(d, clock=lambda: clock[0])
+    g = RiskGate(d, clock=lambda: clock[0], equity=1_000_000)
     ltp = d.quote("SBIN").ltp
     base = dict(entry=ltp, stop=round(ltp * 0.97, 2), targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)],
                 setup_grade="B", checklist_done=True)
@@ -119,7 +119,7 @@ def test_gate_refuses_market_buy_on_wide_spread_or_thin_period():
 
 def test_gate_sizes_on_expected_stop_fill():
     d = SimulatedDataProvider()
-    g = RiskGate(d, clock=lambda: NOW.astimezone(timezone.utc))
+    g = RiskGate(d, clock=lambda: NOW.astimezone(timezone.utc), equity=1_000_000)
     ltp = d.quote("SBIN").ltp
     stop = round(ltp * 0.97, 2)
     plan = g.create_plan(TradePlan(symbol="SBIN", entry=ltp, stop=stop, targets=[TargetLeg(price=round(ltp * 1.09, 2), close_pct=100)],

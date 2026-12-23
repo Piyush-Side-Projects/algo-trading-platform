@@ -46,7 +46,7 @@ export default function ReportView() {
 
       <section aria-label="Summary" className="mb-4 grid grid-cols-2 rounded-sm border border-hairline bg-panel min-[700px]:grid-cols-3 min-[1600px]:grid-cols-6">
         <Metric label="Portfolio value" value={m ? rs(m.portfolio_value) : `₹${EMPTY_RS}`}
-          info={m?.source === "kite" ? "Kite holdings at their last price plus Kite cash." : "Capital plus every booked trade at the latest close. Reads Kite once you log in."} />
+          info={m?.source === "kite" ? "Kite cash plus shares at their last price." : "Read from Kite. Log in to Kite to see it."} />
         <Metric label="Unrealised P&L" value={m?.unrealised_pnl != null ? rs(m.unrealised_pnl, true) : `₹${EMPTY_RS}`} tone={m?.unrealised_pnl}
           info="Open positions at the last price minus what was paid for them." />
         <Metric label="Realised P&L" value={m?.realised_pnl != null ? rs(m.realised_pnl, true) : `₹${EMPTY_RS}`} tone={m?.realised_pnl}
