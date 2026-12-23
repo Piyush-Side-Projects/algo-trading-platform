@@ -15,7 +15,10 @@ from app.analysis.power_of_three import AmdParams, AmdResult, analyze_amd
 from app.analysis.ote import OteParams, OteResult, analyze_ote
 from app.analysis.phase import PhaseParams, PhaseResult, analyze_phase
 from app.analysis.zone_read import ZoneRead, ZoneReadParams, read_zone
+<<<<<<< HEAD
 from app.analysis.level_book import BookParams, BookRead, read_book
+=======
+>>>>>>> origin/main
 from app.analysis.range_liquidity import LiquidityRankParams, RankedLevel, build_levels, current_levels
 from app.analysis.seven_stage import StageModelResult, StageParams, analyze_stages
 from app.analysis.candles import CandleAnalysis, CandleParams, analyze_candles
@@ -61,7 +64,10 @@ class AnalysisRequest(BaseModel):
     liquidity_rank: LiquidityRankParams = LiquidityRankParams()
     phase: PhaseParams = PhaseParams()
     zone_read: ZoneReadParams = ZoneReadParams()
+<<<<<<< HEAD
     book: BookParams = BookParams()
+=======
+>>>>>>> origin/main
     htf: str = Field(default="auto", description='Higher timeframe for alignment: "auto", "off", or an interval like "1d".')
 
 
@@ -167,5 +173,10 @@ def build_analysis(symbol: str, interval: str, candles: list[Candle], req: Analy
                           premium_discount=pd, inducement=ind, breakers=brk, breaks=brks, amd=amd, ote=ote, seven_stage=stages,
                           phase=analyze_phase(candles, interval, external.trend_by_bar, req.phase, higher),
                           zone_read=read_zone(candles, stages.current, order_blocks, fvgs, external.swings, order_flow.absorptions,
+<<<<<<< HEAD
                                               htf_trend, htf_name, req.candle, req.volume, req.zone_read, req.book),
                           key_levels=key, book=read_book(candles, stages.current, req.volume, req.book))
+=======
+                                              htf_trend, htf_name, req.candle, req.volume, req.zone_read),
+                          key_levels=key)
+>>>>>>> origin/main

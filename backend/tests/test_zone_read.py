@@ -48,7 +48,7 @@ def test_defended_by_wick_close_away_and_volume():
     assert r.approach == "slowing"
     assert r.volume_confirmed and r.hold_buy is None
     assert [q.key for q in r.questions] == ["approach", "tests", "wick", "close", "volume", "structure"]
-    assert r.questions[1].tone == "good" and r.questions[4].tone == "good"
+    assert r.questions[2].tone == "good" and r.questions[5].tone == "good"
     assert any("Displacement" in o for o in r.origin)
 
 
