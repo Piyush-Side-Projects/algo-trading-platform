@@ -111,6 +111,23 @@ def test_candles_merge_and_replace(candles):
         assert [c.close for c in candles.load("INE002A01018", "1d")] == [50]
 
 
+def test_s3_cache_keeps_only_recent_series(monkeypatch):
+    pytest.importorskip("moto")
+    import boto3
+    import moto
+
+    from app.cloud import candles as mod
+    monkeypatch.setattr(mod, "CACHE_MAX_SERIES", 3)
+    with moto.mock_aws():
+        boto3.client("s3", region_name="ap-south-1").create_bucket(
+            Bucket="candles", CreateBucketConfiguration={"LocationConstraint": "ap-south-1"})
+        store = S3CandleStore("candles", client=boto3.client("s3", region_name="ap-south-1"))
+        for i in range(5):
+            store.save(f"ISIN{i}", "1h", [bar(date(2026, 1, 2), 100 + i)])
+        assert list(store._cache) == [("ISIN2", "1h"), ("ISIN3", "1h"), ("ISIN4", "1h")]
+        assert [c.close for c in store.load("ISIN0", "1h")] == [100]  # evicted series is read back from S3
+
+
 # ---------- parsers ----------
 
 def test_parse_upstox_candles_oldest_first():
