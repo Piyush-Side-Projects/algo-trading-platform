@@ -14,6 +14,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 
 from app.backtest import signals
+from app.backtest.rules import RULES
 from app.backtest.store import BundleStore
 from app.cloud.candles import CandleStore
 from app.cloud.store import Store
@@ -111,6 +112,7 @@ def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | 
         bundles.save("building", {"version": "", "stocks": {}})
     else:
         bundles.save(name, bundle)
-    calls = sum(len({s[5] for s in e["signals"].values()}) for e in stocks.values())
+    calls = {r.key: sum(len({s[5] for s in signals.view(e, r.key)["signals"].values()}) for e in stocks.values()) for r in RULES}
     return {"as_of": today.isoformat(), "partial": not complete, "stocks_ready": ready_n, "stocks_total": len(members),
-            "no_candles": len(members) - len(stocks), "setups_with_a_call": calls, "notes": notes}
+            "no_candles": len(members) - len(stocks), "setups_with_a_call": calls["now"],
+            "calls_by_rules": calls, "notes": notes}

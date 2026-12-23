@@ -13,7 +13,8 @@ router = APIRouter(prefix="/api")
 
 @router.get("/backtest", response_model=TestResult)
 def backtest(months: int = 12, universe: Literal["nifty50", "nifty250", "nifty500"] = "nifty50",
-             amount: float = Query(100_000, ge=1_000, le=1_000_000_000), bundles: BundleStore = Depends(get_bundle_store),
+             amount: float = Query(100_000, ge=1_000, le=1_000_000_000),
+             rules: Literal["now", "keep", "trend", "half", "loose", "breakout"] = "now", bundles: BundleStore = Depends(get_bundle_store),
              g: RiskGate = Depends(deps.fresh_gate)):
     """Uses the risk settings of the Settings tab, as live calls do. "preparing" until the backtest job has read the last
     year of every stock (jobs/backtest.py)."""
@@ -25,6 +26,6 @@ def backtest(months: int = 12, universe: Literal["nifty50", "nifty250", "nifty50
         return TestResult(status="preparing", stocks_ready=part.get("stocks_ready", 0), stocks_total=part.get("stocks_total", 0),
                           message="The past year is still being read for each stock. The test opens when that is done.")
     try:
-        return run_test(b, months, universe, amount, g.params)
+        return run_test(b, months, universe, amount, g.params, rules)
     except ValueError as e:
         raise HTTPException(409, str(e))

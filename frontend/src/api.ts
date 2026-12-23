@@ -53,7 +53,7 @@ export const api = {
   positionCalls: () => req<PositionCall[]>("/calls/positions"),
   journal: () => req<Journal>("/journal"),
   report: () => req<Report>("/report"),
-  backtest: (months: number, universe: string, amount: number) => req<TestResult>(`/backtest?months=${months}&universe=${universe}&amount=${amount}`),
+  backtest: (months: number, universe: string, amount: number, rules = "now") => req<TestResult>(`/backtest?months=${months}&universe=${universe}&amount=${amount}&rules=${rules}`),
   scan: () => req<StoredScan>("/scan"),
   quotes: (symbols: string[]) => req<{ quotes: LiveQuote[] }>(`/quotes?symbols=${encodeURIComponent(symbols.join(","))}`),
 };
