@@ -51,9 +51,9 @@ function readPlan(s: StageSetup | null, ltp: number, ph: PhaseResult | null = nu
     return { ...plan, action: "none", buy: null, rr: null, block: head,
       say: `Don't buy: the ${head.replace(" in ", " is in ")}.` };
   }
-  // Accumulating near the range low puts the stock on Radar before any setup: say what to wait for.
+  // Accumulating near the range low puts the stock on Basing before any setup: say what to wait for.
   const c = ph?.current;
-  if (ph?.radar && c && plan.action === "wait") return { ...plan, say: `Accumulating near the range low ${fmt(c.range_low)}. Wait for a dip below it that closes back inside.` };
+  if (ph?.basing && c && plan.action === "wait") return { ...plan, say: `Accumulating near the range low ${fmt(c.range_low)}. Wait for a dip below it that closes back inside.` };
   return plan;
 }
 

@@ -1,11 +1,12 @@
 // Scanner lists for the left rail, from the 7-stage model in each symbol's /analysis result:
 // Opportunity = trap and confirmation passed (price is at, or heading into, the entry zone),
 // Radar = bias is clear and the model is waiting for levels / the trap / confirmation,
+// Basing = no setup yet, accumulating near the range low (no readiness score),
 // Universe = everything watched. Readiness = stages passed (each stage is a hard filter, so it counts in order).
 import type { StoredScanRow } from "../api";
 import type { AnalysisResult, BookRead, MarketPhase, PhaseResult, Quote, StageResult, StageSetup, Trend, ZoneRead } from "../types";
 
-export type List = "opportunity" | "radar" | "universe";
+export type List = "opportunity" | "radar" | "basing" | "universe";
 export interface ScanRow {
   symbol: string;
   ltp: number;
@@ -37,16 +38,16 @@ export function scan(q: Quote, d: AnalysisResult): ScanRow {
   let list: List = s && long && open && score >= OPPORTUNITY_FROM ? "opportunity" : s && long && score >= 1 ? "radar" : "universe";
   let blocker = s ? s.blocker : "No liquidity sweep to evaluate yet.";
   // Market phase (backend scanner.classify does the same): a phase that blocks buys drops the stock to Universe;
-  // accumulation near the range low puts it on Radar.
+  // a Universe stock accumulating near the range low goes on Basing.
   // A broken demand zone (closed through, not taken back) holds the buy: Opportunity drops to Radar.
   const zr = d.zone_read ?? null;
   if (zr?.hold_buy && list === "opportunity") { list = "radar"; blocker = `${zr.hold_buy}.`; }
   const ph = d.phase ?? null;
   if (ph?.buy_block && list !== "universe") { list = "universe"; blocker = ph.buy_block; }
-  else if (ph?.radar && !ph.buy_block && list === "universe") list = "radar";
+  else if (ph?.basing && !ph.buy_block && list === "universe") list = "basing";
   const bias: Trend = s && score >= 1 ? s.direction : d.htf_trend ?? d.external.trend;
   return {
-    symbol: q.symbol, ltp: q.ltp, changePct: q.change_pct, bias, score, stages: s?.stages ?? [], setup: s, rulesVersion: m.rules_version,
+    symbol: q.symbol, ltp: q.ltp, changePct: q.change_pct, bias, score: list === "basing" ? 0 : score, stages: s?.stages ?? [], setup: s, rulesVersion: m.rules_version,
     list, blocker, phase: ph?.current?.phase ?? null, phaseEarly: ph?.current?.confidence === "early", phaseWeekly: ph?.higher?.phase ?? null,
     phaseDetail: ph, zoneDetail: zr, bookDetail: d.book ?? null,
   };
@@ -65,5 +66,5 @@ export function fromStored(r: StoredScanRow): ScanRow {
 
 export function withDetail(row: ScanRow, d: AnalysisResult): ScanRow {
   const local = scan({ symbol: row.symbol, ltp: row.ltp, change_pct: row.changePct } as Quote, d);
-  return { ...local, ltp: row.ltp, changePct: row.changePct, list: row.list, blocker: row.blocker ?? local.blocker };
+  return { ...local, ltp: row.ltp, changePct: row.changePct, list: row.list, score: row.list === "basing" ? 0 : local.score, blocker: row.blocker ?? local.blocker };
 }
