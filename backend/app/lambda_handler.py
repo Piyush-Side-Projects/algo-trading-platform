@@ -95,6 +95,10 @@ def market(event, context):
             result = watch.poll(store, desk(), now)
         except (MissingSecret, KiteError) as e:
             result = {"skipped": str(e)}
+        try:  # a buy-zone alert that fired is deleted on Kite, not left there disabled
+            result["kite_alerts_cleared"] = session.guarded(store, watch.clear_triggered_alerts)
+        except Exception as e:  # housekeeping never stops the fill and stop-loss checks
+            logging.warning("clearing fired Kite alerts failed: %s", e)
     result["delivered"] = _deliver(store)
     logging.info("market poll: %s", result)
     return result

@@ -16,7 +16,10 @@ export const TIMEFRAMES = [
   { interval: "4h", label: "4H", title: "4 hour: entry timing" },
 ] as const;
 const SCAN_INTERVAL = "1d";
-const BARS: Record<string, number> = { "1w": 200, "1d": 250, "4h": 300 };
+// Chart history: about 2 years of Daily and up to 4 of Weekly (the evening job keeps ~2 years). The scanner's read
+// stays on the last 250 Daily bars, the same window the evening scan uses, so the call matches the stored scan.
+const BARS: Record<string, number> = { "1w": 200, "1d": 500, "4h": 300 };
+const SCAN_BARS = 250;
 const SYNC_MS = 60_000; // read new Kite fills once a minute while connected
 const LIVE_MS = 15_000; // live prices refresh while the market is open and the app is on screen
 
@@ -160,7 +163,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     if (!local || !quotes.length || !body) return;
     let live = true;
     setScanning(true);
-    Promise.all(quotes.map((q) => api.analysis({ ...body, symbol: q.symbol, interval: SCAN_INTERVAL, bars: BARS[SCAN_INTERVAL], htf: "auto" })
+    Promise.all(quotes.map((q) => api.analysis({ ...body, symbol: q.symbol, interval: SCAN_INTERVAL, bars: SCAN_BARS, htf: "auto" })
       .then((d) => scan(q, d)).catch(() => null)))
       .then((rows) => { if (live) setScanner(rows.filter((r): r is ScanRow => r !== null)); })
       .finally(() => live && setScanning(false));
@@ -172,7 +175,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     if (!symbol || !body) { setScanner(stored); return; }
     let live = true;
     setScanner(stored);
-    api.analysis({ ...body, symbol, interval: SCAN_INTERVAL, bars: BARS[SCAN_INTERVAL], htf: "auto" })
+    api.analysis({ ...body, symbol, interval: SCAN_INTERVAL, bars: SCAN_BARS, htf: "auto" })
       .then((d) => { if (live) setScanner(stored.map((r) => (r.symbol === symbol ? withDetail(r, d) : r))); })
       .catch(() => {});
     return () => { live = false; };
@@ -185,7 +188,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!symbol || !body || inScan) { setExtra(null); return; }
     let live = true;
-    api.analysis({ ...body, symbol, interval: SCAN_INTERVAL, bars: BARS[SCAN_INTERVAL], htf: "auto" })
+    api.analysis({ ...body, symbol, interval: SCAN_INTERVAL, bars: SCAN_BARS, htf: "auto" })
       .then((d) => {
         if (!live || !d.candles.length) return;
         const last = d.candles[d.candles.length - 1], prev = d.candles[d.candles.length - 2];
