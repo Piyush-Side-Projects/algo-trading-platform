@@ -327,9 +327,15 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
         ) : order ? (
           <>
             <p className="mt-2 text-[18px] leading-tight font-semibold text-fg">
-              Buy {z ? <><span className="num">{z.shares.toLocaleString("en-IN")}</span> {z.shares === 1 ? "share" : "shares"} </> : ""}at <span className="num">{fmt(p.buy!)}</span>
+              Buy {z ? <><span className="num">₹{Math.round(z.capital).toLocaleString("en-IN")}</span> worth</> : <>at <span className="num">{fmt(p.buy!)}</span></>}
             </p>
-            {!z && call.account === "login" && <p className="mt-1 text-[13px] leading-snug text-fg">Log in to Kite to see how many shares.</p>}
+            {z && (
+              <p className="mt-1 text-[14px] leading-snug font-medium text-fg">
+                <span className="num">{z.shares.toLocaleString("en-IN")}</span> {z.shares === 1 ? "share" : "shares"} at <span className="num">{fmt(p.buy!)}</span>
+              </p>
+            )}
+            {z && <p className="mt-1 text-[12px] leading-snug text-fg-2">You have <span className="num">{rs(z.cash)}</span> free on Kite.</p>}
+            {!z && call.account === "login" && <p className="mt-1 text-[13px] leading-snug text-fg">Log in to Kite to see how much to buy.</p>}
             <p className="mt-1 text-[13px] leading-snug text-fg-2">{p.action === "limit" ? "Place it as a limit order. " : ""}{p.say}</p>
           </>
         ) : <p className="mt-1.5 text-[13px] leading-snug text-fg">{p.say}</p>}
@@ -363,7 +369,7 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
 
       {order && z && z.shares > 0 && !stopRule && (
         <dl className="flex flex-col gap-1.5 border-t border-hairline pt-3 text-[12px]" aria-label="Money">
-          <Row k="Money needed" v={rs(z.capital)} note={`${((z.capital * 100) / z.equity).toFixed(0)}% of account`} />
+          <Row k="Money needed" v={`₹${Math.round(z.capital).toLocaleString("en-IN")}`} note={`${((z.capital * 100) / z.equity).toFixed(0)}% of account`} />
           <Row k="Risk (loss at stop)" v={rs(z.loss)} note={`1R, ${((z.loss * 100) / z.equity).toFixed(2)}% of account`} tone="text-bear" />
           {t1 != null && <Row k="Profit at T1" v={rs(z.shares * (t1 - ref!))} note={`+${((t1 - ref!) / (ref! - stop!)).toFixed(1)}R`} tone="text-bull" />}
           {fin != null && <Row k={t1 != null ? "Profit at final" : "Profit at target"} v={rs(z.shares * (fin - ref!))} note={`+${((fin - ref!) / (ref! - stop!)).toFixed(1)}R`} tone="text-bull" />}
