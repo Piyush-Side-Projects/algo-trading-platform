@@ -252,7 +252,7 @@ export default function TradePanel() {
         ) : (
           <a href={KITE_URL} target="_blank" rel="noreferrer"
             className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-sm bg-cta-fill text-[12px] font-medium text-[var(--on-accent)] transition-opacity hover:opacity-90">
-            {call.plan.action === "limit" ? `Place limit buy for ${n} on Kite` : `Buy ${n} on Kite`} <ExternalLink size={12} strokeWidth={1.5} />
+            {call.plan.action === "limit" ? `Place limit buy for ${n} ${n === 1 ? "share" : "shares"} on Kite` : `Buy ${n} ${n === 1 ? "share" : "shares"} on Kite`} <ExternalLink size={12} strokeWidth={1.5} />
           </a>
         )}
       </div>
@@ -289,7 +289,9 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
   const [showMoney] = useShowMoney();
   const rs = (v: number) => { const t = Math.round(v).toLocaleString("en-IN"); return `₹${showMoney ? t : mask(t)}`; };
   const { plan: p, sizing: z } = call;
-  const tag = ACTION_TAG[p.action];
+  // A ready setup the gate refuses (loss limit, already held, no cash): say don't buy, not a share count.
+  const stopRule = (p.action === "buy" || p.action === "limit") ? call.rules.find((r) => r.ok === false && r.key !== "setup" && r.key !== "account") : undefined;
+  const tag = ACTION_TAG[stopRule ? "none" : p.action];
   const s = row?.setup ?? null;
   // Model steps, then the volume profile reads (soft: they never block the buy).
   const why = s ? [...reasons(s), ...(row?.bookDetail?.notes ?? []).map((n) => ({ key: `vp-${n.key}`, ok: n.tone === "good" ? true : n.tone === "bad" ? false : null, text: n.text }))] : [];
@@ -317,10 +319,20 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
             <span className={cn("inline-flex h-5 items-center rounded-sm border px-1.5 font-medium", tag.tone)}>{tag.label}</span>
           </span>
         </div>
-        <p className="mt-1.5 text-[13px] leading-snug text-fg">
-          {order && z && z.shares > 0 ? <>{p.action === "limit" ? "Place a limit buy for" : "Buy"} <b className="num font-semibold">{z.shares}</b> shares at <span className="num">{fmt(p.buy!)}</span>. <span className="text-fg-2">{p.say}</span></>
-            : order && !z ? <>{p.action === "limit" ? "Place a limit buy" : "Buy"} at <span className="num">{fmt(p.buy!)}</span>. <span className="text-fg-2">{p.say}</span></> : p.say}
-        </p>
+        {stopRule ? (
+          <>
+            <p className="mt-2 text-[18px] leading-tight font-semibold text-fg">Don't buy now</p>
+            <p className="mt-1 text-[13px] leading-snug text-fg-2">{stopRule.detail || sentence(stopRule.blocked)}</p>
+          </>
+        ) : order ? (
+          <>
+            <p className="mt-2 text-[18px] leading-tight font-semibold text-fg">
+              Buy {z ? <><span className="num">{z.shares.toLocaleString("en-IN")}</span> {z.shares === 1 ? "share" : "shares"} </> : ""}at <span className="num">{fmt(p.buy!)}</span>
+            </p>
+            {!z && call.account === "login" && <p className="mt-1 text-[13px] leading-snug text-fg">Log in to Kite to see how many shares.</p>}
+            <p className="mt-1 text-[13px] leading-snug text-fg-2">{p.action === "limit" ? "Place it as a limit order. " : ""}{p.say}</p>
+          </>
+        ) : <p className="mt-1.5 text-[13px] leading-snug text-fg">{p.say}</p>}
       </div>
 
       {row?.phaseDetail?.current && <PhaseBlock ph={row.phaseDetail} />}
@@ -345,11 +357,11 @@ function EntryCall({ call, row, symbol }: { call: ReturnType<typeof useCall>; ro
           {fin != null && <Row k={t1 != null ? "Risk : Reward, final" : "Risk : Reward"} v={rrText(fin)} strong />}
           {fin != null && fin > ref! && <Row k="Break-even win rate" v={be(fin)} note={t1 != null && t1 > ref! ? `T1 ${be(t1)}` : undefined} />}
           {!order && fin != null && ltp > stop! && ltp > ref! && <Row k="Risk : Reward, buying today" v={`1 : ${((fin - ltp) / (ltp - stop!)).toFixed(1)}`} />}
-          {order && <Row k="Shares" v={z ? String(z.shares) : ACCOUNT[call.account].short} strong={!!z} />}
+          {order && <Row k="Shares" v={stopRule ? "0" : z ? z.shares.toLocaleString("en-IN") : ACCOUNT[call.account].short} strong={!!z} />}
         </dl>
       )}
 
-      {order && z && z.shares > 0 && (
+      {order && z && z.shares > 0 && !stopRule && (
         <dl className="flex flex-col gap-1.5 border-t border-hairline pt-3 text-[12px]" aria-label="Money">
           <Row k="Money needed" v={rs(z.capital)} note={`${((z.capital * 100) / z.equity).toFixed(0)}% of account`} />
           <Row k="Risk (loss at stop)" v={rs(z.loss)} note={`1R, ${((z.loss * 100) / z.equity).toFixed(2)}% of account`} tone="text-bear" />

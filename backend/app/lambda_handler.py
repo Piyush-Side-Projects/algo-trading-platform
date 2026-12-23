@@ -31,12 +31,30 @@ def evening(event, context):
     # stop starting downloads RESERVE_S before the Lambda limit, so the scan is still saved ("partial": true)
     left = context.get_remaining_time_in_millis() / 1000 if context else None
     deadline = time.monotonic() + max(left - RESERVE_S, 30) if left else None
-    result = EveningJob(store, get_candle_store(), deadline=deadline).run(
+    result = EveningJob(store, get_candle_store(), deadline=deadline, sizer=_sizer()).run(
         refresh_universe=bool((event or {}).get("refresh_universe")))
     result["kite_alerts"] = _sync_kite_alerts(store)
     result["delivered"] = _deliver(store)
     logging.info("evening scan: %s", result)
     return result
+
+
+def _sizer():
+    """Share counts for the buy alerts, from the real Kite balance; read once, when the first buy call needs it."""
+    from functools import lru_cache
+
+    from app.api.deps import account, fresh_gate
+    from app.calls.sizing import read_balance, size_buy
+
+    @lru_cache
+    def state():
+        return fresh_gate(), read_balance(account())
+
+    def size(symbol: str, price: float, stop: float):
+        gate, balance = state()
+        return size_buy(gate, symbol, price, stop, balance)
+
+    return size
 
 
 def _deliver(store) -> dict:
