@@ -51,6 +51,29 @@ def load_indices(store: Store, today: date, fetch: Callable[[str], list[dict]], 
     return out
 
 
+def _pass(stocks: dict[str, dict], members: dict[str, str], candles: CandleStore, since: date, new_bars: bool,
+          stop: Callable[[], bool], notes: dict[str, str]) -> bool:
+    """Work out every missing day from `since` on, for every stock. False when time ran out."""
+    for isin, sym in members.items():
+        if stop():
+            return False
+        e = stocks.get(isin)
+        if not new_bars and (e is None or {d for d in e["days"] if d >= since.isoformat()} <= set(e["done"])):
+            continue
+        daily = candles.load(isin, "1d")
+        if not daily:
+            continue
+        try:
+            stocks[isin] = e = signals.refresh_bars(e if e and e["symbol"] == sym else signals.blank(sym), daily)
+            if not signals.fill(e, daily, since, stop):
+                return False
+        except Exception:  # one bad series must not stop the others; it is left out of tests
+            log.exception("backtest signals failed for %s", sym)
+            notes[sym] = "could not be read"
+            stocks.pop(isin, None)
+    return True
+
+
 def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | None = None, deadline: float | None = None,
         fetch: Callable[[str], list[dict]] = nse_eod.fetch_index_list) -> dict:
     """deadline: time.monotonic() value at which the function would be cut off."""
@@ -71,35 +94,19 @@ def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | 
     stop = (lambda: time.monotonic() > deadline - SAVE_RESERVE_S) if deadline else (lambda: False)
 
     stocks: dict[str, dict] = bundle["stocks"]
-    bars = {}
-    for isin, sym in members.items():
-        if stop():
-            break
-        if daily := candles.load(isin, "1d"):
-            bars[isin] = daily
-            e = stocks.get(isin)
-            stocks[isin] = signals.refresh_bars(e if e and e["symbol"] == sym else signals.blank(sym), daily)
-    complete = len(bars) > 0 and not stop()
-    first = complete
+    first = complete = False
+    # One stock's candles at a time: holding all of them would not fit in the Lambda's memory.
     for days_back in (FIRST_PASS_DAYS, signals.KEEP_DAYS):
-        since = today - timedelta(days=days_back)
-        for isin, daily in bars.items():
-            if not complete:
-                break
-            try:
-                complete = signals.fill(stocks[isin], daily, since, stop)
-            except Exception:  # one bad series must not stop the others; it is left out of tests
-                log.exception("backtest signals failed for %s", members[isin])
-                notes[members[isin]] = "could not be read"
-                stocks.pop(isin, None)
-        bars = {i: d for i, d in bars.items() if i in stocks}
+        complete = _pass(stocks, members, candles, today - timedelta(days=days_back), days_back == FIRST_PASS_DAYS, stop, notes)
         if days_back == FIRST_PASS_DAYS:
             first = complete
+        if not complete:
+            break
     year = (today - timedelta(days=FIRST_PASS_DAYS)).isoformat()
     ready_n = sum(1 for e in stocks.values() if e["done"] and set(d for d in e["days"] if d >= year) <= set(e["done"]))
     bundle.update(indices={k: [m["isin"] for m in v] for k, v in indices.items()}, as_of=today.isoformat(), stocks_ready=ready_n,
                   stocks_total=len(members), nifty={signals.ist_day(c).isoformat(): c.close for c in candles.load(NIFTY, "1d")})
-    if name == "building" and first:
+    if name == "building" and first and stocks:
         bundles.save("ready", bundle)
         bundles.save("building", {"version": "", "stocks": {}})
     else:
