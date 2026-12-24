@@ -42,7 +42,7 @@ SAVE_RESERVE_S = 45
 SAME_PRICE, GIVE_UP = 0.01, 3  # LongHistory: a difference that means a split; failures after which a share stops asking
 PARTS = 20
 MERGE_RESERVE_S = 60  # kept free after the shares for putting them together
-MIN_LAB_S = 400  # trying the combinations is left to the next run with less time than this
+MIN_LAB_S = 600  # trying the combinations is left to the next run with less time than this
 MIN_PART_S = 180  # a share is not started with less time than this left
 
 
@@ -207,6 +207,7 @@ def _headline(bundles: BundleStore) -> dict:
             out[f"{universe} {months}m"] |= {
                 "ideas " + row + " win needs fullrisk": text(x["ideas"], row + " win_rate_pct needed_win_pct full_risk_pct"),
                 "bottoms key cases above held needs half1 half2 timed cases late left": text(x["bottoms"], "key cases above_pct held_pct needs_pct first_half_pct second_half_pct timed_pct timed_cases late_pct left_pct"),
+                "early key calls trades late caught win needs return drawdown": text(x["early"], "key calls trades late_pct rallies_bought win_rate_pct needed_win_pct return_pct max_drawdown_pct"),
                 "luck": [f"{r['key']} {r['return_pct']} order {list(r['order'].values())} missed {list(r['missed'].values())}" for r in x["luck"]],
                 "losses key losers wasup roselater fell stop lost": text(x["losses"], "key losers was_up_pct rose_later_pct fell_pct stop_pct lost_pct"),
                 "money (amounts, then extra)": text(x["money"], "key returns base_profit base_year_pct base_drawdown_pct times in_pct extra_profit extra_year_pct drawdown_pct")}
