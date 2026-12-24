@@ -46,6 +46,7 @@ SAME_PRICE, GIVE_UP = 0.01, 3  # LongHistory: a difference that means a split; f
 PARTS = 20
 MERGE_RESERVE_S = 60  # kept free after the shares for putting them together
 INDEX_SESSIONS = 520  # two years and the close before them
+LAB_RUNS = 6  # at the same time; the account allows 10 functions at once
 MIN_LAB_S = 600  # trying the combinations is left to the next run with less time than this
 MIN_PART_S = 180  # a share is not started with less time than this left
 
@@ -162,11 +163,12 @@ def run_part(event: dict, candles: CandleStore, bundles: BundleStore, deadline: 
 
 
 def run_lab(event: dict, bundles: BundleStore) -> dict:
-    """The combinations and signs of one index (backtest/lab.py), for every period. event: lab = the index."""
-    ready, out = bundles.load("ready", fresh=True), {}
-    for months in lab.PERIODS:
+    """The combinations and signs of one index (backtest/lab.py), for every period. event: lab = the index, part = one of
+    lab.EXTRAS instead."""
+    ready, out, part = bundles.load("ready", fresh=True), {}, event.get("part")
+    for months in lab.EXTRAS[part][0] if part else lab.PERIODS:
         try:
-            out[f"{event['lab']}:{months}"] = lab.build(ready, months, event["lab"]).model_dump()
+            out[f"{event['lab']}:{months}"] = lab.extra(ready, months, event["lab"], part) if part else lab.build(ready, months, event["lab"]).model_dump()
         except ValueError as e:  # nothing stored for this index or period yet
             log.warning("no combinations for %s, %s months: %s", event["lab"], months, e)
     return out
@@ -184,10 +186,25 @@ def _lab(stocks: dict, indices: dict, nifty: dict, bundles: BundleStore, invoke:
         return None
     call = invoke or (lambda event: run_lab(event, bundles))
     results: dict = {}
+
+    def one(event: dict) -> dict:
+        try:
+            return call(event)
+        except Exception as e:
+            if "part" not in event:
+                raise
+            log.exception("%s failed", event)  # everything else is still worth keeping
+            notes[f"{event['part']} {event['lab']}"] = str(e)[:200]
+            return {}
+
+    widest = sorted(indices, key=lambda k: -len(indices[k]))  # the longest ones first
+    events = [{"lab": k} | ({"part": part} if part else {}) for k in widest for part in (None, *lab.EXTRAS)]
     try:
-        with ThreadPoolExecutor(len(indices) if invoke else 1) as pool:
-            for r in pool.map(lambda k: call({"lab": k}), indices):
-                results.update(r)
+        with ThreadPoolExecutor(LAB_RUNS if invoke else 1) as pool:
+            for r in sorted(pool.map(one, events), key=lambda r: len(next(iter(r.values()), {})), reverse=True):  # the parts go into the main results
+                for name, x in r.items():
+                    if name in results or "tried" in x:  # a part alone, without its main result, isn't kept
+                        results.setdefault(name, {}).update(x)
     except Exception as e:  # the replay itself is saved; the next run tries again
         log.exception("combinations failed")
         notes["combinations"] = str(e)[:200]
@@ -272,6 +289,13 @@ def _headline(bundles: BundleStore) -> dict:
         return out
     out["key return half1 half2 fall trades xirr"] = {name: text(x["compared"], "key return_pct first_half_pct second_half_pct max_drawdown_pct trades xirr_pct") for name, x in results.items()}
     out["why: label, 1st half, 2nd half"] = {name: text(x["why"], "label first second") for name, x in results.items() if name.endswith(":24") or name == "nifty500:12"}
+    filters = "label skipped losers winners r luck_pct best trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct"
+    for name, x in results.items():
+        if (l := x["avoided"]) and l["live"]:
+            out[f"losses {name}: label skipped losers winners r luck best10 trades return half1 half2 fall random"] = [f"{l['calls']} calls, won {l['won_pct']}%, average {l['average_r']} R",
+                                                                                                                  *text([l["live"], *l["learned"], *l["usual"]], filters)]
+            if name == "nifty500:24":
+                out["indicators: key winners losers r won, by half"] = text(l["splits"], "key winners losers r won")
     out["levers: key trades return half1 half2 fall random"] = {name: text(x["levers"], "key trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct") for name, x in results.items() if x["levers"]}
     out["live setup owned on a price jump"] = {name: x["jumped"] for name, x in results.items() if x["jumped"]}
     out["gauged: key trades return half1 half2 fall random"] = {name: text(x["gauged"], "key trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct") for name, x in results.items() if x["gauged"]}
