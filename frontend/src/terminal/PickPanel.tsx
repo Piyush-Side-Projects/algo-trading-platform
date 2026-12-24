@@ -1,7 +1,7 @@
 // The call of the live setup for a stock that isn't held, in the order every call panel has (PanelParts.tsx): name and price, what to
 // do, buy zone to risk and reward, timing, phase, why this stock; below them the checklist and how the trade ends. The app answers the checks from results and filings; one it could not answer is shown as open, and he can tick it after reading
 // the filing. Texts and rules come from backend app/picks.
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { CircleDashed, ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api, type PickCheck } from "../api";
@@ -97,6 +97,11 @@ function CompanyChecks({ row }: { row: ScanRow }) {
       <ul>
         {row.company.map((c) => (
           <CheckLine key={c.key} c={c}>
+            {c.sites && (
+              <span className="mt-1 grid w-fit grid-cols-[auto_auto] gap-x-4 gap-y-0.5 text-fg-2">
+                {c.sites.map((s) => <Fragment key={s.site}><span>{s.site}</span><span className={s.state === "blocked" ? "text-bear" : "text-warn"}>{s.state === "blocked" ? "Blocked" : "Failed"}</span></Fragment>)}
+              </span>
+            )}
             {c.ok === null ? (
               <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <button type="button" disabled={busy === c.key} onClick={() => tick(c.key, true)} className={PLAIN}>I checked it, it&apos;s fine</button>

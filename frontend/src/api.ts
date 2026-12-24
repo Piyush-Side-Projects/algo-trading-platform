@@ -66,7 +66,7 @@ export const api = {
 };
 
 // The evening job's scan (AWS): every stock that passes the numbers on its list, and "own" = held, or on the older Multibagger list.
-export interface PickCheck { key: string; ok: boolean | null; text: string; link?: string | null; look?: string; by?: "you" } // ok null = open: not answered yet, never a pass
+export interface PickCheck { key: string; ok: boolean | null; text: string; link?: string | null; look?: string; by?: "you"; sites?: { site: string; state: "blocked" | "failed" }[] } // ok null = open: not answered yet, never a pass; sites = where the app looked and got nothing
 // How the companies of its theme do (backend app/picks/themes.py): context, never a condition. six = the middle price change in 6 months.
 export interface ThemeTrend { companies: number; growing: number; six: number | null; pe: number }
 export interface StoredScanRow {

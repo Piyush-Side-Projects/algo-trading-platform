@@ -132,6 +132,7 @@ def _growth_prices(store) -> dict | str:
 def filings(event, context):
     from app.cloud.store import get_store
     from app.growth import filings, reports
+    from app.picks import pledges
 
     store = get_store()
     result = {"collected": filings.collect(store), **filings.read(store)}
@@ -140,6 +141,11 @@ def filings(event, context):
     except Exception as e:  # what the filings said still goes out
         logging.exception("yearly reports failed")
         result["reports"] = f"failed: {e}"
+    try:
+        result["pledges"] = pledges.refresh(store, seconds_left=(lambda: context.get_remaining_time_in_millis() / 1000) if context else None)
+    except Exception as e:
+        logging.exception("pledges failed")
+        result["pledges"] = f"failed: {e}"
     if result["changed"]:
         result["delivered"] = _deliver(store)
     logging.info("filings: %s", result)

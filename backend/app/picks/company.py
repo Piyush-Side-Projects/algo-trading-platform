@@ -3,8 +3,8 @@ files companies send to NSE (growth/filings.py, growth/reports.py), one from the
 
 An answer is True, False or None. None means not known yet: it is shown as open and stops a buy, it never counts as passed. An open
 check can be ticked by hand after reading the filing; one that failed can't. NSE lists no older files, so for most stocks the pledge
-check is answered by the first shareholding filing after January 2027 and, where growth/reports.py has no report, the auditor check by
-the yearly accounts in May.
+check comes from public stock pages (pledges.py) until the first shareholding filing after January 2027 and, where growth/reports.py has
+no report, the auditor check from the yearly accounts in May.
 
 Store:  PICKFIG <SYMBOL>  the results      PICK <SYMBOL>  his ticks      PICKSTATE ACCOUNT  when the setup started, and the account's peak"""
 from __future__ import annotations
@@ -17,6 +17,7 @@ from app.cloud.store import Store, now_iso, strip_keys
 from app.data import upstox
 from app.growth import book
 from app.growth.figures import CASH_YEAR, LENDER, OTHER_INCOME, Company, Get
+from app.picks.pledges import FETCHED
 
 log = logging.getLogger(__name__)
 FIGURES, HAND, STATE = "PICKFIG", "PICK", "PICKSTATE"
@@ -114,7 +115,7 @@ class Answers:
     """Everything stored about the companies, read once for a whole list."""
 
     def __init__(self, store: Store) -> None:
-        self.figures, self.filed, self.hand = (book.by_symbol(store, pk) for pk in (FIGURES, book.FILED, HAND))
+        self.figures, self.filed, self.hand, self.fetched = (book.by_symbol(store, pk) for pk in (FIGURES, book.FILED, HAND, FETCHED))
         self.news = book.news(store)
         self.pledged = store.get(STATE, "PLEDGED") or {}
 
@@ -122,15 +123,22 @@ class Answers:
         ticked = (self.hand.get(symbol) or {}).get("ticks") or {}
         results = (self.figures.get(symbol) or {}).get("checks") or {}
         filed = {**SEED.get(symbol, {}), **{k: v for k, v in ((self.filed.get(symbol) or {}).get("checks") or {}).items() if k in ("auditor", "pledge")}}
+        site = self.fetched.get(symbol) or {}
+        if "as_of" in site and site["as_of"] > (filed.get("pledge") or {}).get("as_of", ""):  # a filing of the same quarter wins
+            filed["pledge"] = site
         out = []
         for key in OPEN:
             c = (results if key in FROM_RESULTS else filed).get(key) or {}
             ok = c.get("ok")
             row = {"key": key, "ok": ok, "text": c.get("text") or OPEN[key], "link": c.get("link"), "look": LOOK[key]}
+            if key == "pledge" and ok is None and site.get("tried"):
+                row.update(text="The promoter pledge couldn't be fetched. The app tries again twice a day", sites=site["tried"])
             if key == "pledge" and symbol in (self.pledged.get("symbols") or []):
                 row.update(ok=False, text=f"NSE listed it for a very high pledge on {_day(self.pledged['as_of'])}", link=None)
+                row.pop("sites", None)
             elif ok is None and key in ticked:
                 row.update(ok=True, by="you", text=f"{SEEN[key]}. You checked it on {_day(ticked[key])}")
+                row.pop("sites", None)
             out.append(row)
         waiting = book.to_review(self.news.get(symbol, []))
         out.append({"key": "news", "ok": not waiting, "text": f"Read this filing first: {waiting[0]['title']}" if waiting else "No bad news waiting to be read"})
