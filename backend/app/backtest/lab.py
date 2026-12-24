@@ -34,7 +34,7 @@ MOST_DIPS, REBOUND = 6, 1.20
 MIN_DAYS = 200  # evenings in each half a set of signs needs to be judged
 ROWS, GROUPS = 12, 8
 TRIES, MISSED, LUCK_ROWS = 50, 0.2, 3
-WATCHED = "wide.avg50.breadth"  # the setup being considered: always in the luck check
+WATCHED = ("wide.avg50.breadth", "lead.avg50.nifty50", "mom.rank.all")  # the setups being considered: always in the luck check
 
 
 class SignRow(BaseModel):
@@ -130,7 +130,7 @@ def _spread(returns: list[float]) -> Spread:
 
 def _luck(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: dict[str, int], rows: list[RuleRow]) -> None:
     best = [r for r in out.ideas if r.trades >= MIN_TRADES and r.return_pct > 0][:LUCK_ROWS]
-    for r in best + [r for r in rows if r.key == WATCHED and r not in best]:
+    for r in best + [r for r in rows if r.key in WATCHED and r not in best]:
         rule = BY_KEY[r.key]
         views = views_of(stocks, rule, days[0], market)
         rnd = random.Random(r.key)  # the same result on every run

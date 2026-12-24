@@ -543,10 +543,10 @@ def test_luck_check_replays_with_other_picks():
         stocks.append(e)
     p = FLAT.model_copy(update={"max_new_trades_day": 1})
     x = lab.Lab()
-    row = report.rule_row(BY_KEY[lab.WATCHED], stocks, days[50:], lab.AMOUNT, p, [], {d: strong.BIT["breadth"] for d in days})
+    row = report.rule_row(BY_KEY[lab.WATCHED[0]], stocks, days[50:], lab.AMOUNT, p, [], {d: strong.BIT["breadth"] for d in days})
     lab._luck(x, stocks, days[50:], p, {d: strong.BIT["breadth"] for d in days}, [row])
     luck = x.luck[0]
-    assert luck.key == lab.WATCHED and luck.return_pct == row.return_pct > 0
+    assert luck.key == lab.WATCHED[0] and luck.return_pct == row.return_pct > 0
     assert luck.order.won_pct < 30 and luck.order.low < 0 and luck.order.low <= luck.order.middle <= luck.order.high
     assert 50 < luck.missed.won_pct < 100  # the winner is among the missed calls about 1 time in 5
     again = lab.Lab()
