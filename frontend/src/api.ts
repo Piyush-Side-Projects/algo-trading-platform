@@ -1,5 +1,5 @@
 // Backend calls. Read-only towards Kite: nothing here places, modifies or cancels an order.
-import type { AnalysisParamSpecs, MarketPhase, AnalysisResult, Buys, Candle, CheckIn, GateRisk, GuardStatus, Health, Journal, KiteSnapshot, Multibagger,
+import type { AnalysisParamSpecs, MarketPhase, AnalysisResult, Buys, Candle, CheckIn, GateRisk, GuardStatus, Health, Journal, KiteSnapshot, MarketOverview, Multibagger,
   PositionCall, Quote, Report, Strategy, SyncResult, TestResult, TiltInfo } from "./types";
 
 // Reads are retried when the backend is busy or starting (Lambda cold starts and throttling answer 429 / 502-504, or
@@ -53,6 +53,7 @@ export const api = {
   buys: () => req<Buys>("/calls/buys"),
   strategy: () => req<Strategy>("/strategy"),
   journal: () => req<Journal>("/journal"),
+  market: () => req<MarketOverview>("/market"),
   report: () => req<Report>("/report"),
   backtest: (months: number, universe: string, amount: number, rules = "") => req<TestResult>(`/backtest?months=${months}&universe=${universe}&amount=${amount}&rules=${rules}`),
   multibagger: () => req<Multibagger>("/multibagger"),

@@ -6,6 +6,7 @@ from app.api.cloud_routes import router as cloud_router
 from app.api.desk_routes import router as desk_router
 from app.api.growth_routes import router as growth_router
 from app.api.kite_routes import router as kite_router
+from app.api.market_routes import router as market_router
 from app.api.notify_routes import router as notify_router
 from app.api.settings_routes import router as settings_router
 from app.api.routes import router
@@ -25,3 +26,4 @@ app.include_router(kite_router)
 app.include_router(notify_router)
 app.include_router(settings_router)
 app.include_router(backtest_router)
+app.include_router(market_router)

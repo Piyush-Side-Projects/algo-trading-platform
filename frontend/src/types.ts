@@ -437,3 +437,11 @@ export interface TestResult {
   curve: { date: string; value: number; drawdown: number; nifty: number | null }[]; months: { month: string; pnl: number; pct: number }[]; rows: TestTrade[];
   rules: string; rules_label: string; live: string; compare: TestRuleRow[]; indexes: TestRuleRow[]; lines: TestLine[];
 }
+
+// ---- Dashboard (backend app/market/overview.py): every list has one value per day of `days` ----
+export interface MarketIndex { key: string; label: string; group: "main" | "sector"; closes: (number | null)[] }
+export interface MarketOverview {
+  as_of: string | null; stocks: number; days: string[]; vix: (number | null)[]; indexes: MarketIndex[];
+  breadth: { above50: (number | null)[]; above200: (number | null)[]; up: number[]; down: number[]; highs: (number | null)[]; lows: (number | null)[] } | null;
+  state: { kind: "strong" | "choppy" | "weak"; nifty_above_50: boolean; above200: number } | null;
+}

@@ -2,7 +2,7 @@
 
 api      the FastAPI app behind the Lambda function URL (the Pages Function forwards /api/* here)
 evening  the 6:30 PM IST scan; invoke by hand with {"refresh_universe": true} to re-run the weekly filters now.
-         Afterwards, alerts for the open trades the sell rule wants sold at the next open.
+         Afterwards, alerts for the open trades the sell rule wants sold at the next open, then the Dashboard tab's numbers.
 morning  8:30 AM IST: the Kite login link alert
 market   every 5 minutes, 9:15-15:35 IST: new fills booked (saved in DynamoDB) with a check-in alert, holdings
          from before the app adopted, and alerts when a management call asks to change the stop-loss, book or exit
@@ -18,6 +18,7 @@ from mangum import Mangum
 from app.main import app
 
 logging.getLogger().setLevel(logging.INFO)
+OVERVIEW_RESERVE_S = 30
 api = Mangum(app, lifespan="off")
 
 
@@ -34,15 +35,32 @@ def evening(event, context):
     store = get_store()
     # stop starting downloads RESERVE_S before the Lambda limit, so the scan is still saved ("partial": true)
     left = context.get_remaining_time_in_millis() / 1000 if context else None
-    deadline = time.monotonic() + max(left - RESERVE_S, 30) if left else None
+    end = time.monotonic() + left if left else None
+    deadline = max(end - RESERVE_S, time.monotonic() + 30) if end else None
     result = EveningJob(store, get_candle_store(), deadline=deadline, bundles=get_bundle_store(), held=_held, orders=_orders).run(
         refresh_universe=bool((event or {}).get("refresh_universe")))
     result["multibagger"] = _growth_prices(store)
     result["sell_alerts"] = _sell_alerts(store)
     result["kite_alerts"] = _sync_kite_alerts(store)
     result["delivered"] = _deliver(store)
+    result["overview"] = _overview(store, end - OVERVIEW_RESERVE_S if end else None)
     logging.info("evening scan: %s", result)
     return result
+
+
+def _overview(store, deadline: float | None) -> dict | str:
+    """The Dashboard tab, last: the alerts are already out."""
+    from app.backtest.store import get_bundle_store
+    from app.cloud.candles import get_candle_store
+    from app.data import upstox
+    from app.market import overview
+
+    try:
+        isins = [c["isin"] for c in (store.universe() or {}).get("candidates", [])]
+        return overview.run(isins, get_candle_store(), get_bundle_store(), vix=lambda: upstox.fetch(overview.VIX_UPSTOX, "1d"), deadline=deadline)
+    except Exception as e:  # yesterday's stays on screen
+        logging.exception("market overview failed")
+        return f"failed: {e}"
 
 
 def _orders(rows: list[dict]) -> list:

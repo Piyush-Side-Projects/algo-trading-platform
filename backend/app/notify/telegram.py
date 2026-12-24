@@ -97,7 +97,7 @@ def send_alert(store: Store, a: dict, ui_origin: str, transport=None) -> bool:
     cid = chat_id(store)
     if not cid:
         return False
-    link = a.get("link") or ui_origin
+    link = a.get("link") or ui_origin.rstrip("/") + "/?alert=" + str(a.get("id", ""))
     label = "Log in to Kite" if a.get("kind") == "kite_login" else "Open the app"
     call("sendMessage", {"chat_id": cid, "text": format_alert(a), "parse_mode": "HTML", "disable_web_page_preview": True,
                          "reply_markup": {"inline_keyboard": [[{"text": label, "url": link}]]}}, transport=transport)
