@@ -379,7 +379,7 @@ export interface Report { metrics: ReportMetrics; curve: CurvePoint[]; sectors: 
 
 // ---- Strategy test (backend app/backtest/report.py) ----
 export interface TestCharges { brokerage: number; stt: number; exchange: number; sebi: number; gst: number; stamp: number; dp: number }
-export type ExitReason = "stop" | "breakeven" | "trail" | "target" | "choch" | "average" | "rank" | "cash" | "open";
+export type ExitReason = "stop" | "breakeven" | "trail" | "target" | "choch" | "average" | "rank" | "cash" | "weak" | "open";
 export interface TestTrade {
   symbol: string; opened: string; closed: string | null; entry: number; exit: number | null; shares: number; invested: number;
   gross: number; charges: number; net: number; result_r: number; days_held: number; reason: ExitReason;
@@ -403,11 +403,21 @@ export interface TestMoney {
   key: string; label: string; returns: number[]; base_profit: number; base_year_pct: number; base_drawdown_pct: number | null;
   times: number; in_pct: number; extra_profit: number; extra_year_pct: number | null; drawdown_pct: number | null;
 }
+export interface TestFall { pct: number; start: string; end: string; nifty_pct: number | null }
+export interface TestDipKind {
+  label: string; market_up: boolean; cases: number; back_pct: number | null; fell_pct: number | null; higher_pct: number | null; after_pct: number | null;
+  low_pct: number | null; first_half_pct: number | null; second_half_pct: number | null;
+}
+export interface TestExit {
+  key: string; buy: string; sell: string; trades: number; return_pct: number; first_half_pct: number; second_half_pct: number; fall: TestFall | null;
+  cost: number; sold: number; back_pct: number | null; fell_pct: number | null; stayed: number;
+}
 export interface TestLab {
   amount: number; rallies: number; up_pct: number | null; signs: TestSign[]; groups: TestSign[]; started: { label: string; count: number }[];
   tried: number; passed: number; combos: TestRuleRow[]; ideas: TestRuleRow[]; dips: TestDip[]; average_dips: number | null; today: TestRuleRow | null; widest: TestRuleRow | null; picked: TestRuleRow | null; luck: TestLuck[];
   bottoms: TestBottom[]; losses: TestLoss[]; money: TestMoney[]; amounts: number[]; extra: number; checks: TestRuleRow[]; early: TestRuleRow[];
   prints: TestSign[]; print_groups: TestSign[]; prints_up_pct: number | null;
+  stay_dips: TestDipKind[]; stay_exits: TestExit[]; swap_pct: number;
 }
 export interface TestRally { symbol: string; low_day: string; high_day: string; rise_pct: number; running: boolean; bought: string | null; late_pct: number | null; why: string }
 export interface TestRallies { rise_pct: number; fall_pct: number; total: number; bought: number; late_pct: number | null; missed: { label: string; count: number }[]; rows: TestRally[] }
@@ -415,7 +425,7 @@ export interface TestResult {
   status: "ok" | "preparing"; message: string; updating: string; stocks_ready: number; stocks_total: number;
   as_of: string | null; start: string | null; end: string | null; days: number; universe: string; stocks: number; amount: number; risk_pct: number;
   warnings: string[]; end_value: number; net_profit: number; return_pct: number; cagr_pct: number | null;
-  max_drawdown_pct: number | null; max_drawdown_rs: number; nifty_return_pct: number | null; gross_profit: number;
+  max_drawdown_pct: number | null; max_drawdown_rs: number; fall: TestFall | null; nifty_return_pct: number | null; gross_profit: number;
   charges: TestCharges; charges_total: number; trades: number; open_trades: number; wins: number; losses: number; win_rate_pct: number | null;
   avg_win: number | null; avg_loss: number | null; avg_win_r: number | null; avg_loss_r: number | null; best: number | null; worst: number | null;
   profit_factor: number | null; expectancy_r: number | null; losing_streak: number; avg_days_held: number | null; exposure_pct: number;

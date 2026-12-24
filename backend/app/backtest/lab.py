@@ -19,7 +19,7 @@ from statistics import quantiles
 
 from pydantic import BaseModel
 
-from app.backtest import footprints, rallies
+from app.backtest import footprints, rallies, stay
 from app.backtest.report import SLIPPAGE_PCT, Count, RuleRow, period, rule_row, views_of
 from app.backtest.rules import BUYS, BY_KEY, COMBOS, RANKED, RANKINGS
 from app.backtest.setups import ENTRIES, FALLEN, UNDER, dips
@@ -137,6 +137,9 @@ class Lab(BaseModel):
     prints: list[SignRow] = []  # signs of large buyers while the stock was still quiet: rallies_pct is of the evenings just before a rise
     print_groups: list[SignRow] = []  # two or three together, the best of the first half
     prints_up_pct: float | None = None  # the chance on any quiet evening
+    stay_dips: list[stay.DipKind] = []  # a rising stock falls under its average: what followed
+    stay_exits: list[stay.ExitRow] = []  # the same buys with different ways to sell
+    swap_pct: float = 0  # what selling and buying back costs
     dips: list[DipRow] = []
     average_dips: float | None = None  # the dip at which the falls that turned did so
     today: RuleRow | None = None
@@ -163,6 +166,8 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
     out = Lab()
     _signs(out, stocks, days, found)
     _prints(out, stocks, days, found)
+    out.stay_dips, out.swap_pct = stay.dips(stocks, days), stay.swap_pct()
+    out.stay_exits = stay.exits(stocks, days, AMOUNT, p, bundle["market"], bundle.get("nifty") or {})
     _dips(out, stocks, days)
     _bottoms(out, stocks, days, bundle["market"])
     rows = []

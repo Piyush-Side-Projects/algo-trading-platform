@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from app.backtest import rallies
 from app.backtest.charges import Charges
-from app.backtest.rules import BY_KEY, NEEDS, RANKINGS, RULES, RuleSet
+from app.backtest.rules import AGAINST, BY_KEY, NEEDS, RANKINGS, RULES, RuleSet
 from app.backtest.signals import view
 from app.backtest.simulate import Trade, risk_pct_of, simulate
 from app.backtest.strong import BIT, CASH, ENTRIES, SIGNS, ranking
@@ -125,6 +125,14 @@ class Rallies(BaseModel):
     rows: list[RallyRow] = []  # the biggest RALLY_ROWS
 
 
+class Fall(BaseModel):
+    """The largest fall from a peak, next to the Nifty 50 over the same days."""
+    pct: float
+    start: str
+    end: str
+    nifty_pct: float | None
+
+
 class TestResult(BaseModel):
     status: Literal["ok", "preparing"] = "ok"
     message: str = ""  # while preparing
@@ -146,6 +154,7 @@ class TestResult(BaseModel):
     cagr_pct: float | None = None
     max_drawdown_pct: float | None = None
     max_drawdown_rs: float = 0
+    fall: Fall | None = None
     nifty_return_pct: float | None = None
     gross_profit: float = 0
     charges: Charges = Charges()
@@ -181,6 +190,21 @@ class TestResult(BaseModel):
     rallies: Rallies | None = None
     common: list[TradeSign] = []
     lab: dict | None = None  # lab.py, from the job
+
+
+def largest_fall(amount: float, curve: list[tuple[str, float]], nifty: dict[str, float]) -> Fall | None:
+    if not curve:
+        return None
+    top_day, top = curve[0][0], amount
+    worst = (0.0, "", "")
+    for d, v in curve:
+        if v >= top:
+            top_day, top = d, v
+        worst = min(worst, ((v / top - 1) * 100, top_day, d))
+    pct, a, b = worst
+    if not pct:
+        return None
+    return Fall(pct=round(pct, 1), start=a, end=b, nifty_pct=round((nifty[b] / nifty[a] - 1) * 100, 1) if a in nifty and b in nifty else None)
 
 
 def months_back(d: date, n: int) -> date:
@@ -234,6 +258,8 @@ def period(bundle: dict, months: int, universe: str) -> tuple[list[dict], list[s
 
 def views_of(stocks: list[dict], rule: RuleSet, since: str, market: dict[str, int]) -> list[dict | None]:
     """Every stock with the calls of one rule set, without those on evenings its market filter doesn't allow."""
+    if rule.exit in AGAINST and any("against" not in s for s in stocks):  # saved by older code
+        return [None]
     if rule.calls_from in RANKINGS:
         out = ranking(stocks, market, rule.calls_from == "momw", CASH.get(rule.exit, 0)) if all("score" in s for s in stocks) else [None]
     else:
@@ -270,6 +296,7 @@ def run_test(bundle: dict, months: int, universe: str, amount: float, params: Ri
     out.return_pct = round((values[-1] / amount - 1) * 100, 2)
     out.cagr_pct = cagr_pct(amount, values[-1], out.days) if out.days >= MIN_CAGR_DAYS else None
     out.max_drawdown_pct = max_drawdown_pct([amount, *values])
+    out.fall = largest_fall(amount, r.curve, nifty)
     _curve(out, r.curve, nifty, all_days)
     out.rows = sorted((_row(t, r.marks.get(t.symbol) if t.closed is None else None, days[-1]) for t in r.trades), key=lambda x: (x.opened, x.symbol), reverse=True)
     _trade_stats(out)
