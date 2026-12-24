@@ -335,7 +335,8 @@ class EveningJob:
         for s, isin in short.items():
             if not bars[s]:
                 continue
-            series = self.candles.save(isin, "1d", bars[s])
+            have = {ist_date(c.ts) for c in self.candles.load(isin, "1d")}  # Upstox's stay: they are split-adjusted
+            series = self.candles.save(isin, "1d", [c for c in bars[s] if ist_date(c.ts) not in have])
             cut = _after_last_split(series)
             if cut is not series:
                 self.candles.save(isin, "1d", cut, replace=True)

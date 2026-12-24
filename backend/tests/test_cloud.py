@@ -584,6 +584,22 @@ def test_stock_outside_the_universe_is_remembered_and_loaded_from_nse():
     assert not any(c[0] == "INFY" and c[1] == "1d" for c in feeds.calls)  # NSE, not Upstox
 
 
+def test_a_day_read_from_both_sources_is_one_candle(monkeypatch):
+    from app.core.models import Candle
+    from app.data import nse_eod, upstox
+
+    day = lambda n, close, ts=None: Candle(ts=ts or nse_eod.day_start(date(2026, 12, n)), open=1, high=9, low=1, close=close, volume=5)
+    midnight = lambda n: datetime(2026, 12, n, tzinfo=upstox.IST)
+    store = MemoryCandleStore()
+    # a file saved before the fix: Upstox's midnight bars beside NSE's of the same days, and one day only NSE has
+    store.data[("INE1", "1d")] = [day(21, 4, midnight(21)), day(21, 8), day(22, 5, midnight(22)), day(22, 5), day(23, 6)]
+    assert [(c.ts, c.close) for c in store.load("INE1", "1d")] == [(nse_eod.day_start(date(2026, 12, n)), x) for n, x in ((21, 4), (22, 5), (23, 6))]
+    assert len(store.save("INE1", "1d", [day(23, 7)])) == len(store.data[("INE1", "1d")]) == 3 and store.load("INE1", "1d")[-1].close == 7
+    row = ["2026-12-23T00:00:00+05:30", 1, 9, 1, 6, 5, 0]
+    monkeypatch.setattr(upstox, "_get", lambda url, timeout: {"status": "success", "data": {"candles": [row]}})
+    assert upstox.fetch_today("k", "1d")[0].ts == nse_eod.day_start(date(2026, 12, 23)) == upstox.fetch_range("k", "1d", date(2026, 12, 1), date(2026, 12, 24))[0].ts
+
+
 def test_a_stock_without_stored_candles_is_read_from_upstox():
     from app.data import upstox
     from app.data.stored import StoredDataProvider

@@ -84,7 +84,6 @@ export default function MultibaggerPanel({ g, pos }: { g: GrowthRow; pos?: Posit
           <ChevronRight size={12} strokeWidth={1.5} className="transition-transform group-open:rotate-90" />When to sell it
         </summary>
         <ul className="mt-2 flex list-disc flex-col gap-1 pl-4 text-[12px] leading-snug text-fg">{m?.sell.map((s) => <li key={s}>{s}</li>)}</ul>
-        <p className="mt-2 text-[11px] leading-snug text-fg-3">These rules are judgement. They have not been tested on past prices.</p>
       </details>
 
       <div className="flex flex-col gap-2 border-t border-hairline pt-3">
