@@ -25,7 +25,7 @@ NEWS_TTL_DAYS = 400
 
 # What the figures can't show. All five have to be ticked before there is a buy alert.
 HAND_CHECKS = [
-    ("debt", "Debt is low, or rising only to pay for new capacity", "Balance sheet"),
+    ("debt", "Debt is under half of equity, and profit covers interest more than 4 times", "Balance sheet"),
     ("pledge", "Promoters have pledged no shares", "Shareholding"),
     ("bills", "Unpaid customer bills and unsold stock grow no faster than sales", "Balance sheet"),
     ("one_off", "No one-time gain in the last results", "Quarterly results"),

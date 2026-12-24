@@ -346,7 +346,7 @@ export interface PositionCall {
 }
 
 // ---- The Multibagger list (backend app/growth) ----
-export interface GrowthCheck { key: string; ok?: boolean | null; text: string } // ok missing or null: not known
+export interface GrowthCheck { key: string; ok?: boolean | null; text: string; trap?: boolean } // ok missing or null: not known
 export interface Filing { id: string; at: string; level: "serious" | "good" | "minor"; kind: string; title: string; text?: string; link?: string | null; reviewed?: boolean }
 export interface GrowthRow {
   symbol: string; name: string | null; stage: "found" | "watching" | "dropped"; note: string | null; by: "you" | "screen";

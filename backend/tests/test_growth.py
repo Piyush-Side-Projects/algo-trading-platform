@@ -73,10 +73,17 @@ def test_a_good_company_passes_every_check():
 @pytest.mark.parametrize("change, key", [
     (dict(cash=(20, 20, 15, 10)), "cash"), (dict(cash=(-5, 200, 100, 10)), "cash"), (dict(sales=(500, 450, 400, 350)), "sales"),
     (dict(profit=(60, 50, 40, 30)), "profit"), (dict(promoters=(52.0, 53, 54, 55)), "promoters"), (dict(quarters=((210, 200), (35, 25))), "quarter"),
-    (dict(other=60), "other_income"), (dict(sector="Private Banks"), "lender"), (dict(price=100.0), "size")])
+    (dict(sector="Private Banks"), "lender"), (dict(price=100.0), "size")])
 def test_one_trap_fails_the_company(change, key):
     f = read(**change)
     assert not f["passed"] and key in failed(f)
+
+
+def test_a_closer_look_warns_but_never_leaves_a_company_out():
+    for change, key in ((dict(other=60), "other_income"), (dict(cash=(60, 10, 10, 10)), "cash_years"), (dict(promoters=(52.0, 52.5, 53.2, 54)), "promoters_year")):
+        f = read(**change)
+        assert key in failed(f) and next(c for c in f["checks"] if c["key"] == key)["trap"]
+        assert f["passed"]
 
 
 def test_missing_figures_are_not_known_never_a_pass():
@@ -138,8 +145,8 @@ def test_stalled_needs_two_slow_quarters():
 # ---------- screen ----------
 
 def test_seasons():
-    assert season(date(2026, 12, 24)) == date(2026, 11, 16) and season(date(2026, 1, 5)) == date(2025, 11, 16)
-    assert next_season(date(2026, 12, 24)) == date(2027, 2, 16) and next_season(date(2026, 2, 16)) == date(2026, 6, 1)
+    assert season(date(2026, 12, 24)) == date(2026, 12, 19) and season(date(2026, 12, 26)) == date(2026, 12, 26)
+    assert next_season(date(2026, 12, 24)) == date(2026, 12, 26) and next_season(date(2026, 12, 26)) == date(2027, 1, 2)
 
 
 def bhav(symbols, price=500.0, turnover=9e7, series="EQ", day=date(2026, 12, 23)):
@@ -158,11 +165,23 @@ def test_screen_goes_on_where_it_stopped_and_finds_the_good_one():
     # kept apart: not followed and no prices loaded until he adds them
     assert book.get(store, "AAA")["stage"] == "found" and not book.get(store, "BAD") and "AAA" not in book.followed(store) and "AAA" not in store.extras()
     assert [a["kind"] for a in store.alerts()] == ["growth_screen"]
-    assert "skipped" in Screen(store, NOW, get=get, bhavcopy=lambda d: files).run()  # once a season
-    # next season AAA fails: its own find is dropped with the reason, one he approved stays
+    assert "skipped" in Screen(store, NOW, get=get, bhavcopy=lambda d: files).run()  # once a week
+    # a later week AAA fails: its own find is dropped with the reason, one he approved stays
     book.change(store, "ZZZ", stage="watching")
     Screen(store, datetime(2027, 2, 17, 12, tzinfo=IST), get=bad, bhavcopy=lambda d: files).run()
     assert book.get(store, "AAA")["stage"] == "dropped" and "cash" in book.get(store, "AAA")["note"] and book.get(store, "ZZZ")["stage"] == "watching"
+
+
+def test_what_was_dropped_comes_back_only_with_newer_results():
+    store, files = MemoryStore(), lambda d: bhav(["REV", "HIS", "AUTO"])
+    for s, by in (("REV", "review"), ("HIS", "you"), ("AUTO", "screen")):
+        book.add(store, s, by="screen", stage="dropped")
+        book.change(store, s, dropped_by=by)
+    stages = lambda: {s: book.get(store, s)["stage"] for s in ("REV", "HIS", "AUTO")}
+    out = Screen(store, NOW, get=upstox_of(), bhavcopy=files).run()
+    assert stages() == {"REV": "dropped", "HIS": "dropped", "AUTO": "found"} and out["new"] == 0 and not store.alerts()
+    f = {**read(), "quarter": "2026-12-01"}
+    assert Screen._back(book.get(store, "REV"), f) and not Screen._back(book.get(store, "HIS"), f)
 
 
 def test_screen_stops_when_upstox_refuses_and_keeps_its_place():
@@ -174,7 +193,8 @@ def test_screen_stops_when_upstox_refuses_and_keeps_its_place():
     assert "skipped" in Screen(store, NOW.replace(hour=18), get=refuse, bhavcopy=lambda d: {}).run()
 
 
-def test_new_results_are_read_when_they_show_up():
+@pytest.mark.parametrize("held", [False, True, None])
+def test_new_results_are_read_when_they_show_up(held):
     store = MemoryStore()
     store.save_instrument("INEBHARATSE", symbol="BHARATSE")
     files = lambda d: bhav(["BHARATSE"])
@@ -187,9 +207,31 @@ def test_new_results_are_read_when_they_show_up():
     get = upstox_of(quarters=((205, 200), (26, 25)))
     newer = lambda i, w, **p: {"income_statement": [{**r, "history": [{**h, "period": {"Sep 2026": "Dec 2026", "Sep 2025": "Dec 2025"}.get(h["period"], "TTM")} for h in r["history"]]}
                                                      for r in get(i, w, **p)["income_statement"]]} if p.get("time_period") == "quarterly" else get(i, w, **p)
-    assert Screen(store, later + timedelta(days=1), get=newer, bhavcopy=files).refresh() == ["BHARATSE"]
+    assert Screen(store, later + timedelta(days=1), get=newer, bhavcopy=files).refresh(held={True: ["BHARATSE"], False: [], None: None}[held]) == ["BHARATSE"]
     a = store.alerts()[0]
-    assert a["kind"] == "growth_results" and "no longer passes" in a["title"] and "Dec 2026" in a["body"]
+    assert a["kind"] == "growth_results" and ("no longer passes" if held is not False else "moved off your list") in a["title"]
+    row = book.get(store, "BHARATSE")
+    assert row["stage"] == ("watching" if held is not False else "dropped") and (held is not False or "sales +2%" in row["note"] and row["out_quarter"] == "2026-12-01")
+
+
+def test_only_weak_results_move_a_stock_out():
+    assert figures.weakened(read()) is None and figures.weakened(read(quarters=((224, 200), (28, 25)))) is None  # slower, not gone
+    assert "profit +4%" in figures.weakened(read(quarters=((260, 200), (26, 25))))
+    assert figures.weakened(read(price=100.0)) is None and figures.weakened(read(price=9000.0)) is None  # the price is no reason
+    assert "cash went out" in figures.weakened(read(cash=(-5, 200, 100, 10)))
+
+
+def test_the_year_ago_quarter_comes_from_what_was_read_before():
+    get, day = upstox_of(quarters=((260, 200), (35, 25))), date(2026, 12, 24)
+    four = lambda i, w, **p: {"income_statement": [{**r, "history": r["history"][:4]} for r in get(i, w, **p)["income_statement"]]} if p.get("time_period") == "quarterly" else get(i, w, **p)
+    f = figures.Company("INE1", 500.0, four, today=day, known={"2025-09-01": [200, 25]}).read()
+    assert round(f["quarter_sales"]) == 30 and round(f["quarter_profit"]) == 40 and "2025-09-01" in f["raw"]
+
+
+def test_the_last_quarter_of_a_year_is_judged_by_the_whole_year():
+    d = lambda y, m: date(y, m, 1)
+    q = [(d(2026, 6), 100), (d(2026, 9), 110), (d(2026, 12), 120), (d(2027, 3), 130)]
+    assert round(figures.since_year_end(q, [(d(2026, 3), 400), (d(2027, 3), 460)])) == 15
 
 
 # ---------- news ----------

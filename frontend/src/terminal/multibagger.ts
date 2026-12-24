@@ -32,7 +32,10 @@ export function sayOf(g: GrowthRow, need: Need, pos?: PositionCall): string {
     case "held": return pos?.detail ?? "";
     case "waiting": return g.price ? `Approved. Buy when it closes above ${price(g.price.beat)} on high volume.` : "Approved. Its prices load with the next evening scan.";
     case "check": return g.figures && !g.figures.passed ? "Its results miss a check. See which one below before you buy." : "Finish the open checks below. Buy alerts start when all five are ticked.";
-    case "found": return "The last search found it. It is not followed until you add it to the list.";
+    case "found": {
+      const traps = g.figures?.checks.filter((c) => c.trap && c.ok === false).length ?? 0;
+      return `It passes your screen${traps ? `, but misses ${traps} of the closer checks below` : ""}. It is not followed until you add it to the list.`;
+    }
     case "dropped": return g.note || "You dropped it.";
   }
 }

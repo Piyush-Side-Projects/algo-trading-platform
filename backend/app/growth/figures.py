@@ -1,5 +1,8 @@
-"""A company's results from Upstox, turned into checks. Upstox has no borrowings, unpaid bills, unsold stock or pledges, so those
-stay hand checks (book.HAND_CHECKS). A figure that is missing gives ok = None ("not known"), never a pass or a guess."""
+"""A company's results from Upstox, turned into checks. The ones a company must pass are Piyush's own screen on screener.in
+("Multibagger Screen", rules as of 24 Dec 2026; Screener's terms don't allow copying its pages to another server, so the rules run
+here on Upstox data). The others are a closer look (`trap`): shown, never a reason to leave a company out of the search.
+
+Upstox has no borrowings, interest, unpaid bills, unsold stock or pledges, so those stay hand checks (book.HAND_CHECKS). A figure that is missing gives ok = None ("not known"), never a pass or a guess."""
 from __future__ import annotations
 
 import re
@@ -10,13 +13,14 @@ from typing import Any
 Get = Callable[..., Any]  # get(isin, what, **params), as app.data.upstox.fundamentals
 
 SALES_GROWTH, QUARTER_SALES, QUARTER_PROFIT, ROCE = 20, 15, 20, 15  # %
-CASH = 0.7  # operating cash over 3 years against profit
-OTHER_INCOME = 0.2  # of profit before tax
-PROMOTERS, PROMOTER_FALL = 40, 1  # %, points
-MAX_PE, PE_TO_GROWTH = 40, 1.5
+CASH_YEAR = 0.5  # last year's operating cash against profit
+CASH = 0.7  # trap: the same over 3 years
+OTHER_INCOME = 0.2  # trap: of profit before tax
+PROMOTERS, PROMOTER_FALL = 40, 1  # %, points in a quarter (trap: in a year)
+MAX_PE, PE_TO_GROWTH = 40, 1.5  # the second is a trap
 YEAR_OLD, QUARTER_OLD = 460, 200  # days since the period named: older than this, newer results are out somewhere
 CAP_FROM, CAP_TO = 1_000, 20_000  # crore
-STALLED = 10  # % growth: two quarters in a row under it
+STALLED = 10  # % growth: two quarters in a row under it. One quarter under it moves a stock he doesn't hold off the list
 NEEDED = ("sales", "profit", "size", "cash", "quarter")  # these must be known to pass
 LENDER = re.compile(r"\bbanks?\b|nbfc|housing finance", re.I)
 
@@ -62,8 +66,10 @@ def year_ago(s: Series, when: date | None = None) -> float | None:
 
 def since_year_end(quarters: Series, years: Series) -> float | None:
     """% change since the last yearly results against the same months a year before, for when the quarter of a year ago is not given:
-    those months = last year less its later quarters."""
+    those months = last year less its later quarters. When the last quarter ended the year: that year against the one before."""
     last4 = quarters[-4:]
+    if last4 and len(years) > 1 and years[-1][0] == last4[-1][0] and 360 < (years[-1][0] - years[-2][0]).days < 370:
+        return (years[-1][1] / years[-2][1] - 1) * 100 if years[-2][1] > 0 else None
     if len(last4) < 4 or not years or not 300 < (last4[-1][0] - last4[0][0]).days + 91 < 400:
         return None
     end, total = years[-1]
@@ -79,18 +85,19 @@ def crore(x: float) -> str:
 class Company:
     """Reads one company. `strict` stops at the first check that fails, which saves most of the requests of a full screen."""
 
-    def __init__(self, isin: str, price: float, get: Get, strict: bool = False, today: date | None = None) -> None:
+    def __init__(self, isin: str, price: float, get: Get, strict: bool = False, today: date | None = None, known: dict | None = None) -> None:
         self.isin, self.price, self.get, self.strict = isin, price, get, strict
         self.today = today or date.today()
+        self.known = known or {}  # {"2025-12-01": [sales, profit]} read earlier: Upstox gives only the last 4 quarters
         self.checks: list[dict] = []
         self.out: dict[str, Any] = {}
 
-    def check(self, key: str, ok: bool | None, text: str) -> None:
-        self.checks.append({"key": key, "ok": ok, "text": text})
+    def check(self, key: str, ok: bool | None, text: str, trap: bool = False) -> None:
+        self.checks.append({"key": key, "ok": ok, "text": text, **({"trap": True} if trap else {})})
 
     @property
     def failed(self) -> bool:
-        return any(c["ok"] is False or c["ok"] is None and c["key"] in NEEDED for c in self.checks)
+        return any(c["ok"] is False or c["ok"] is None and c["key"] in NEEDED for c in self.checks if not c.get("trap"))
 
     def read(self) -> dict[str, Any]:
         for step in (self._growth, self._ratios, self._cash, self._promoters, self._quarter, self._business):
@@ -131,16 +138,17 @@ class Company:
                    "Company value is not known" if cap is None else f"Worth about {crore(cap)} ({CAP_FROM:,} to {CAP_TO:,} wanted)")
         share = other[-1][1] / before_tax[-1][1] if other and before_tax and before_tax[-1][1] > 0 else None
         self.check("other_income", None if share is None else share <= OTHER_INCOME,
-                   "Other income is not known" if share is None else f"Other income is {share:.0%} of last year's profit ({OTHER_INCOME:.0%} at most)")
+                   "Other income is not known" if share is None else f"Other income is {share:.0%} of last year's profit ({OTHER_INCOME:.0%} at most)", trap=True)
 
     def _ratios(self) -> None:
         rows = {str(r.get("name")): number(r.get("company_value")) for r in self.get(self.isin, "key-ratios") or []}
         roce, pe = rows.get("ROCE"), rows.get("P/E") or (self.price / self.eps if self.price and self.eps and self.eps > 0 else None)
         self.check("roce", None if roce is None else roce > ROCE, "Return on capital is not known" if roce is None
                    else f"Earns {roce:.0f}% on its capital ({ROCE}% needed)")
-        most = min(MAX_PE, PE_TO_GROWTH * self.gain) if self.gain else MAX_PE
         self.out["pe"] = pe
-        self.check("pe", None if pe is None else 0 < pe <= most, "P/E is not known" if pe is None else f"P/E {pe:.0f} ({most:.0f} at most for its growth)")
+        self.check("pe", None if pe is None else 0 < pe < MAX_PE, "P/E is not known" if pe is None else f"P/E {pe:.0f} (under {MAX_PE} wanted)")
+        if pe and self.gain and 0 < pe < MAX_PE:
+            self.check("pe_growth", pe <= PE_TO_GROWTH * self.gain, f"P/E {pe:.0f} against {self.gain:.0f}% profit growth a year ({PE_TO_GROWTH:g} times it at most)", trap=True)
 
     def _cash(self) -> None:
         data = self.get(self.isin, "cash-flow", type=self.kind, fs="true") or {}
@@ -149,16 +157,19 @@ class Company:
         if len(cash) < 3 or not self.profit or cash[-1][0] != self.profit[-1][0] or earned <= 0 or any(d not in profit for d, _ in cash):
             return self.check("cash", None, "Cash against profit is not known")
         share, last = sum(v for _, v in cash) / earned, cash[-1][1]
-        text = f"{share:.0%} of 3 years' profit came in as cash ({CASH:.0%} needed)"
-        self.check("cash", share >= CASH and last > 0, text if last > 0 else f"{text}, but last year more cash went out than came in")
+        of_year = last / self.profit[-1][1] if self.profit[-1][1] > 0 else None
+        self.check("cash", None if of_year is None else of_year > CASH_YEAR and share > 0, "Last year's cash against profit is not known" if of_year is None
+                   else "Last year more cash went out than came in" if last <= 0 else f"{of_year:.0%} of last year's profit came in as cash ({CASH_YEAR:.0%} needed)")
+        self.check("cash_years", share >= CASH, f"{share:.0%} of 3 years' profit came in as cash ({CASH:.0%} wanted)", trap=True)
 
     def _promoters(self) -> None:
         held = series([{**r, "category": str(r.get("category"))} for r in self.get(self.isin, "share-holdings") or []], "category", "promoters")
         if not held:
             return self.check("promoters", None, "Promoters' share is not known")
-        now, change = held[-1][1], held[-1][1] - held[0][1]
+        now, change, last = held[-1][1], held[-1][1] - held[0][1], held[-1][1] - held[-2][1] if len(held) > 1 else 0
         moved = "unchanged" if abs(change) < 0.05 else f"{'up' if change > 0 else 'down'} {abs(change):.1f} points"
-        self.check("promoters", now > PROMOTERS and change >= -PROMOTER_FALL, f"Promoters own {now:.0f}%, {moved} in {len(held)} quarters")
+        self.check("promoters", now > PROMOTERS and last > -PROMOTER_FALL, f"Promoters own {now:.0f}% ({PROMOTERS}% needed){f', down {-last:.1f} points in the last quarter' if last <= -PROMOTER_FALL else ''}")
+        self.check("promoters_year", change >= -PROMOTER_FALL, f"Promoters' share {moved} in {len(held)} quarters", trap=True)
 
     def _quarter(self) -> None:
         chosen = self.kind
@@ -170,9 +181,13 @@ class Company:
         else:
             sales, profit = [], []
         same, self.kind = self.kind == chosen, chosen
+        if same:
+            sales, profit = (sorted({**{date.fromisoformat(d): v[i] for d, v in self.known.items() if v[i] is not None}, **dict(s)}.items()) if s else s
+                             for i, s in enumerate((sales, profit)))
+            self.out["raw"] = {d.isoformat(): [v, dict(profit).get(d)] for d, v in sales[-8:]}
         up, gain, what = year_ago(sales), year_ago(profit), "on a year ago"
         if (up is None or gain is None) and same and sales:
-            up, gain, what = since_year_end(sales, self.sales), since_year_end(profit, self.profit), "since the last yearly results, on a year ago"
+            up, gain, what = since_year_end(sales, self.sales), since_year_end(profit, self.profit), "over the whole year" if self.sales and self.sales[-1][0] == sales[-1][0] else "since the last yearly results, on a year ago"
         self.out["quarters_given"] = len(sales)
         self.out.update(quarter=sales[-1][0].isoformat() if sales else None, quarter_sales=up, quarter_profit=gain,
                         quarters={d.isoformat(): [year_ago(sales, d), year_ago(profit, d)] for d, _ in sales[-4:]})
@@ -186,6 +201,15 @@ class Company:
         self.out["sector"] = sector
         if LENDER.search(sector):
             self.check("lender", False, "A bank or lender: these checks don't fit it")
+
+
+def weakened(f: dict) -> str | None:
+    """Why new results move a stock off the list: growth nearly gone, or it fails the checks on its return, cash or promoters. A price
+    that ran up (P/E, size) is never a reason, and neither is a figure that is not known."""
+    slow = [f"{name} {x:+.0f}%" for name, x in (("sales", f.get("quarter_sales")), ("profit", f.get("quarter_profit"))) if x is not None and x < STALLED]
+    if slow:
+        return f"Growth is nearly gone: {' and '.join(slow)} on a year ago"
+    return next((c["text"] for c in f["checks"] if c["ok"] is False and c["key"] in ("roce", "cash", "promoters")), None)
 
 
 def stalled(quarters: dict[str, list]) -> bool:

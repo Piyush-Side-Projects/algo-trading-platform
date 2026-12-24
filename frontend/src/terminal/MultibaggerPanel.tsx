@@ -75,7 +75,8 @@ export default function MultibaggerPanel({ g, pos }: { g: GrowthRow; pos?: Posit
       )}
 
       {g.stage === "watching" && g.checked && !pos && g.price && <Checks title={`Price on ${dayOf(g.price.day)}`} items={g.price.checks} />}
-      {g.figures ? <Checks title="Results" items={g.figures.checks} warn={g.figures.stalled ? "Growth was under 10% two quarters in a row." : undefined} />
+      {g.figures ? <><Checks title="Results: your screen" items={g.figures.checks.filter((c) => !c.trap)} warn={g.figures.stalled ? "Growth was under 10% two quarters in a row." : undefined} />
+        {g.figures.checks.some((c) => c.trap) && <Checks title="Results: a closer look" items={g.figures.checks.filter((c) => c.trap)} />}</>
         : g.stage !== "dropped" && <p className="text-[12px] text-fg-3">Its results have not been read yet.</p>}
 
       <details className="group">
