@@ -1,8 +1,9 @@
 // What the Call overlay draws: the same call the right panel shows, as price levels, on every chart timeframe.
-// Held stock: its open trade. A buy for the next open: its price and stop-loss. Radar: the price the next close has to beat.
+// Held stock: its open trade. A buy for the next open: its price, stop-loss and, for a notice, target. A listed stock: the price it has to be back over, and the top of its buy zone when it is above that.
 import type { ChartCall, ChartCallLine } from "../components/PriceChart";
-import type { PositionCall } from "../types";
+import type { BuyOrder, PositionCall } from "../types";
 import { price as px } from "./call";
+import { ZONE } from "./plan";
 import type { ScanRow } from "./scanner";
 
 const inR = (p: number, ref: number | null, stop: number | null) => (ref != null && stop != null && ref > stop ? `, ${((p - ref) / (ref - stop)).toFixed(1)}R` : "");
@@ -16,12 +17,20 @@ function fromPosition(p: PositionCall): ChartCall {
   return { kind: "position", lines };
 }
 
-export function chartCall(row: ScanRow | undefined, pos: PositionCall | undefined): ChartCall | null {
+const NEAR_HIGH = 0.9; // of the 1-year high: backend app/picks/rules.py
+
+export function chartCall(row: ScanRow | undefined, pos: PositionCall | undefined, order: BuyOrder | null): ChartCall | null {
   if (pos) return fromPosition(pos);
-  if (row?.buy) return { kind: "live", lines: [
-    { price: row.buy.price, tone: "buy", label: `Breakout close ${px(row.buy.price)}` },
-    { price: row.buy.stop, tone: "stop", label: `Stop ${px(row.buy.stop)}` },
+  if (order) return { kind: "live", lines: [
+    { price: order.price, tone: "buy", label: `Buy near ${px(order.price)}` },
+    { price: order.stop, tone: "stop", label: `Stop ${px(order.stop)}` },
+    ...(order.target ? [{ price: order.target, tone: "target" as const, main: true, label: `Target ${px(order.target)}` }] : []),
   ] };
-  if (row?.list === "radar" && row.beat != null) return { kind: "watch", lines: [{ price: row.beat, tone: "watch", label: `20-day high ${px(row.beat)}`, sub: "needs a close above" }] };
+  const p = row?.pick;
+  if (!p || row.list === "opportunity") return null;
+  const lines: ChartCallLine[] = [];
+  if (row.list === "radar" && row.price.find((c) => c.key === "high")?.ok === false) lines.push({ price: p.high * NEAR_HIGH, tone: "watch", label: `Near its high ${px(p.high * NEAR_HIGH)}`, sub: "needs a close above" });
+  if (p.average !== null && (p.over ?? 0) > ZONE) lines.push({ price: p.average * (1 + ZONE), tone: "watch", label: `Buy zone under ${px(p.average * (1 + ZONE))}` });
+  if (lines.length) return { kind: "watch", lines };
   return null;
 }

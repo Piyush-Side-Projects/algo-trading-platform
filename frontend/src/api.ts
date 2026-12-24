@@ -59,22 +59,27 @@ export const api = {
   changeMultibagger: (symbol: string, change: { stage?: string; hand?: string[] }) => req<Multibagger>(`/multibagger/${encodeURIComponent(symbol)}`, { method: "PUT", body: JSON.stringify(change) }),
   reviewedMultibagger: (symbol: string) => req<Multibagger>(`/multibagger/${encodeURIComponent(symbol)}/reviewed`, { method: "POST" }),
   scan: () => req<StoredScan>("/scan"),
+  tickCheck: (symbol: string, key: string, on: boolean) => req<StoredScan>(`/scan/${encodeURIComponent(symbol)}/check`, { method: "PUT", body: JSON.stringify({ key, on }) }),
+  resumeBuys: () => req<{ peak: number }>("/calls/resume", { method: "POST" }),
   quotes: (symbols: string[]) => req<{ quotes: LiveQuote[] }>(`/quotes?symbols=${encodeURIComponent(symbols.join(","))}`),
   live: (symbol: string, interval: string) => req<LiveCandles>(`/live/${encodeURIComponent(symbol)}?interval=${interval}`),
 };
 
-// The evening job's scan (AWS): every universe stock sorted into Opportunity / Radar / Universe ("basing" on scans saved before that list was removed).
+// The evening job's scan (AWS): every stock that passes the numbers on its list, and "own" = held, or on the older Multibagger list.
+export interface PickCheck { key: string; ok: boolean | null; text: string; link?: string | null; look?: string; by?: "you" } // ok null = open: not answered yet, never a pass
+// How the companies of its theme do (backend app/picks/themes.py): context, never a condition. six = the middle price change in 6 months.
+export interface ThemeTrend { companies: number; growing: number; six: number | null; pe: number }
 export interface StoredScanRow {
-  symbol: string; list: "opportunity" | "radar" | "basing" | "universe"; close?: number; change_pct?: number; htf_trend?: string | null;
-  passed?: number; reason?: string;
-  checks?: { key: string; ok: boolean; text: string }[]; // the live rules, one by one; missing on a scan from before them
-  buy?: { rank: number; price: number; stop: number }; // a buy for the next open
-  average?: number; beat?: number; // its 50-day average, and the price the next close has to be above
-  phase?: MarketPhase; phase_confidence?: "clear" | "early"; phase_reason?: string; phase_higher?: MarketPhase; aggression?: "buyers" | "sellers" | "none";
+  symbol: string; list: "opportunity" | "radar" | "universe" | "own"; close?: number; change_pct?: number; name?: string; theme?: string | null;
+  reason?: string; notice?: string; // "bonus shares" or "a stock split": a short trade, apart from the company picks
+  theme_trend?: ThemeTrend; phase?: MarketPhase; phase_confidence?: "clear" | "early";
+  pick?: { value: number; pe: number; year: number; half: number; six: number | null; high: number; average: number | null; over: number | null; strong: boolean };
+  ready?: boolean; open?: number; // the price is ready; company checks not answered yet
+  checks?: PickCheck[]; company?: PickCheck[]; wrong_if?: string;
 }
 export interface StoredScan {
   as_of: string | null; rows: StoredScanRow[];
-  summary?: { left_out?: Record<string, string> } | null; // Multibagger stocks kept out of the Universe, and why
+  summary?: { left_out?: Record<string, string> } | null; // Multibagger stocks kept out, and why
 }
 
 // Last price of today (Upstox), and today's candle for the open chart. Read by the chart and the lists, never by a call.

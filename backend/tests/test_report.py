@@ -50,6 +50,7 @@ def test_call_hit_miss_open():
     # stop and target on the same day: counted as a miss
     assert judge_call(call, bars(D0, [100, 100], lows=[100, 94], highs=[100, 112])).outcome == "miss"
     assert judge_call(call, bars(D0, [100, 101])).outcome == "open"
+    assert judge_call(call, []).setup == "seven_stage" and judge_call({**call, "model": "strong"}, []).setup == "strong"
     sc = scorecard([call, {**call, "symbol": "B"}, {**call, "symbol": "C"}],
                    lambda s: {"A": bars(D0, [100, 111], highs=[100, 111]), "B": bars(D0, [100, 94], lows=[100, 94]),
                               "C": bars(D0, [100, 101])}[s])

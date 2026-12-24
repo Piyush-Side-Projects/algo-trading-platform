@@ -1,4 +1,4 @@
-// Test: replay the live setup over a past period (backend app/backtest), next to the Nifty indexes. Pick the time, the
+// Test: replay the older breakout setup over a past period (backend app/backtest), next to the Nifty indexes. Pick the time, the
 // stocks and the starting amount. The money here is made up by the tester, so it is not covered by Hide amounts.
 import { useEffect, useRef, useState } from "react";
 import { ColorType, CrosshairMode, LineSeries, LineStyle, createChart, type ISeriesApi, type Time } from "lightweight-charts";
@@ -51,7 +51,7 @@ export default function TestView() {
     catch (x) { setR(null); setError(x instanceof Error ? x.message : String(x)); }
     finally { setBusy(false); }
   };
-  // The live setup is on screen as soon as the tab opens.
+  // The breakout setup is on screen as soon as the tab opens.
   const opened = useRef(false);
   useEffect(() => { if (!opened.current && !r) run(); opened.current = true; }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -125,6 +125,7 @@ function Result({ r }: { r: TestResult }) {
       </p>
       <div className="mb-3 px-1">
         <h3 className="text-[15px] font-medium text-fg">{r.rules_label}</h3>
+        <p className="mt-0.5 max-w-[95ch] text-[12px] leading-relaxed text-warn">This older setup gives no buy calls any more. The live setup can&apos;t be replayed here, because the company checks of past years are not available.</p>
         {about && <p className="mt-0.5 max-w-[95ch] text-[12px] leading-relaxed text-fg-2">{about}</p>}
       </div>
       {r.warnings.length > 0 && (

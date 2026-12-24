@@ -1,4 +1,4 @@
-"""The live breakout rules give the same buys, share counts and sales as the test (backtest/), and the evening job acts on them."""
+"""The breakout rules give the same buys and sales as the test (backtest/). They call no new buys now; open trades still end by them."""
 import random
 from datetime import date, datetime, time, timedelta, timezone
 from types import SimpleNamespace
@@ -14,7 +14,6 @@ from app.backtest.store import BundleStore
 from app.calls import breakout
 from app.broker.base import Holding
 from app.calls.desk import TradeDesk
-from app.calls.sizing import KiteBalance
 from app.cloud.candles import MemoryCandleStore
 from app.cloud.store import MemoryStore
 from app.config import settings
@@ -127,61 +126,6 @@ def test_live_sales_are_the_sales_of_the_test(world, exit):
     assert kinds == {"stop", "average"} and len(r.trades) > 20
 
 
-def rows_of(calls: list[tuple]) -> list[dict]:
-    return [{"symbol": s, "buy": {"rank": n, "price": p, "stop": x, "final": p + 10 * (p - x), "highest": p + 8 / 3 * (p - x), "t1": None, "day": "2026-12-23"}}
-            for n, (s, p, x) in enumerate(calls, 1)]
-
-
-EVENING, OPEN = datetime(2026, 12, 23, 18, 40, tzinfo=IST), datetime(2026, 12, 24, 9, 16, tzinfo=IST)
-
-
-def test_live_share_counts_are_the_share_counts_of_the_test():
-    rnd = random.Random(5)
-    for _ in range(40):
-        amount, stocks, calls, opens = rnd.uniform(40_000, 300_000), [], [], {}
-        for k in range(6):
-            p = round(rnd.uniform(100, 3000), 2)
-            x, o = round(p * (1 - rnd.uniform(0.02, 0.12)), 2), round(p * (1 + rnd.gauss(0, 0.03)), 2)
-            sym, final = f"S{k}", p + 10 * (p - x)
-            calls.append((sym, p, x))
-            opens[sym] = o
-            stocks.append({"symbol": sym, "days": ["2026-12-23", "2026-12-24"], "o": [p, o], "h": [p, max(o, p)], "l": [p, x + 0.01 if o > x else o], "c": [p, o],
-                           "against": [0, 0], "events": {}, "signals": {"2026-12-23": ["buy", p, x, None, final, "2026-12-23", 1 - k / 10]}})
-        r = simulate(stocks, ["2026-12-24"], amount, exit="weak50")
-        want = {t.symbol: t.shares for t in r.trades}
-        got = breakout.plan_orders(rows_of(calls), RiskGate(None), KiteBalance(amount, amount), OPEN, opens)
-        # cash is reserved the evening before in the test, so a gap can free a little more here: compare what both can buy
-        mine = {o.symbol: o.shares for o in got if o.state == "buy"}
-        first = next(iter(want), None)
-        assert len(want) <= 3 and (first is None or mine[first] == want[first])
-        for sym in want.keys() & mine.keys():
-            assert mine[sym] == want[sym] or r.no_money
-
-
-def test_orders_follow_the_account_rules():
-    calls = rows_of([("A", 500, 480), ("B", 1000, 960), ("C", 200, 190), ("D", 300, 290)])
-    g = RiskGate(None)
-    plan = lambda bal=KiteBalance(100_000, 100_000), now=EVENING, **kw: {o.symbol: o for o in breakout.plan_orders(calls, g, bal, now, **kw)}
-    got = plan()
-    # 0.5% of 1,00,000 = 500: 25 x 500, 12 x 1,000, 50 x 200; the 4th waits, 3 new trades a day is the limit
-    assert [(o.state, o.shares) for o in got.values()] == [("buy", 25), ("buy", 12), ("buy", 50), ("spare", 50)]
-    assert got["A"].amount == 12_500 and got["A"].risk == 500 and got["A"].session == "2026-12-24"
-    assert [o.state for o in plan(KiteBalance(100_000, 14_000)).values()] == ["buy", "no_money", "no_money", "no_money"]  # what is left buys under half
-    assert plan(None)["A"].state == "login" and plan(None)["A"].shares is None
-    assert plan(KiteBalance(100_000, 100_000, {"A"}))["A"].state == "held" and plan(KiteBalance(100_000, 100_000, {"A"}))["D"].state == "buy"
-    # a higher open buys fewer, a much higher one or one at the stop nothing; after the session it is over
-    live = plan(now=OPEN, live={"A": 505.0, "B": 1200.0, "C": 190.0})
-    assert live["A"].shares == 20 and [live[s].state for s in "BCD"] == ["skip", "skip", "buy"]
-    assert plan(now=datetime(2026, 12, 24, 15, 31, tzinfo=IST))["A"].state == "over"
-    # today's loss limit doesn't stop tomorrow's buy, the weekly one does
-    g.clock = lambda: EVENING
-    g.limits.record(EVENING, -3.0)
-    assert plan()["A"].state == "buy"
-    g.limits.record(EVENING, -3.0)
-    assert plan()["A"].state == "blocked" and "Weekly" in plan()["A"].why
-    assert g.clock() == EVENING and g.params.max_new_trades_day == 3  # left as they were
-
-
 def test_a_buy_on_a_call_gets_its_plan_and_is_sold_by_the_rule(world):
     candles, _, _, stocks, signs = world
     views = views_of(list(stocks.values()), RULE, "", signs)
@@ -210,7 +154,7 @@ def test_a_buy_on_a_call_gets_its_plan_and_is_sold_by_the_rule(world):
     assert plan.stop == sig[2] and plan.exit_rule == "weak50" and not gate.records[ci.plan_id].refusals
     assert d.calls()[0].headline.startswith("Hold") and "Bought today" in d.calls()[0].detail  # before the evening's candle is stored
     seen[0] = z
-    c = d.breakout_calls()[0]
+    c = d.evening_calls()[0]
     assert c.headline == "Sell all 5 shares at the next open" and c.target is None and c.t1 is None and c.rule == "breakout"
     kite.fills.append(Fill(trade_id="s1", order_id="o2", symbol=t.symbol, side=Side.SELL, quantity=5, price=candles[k][z].open, filled_at=opened + timedelta(days=30)))
     d.sync()
@@ -267,51 +211,29 @@ def test_missing_prices_stop_buys_and_the_sell_rule_waits(world):
     assert kept == {"S1": {d: 7, "2030-01-01": 3}, "GONE": {d: 1}}
 
 
-def test_the_evening_job_calls_alerts_and_keeps_what_the_sell_rule_needs(world, monkeypatch):
+def test_the_rule_in_the_settings_must_be_one_the_app_can_follow(monkeypatch):
+    for bad in ("wide.weak50.nifty50", "lead.atr3.nifty50", "nonsense"):
+        monkeypatch.setattr(settings, "live_rule", bad)
+        with pytest.raises(ValueError):
+            breakout.live_rule()
+    assert set(AVERAGE) >= {"weak50", "alone50", "avg50"}
+
+
+def test_the_evening_job_keeps_what_the_sell_rule_needs_and_calls_no_breakout(world, monkeypatch):
     candles, nifty, sectors, stocks, signs = world
     views = views_of(list(stocks.values()), RULE, "", signs)
     d = max((d for v in views for d in v["signals"]), key=lambda d: (sum(d in v["signals"] for v in views), d))
-    today, buys = date.fromisoformat(d), {v["symbol"] for v in views if d in v["signals"]}
+    today = date.fromisoformat(d)
     store, saved, bundles = MemoryStore(), MemoryCandleStore(), BundleStore()
     for k, c in candles.items():
         saved.save(k, "1d", [x for x in c if signals.ist_day(x) < today])
     saved.save(NIFTY, "1d", [candle(date.fromisoformat(x), v, v, v, v, 1) for x, v in nifty.items() if x < d])
     for name, value in (("BACKFILL_BELOW", 0), ("HISTORY_TARGET", 0)):
         monkeypatch.setattr(f"app.jobs.evening.{name}", value)
-
-    def none(*a):
-        raise nse_eod.NotPublished("none")
     src = Sources(bhavcopy=lambda x: {f"S{k[1:]}": nse_eod.BhavRow(f"S{k[1:]}", k, "EQ", next(c for c in v if signals.ist_day(c) == today), 1e9) for k, v in candles.items()},
                   history=lambda *a: [], index_list=lambda: [{"symbol": f"S{k[1:]}", "isin": k, "name": k, "sector": x} for k, x in sectors.items()],
-                  surveillance=set, results=lambda names=None: {}, fo_ban=lambda x: set(), index_close=lambda x: candle(x, *[nifty[d]] * 4, 1),
-                  kite_master=dict, upstox_master=dict)
-    now = datetime.combine(today, time(18, 40), IST)
-    job = lambda: EveningJob(store, saved, today=today, sources=src, bundles=bundles,
-                             orders=lambda rows: breakout.plan_orders(rows, RiskGate(None), KiteBalance(100_000, 100_000), now))
-    out = job().run()
-    assert out["as_of"] == d and out["counts"]["opportunity"] == len(buys) and out["market"]["rising"]
-    assert {c["symbol"] for c in store.calls()} == buys and all(c["model"] == "breakout" and c["exit_rule"] == "weak50" for c in store.calls())
-    alerts = [a for a in store.alerts() if a["kind"] == "opportunity"]
-    assert 1 <= len(alerts) <= 3 and all(a["title"].startswith("Buy ₹") and "at the market open" in a["body"] for a in alerts)
-    assert bundles.load("live")["against"].keys() == {s["symbol"] for s in stocks.values()}
-    n = len(store.alerts())
-    job().run()  # a retry adds nothing
-    assert len(store.alerts()) == n and len(store.calls()) == len(buys)
-    # without a Kite login the alert still says what to buy
-    store2 = MemoryStore()
-    EveningJob(store2, saved, today=today, sources=src).run()
-    assert any("Log in to Kite" in a["body"] for a in store2.alerts() if a["kind"] == "opportunity")
-
-
-def test_the_rules_in_words_use_the_numbers_of_the_code(monkeypatch):
-    p = RiskParams()
-    text = str(breakout.describe(p))
-    for x in ("80%", "last 20 days", "1.5x", "top 30%", "0.5%", "both the Nifty 50 and its sector", "It never moves"):
-        assert x in text
-    monkeypatch.setattr(settings, "live_rule", "lead.alone50.nifty50")
-    assert "only while the Nifty 50 is above its own" in str(breakout.describe(p))
-    for bad in ("wide.weak50.nifty50", "lead.atr3.nifty50", "nonsense"):
-        monkeypatch.setattr(settings, "live_rule", bad)
-        with pytest.raises(ValueError):
-            breakout.live_rule()
-    assert set(AVERAGE) >= {"weak50", "alone50", "avg50"}
+                  surveillance=set, pledged=set, results=lambda names=None: {}, fo_ban=lambda x: set(), index_close=lambda x: candle(x, *[nifty[d]] * 4, 1),
+                  kite_master=dict, upstox_master=dict, day_report=lambda x: nse_eod.DayReport({}, []), pe=lambda x: {})
+    out = EveningJob(store, saved, today=today, sources=src, bundles=bundles).run()
+    assert out["as_of"] == d and out["market"]["rising"] and bundles.load("live")["against"].keys() == {s["symbol"] for s in stocks.values()}
+    assert store.calls() == [] and not [a for a in store.alerts() if a["kind"] == "opportunity"]

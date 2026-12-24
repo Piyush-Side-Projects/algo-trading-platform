@@ -187,6 +187,12 @@ class Screen:
             if row["dropped_by"] != "screen":
                 self._found(st, sym, f)
 
+    def quiet_get(self, *a, **kw):
+        """`get`, but not while live prices or the evening scan need Upstox."""
+        if self._busy():
+            raise Stop("left to live prices and the evening scan")
+        return self.get(*a, **kw)
+
     def _busy(self) -> bool:
         """Live prices and the evening scan share Upstox's request limit with the search, so it waits for them."""
         market = is_trading_day(self.now.date()) and MARKET[0] <= self.now.time() < MARKET[1]

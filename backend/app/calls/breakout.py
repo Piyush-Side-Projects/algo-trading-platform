@@ -1,12 +1,11 @@
-"""The live setup: strong stocks that break out while the market rises.
+"""The setup before app/picks: strong stocks that break out while the market rises. It makes no new buy calls. What is left is what its
+open trades need: they keep their own stop-loss and sell rule until they are sold.
 
-It is a rule set of the Test tab (settings.live_rule, app/backtest/rules.py) and runs on the test's own code, so live calls and
-the test can't drift apart: the buys come from backtest/strong.py through report.views_of, the share count from
-simulate.shares_for, and the sale from backtest/exits.average_exit.
+It is a rule set of the Test tab (settings.live_rule, app/backtest/rules.py) and runs on the test's own code, so the two can't drift
+apart: the buys come from backtest/strong.py through report.views_of, and the sale from backtest/exits.average_exit.
 
 - read_market: every evening, from the stored Daily candles of all index stocks at once: tonight's buys, how far the other
   stocks are (the checks), and how each stock did next to the Nifty 50 and its sector, which the sell rule needs later.
-- plan_orders: tonight's buys in the test's order (strongest first), sized from the real Kite account.
 - manage: an open trade bought on one of these calls. The stop-loss never moves and there is no target.
 
 Trades from before, bought on the old 7-step calls or adopted from Kite, keep their own plan (calls/manage.py).
@@ -15,26 +14,19 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from datetime import date, datetime, time, timedelta, timezone
-from typing import Literal
-
-from pydantic import BaseModel
+from datetime import date, timedelta, timezone
 
 from app.backtest import strong
-from app.backtest.charges import buy_charges
 from app.backtest.exits import AVERAGE, average_at, average_exit
 from app.backtest.report import views_of
 from app.backtest.rules import BY_KEY, RuleSet
 from app.backtest.signals import filter_rules, ist_day, tradable
-from app.backtest.simulate import fit, highest_buy, shares_for
+from app.backtest.simulate import highest_buy
 from app.calls.manage import PositionCall
-from app.calls.sizing import LOG_IN, KiteBalance
 from app.config import settings
 from app.core.models import Candle
-from app.market_calendar import CLOSE, OPEN, is_trading_day
-from app.risk.gate import RiskGate
+from app.market_calendar import is_trading_day
 from app.risk.management import ManagementRules, TargetLeg, TradePlan
-from app.risk.rules import risk_pct_of
 
 IST = timezone(timedelta(hours=5, minutes=30))
 MODEL = "breakout"
@@ -157,96 +149,11 @@ def _row(s: dict, rank: float | None, rising: bool | None, buy: list | None, ord
     return out
 
 
-# ---------- tonight's buys, sized ----------
-
-class BuyOrder(BaseModel):
-    symbol: str
-    rank: int  # strongest first: the order the test buys in
-    # buy = place it; login = the share count needs Kite; spare = only if one before it can't be bought; the rest say why not
-    state: Literal["buy", "login", "spare", "held", "blocked", "skip", "no_money", "over"]
-    why: str = ""
-    session: str  # the day whose open it is for
-    close: float  # the evening's price it was planned at
-    price: float  # the price the shares are worked out at: live in market hours, else `close`
-    stop: float
-    highest: float  # don't pay more than this
-    shares: int | None = None
-    amount: float | None = None
-    risk: float | None = None
-    risk_pct: float | None = None
-    risk_money: float | None = None
-    cut: str = ""  # what made it fewer shares than the risk allows
-
-
 def next_session(day: date) -> date:
     day += timedelta(days=1)
     while not is_trading_day(day):
         day += timedelta(days=1)
     return day
-
-
-def plan_orders(rows: list[dict], gate: RiskGate, bal: KiteBalance | None, now: datetime, live: dict[str, float] | None = None) -> list[BuyOrder]:
-    """What to do with each buy of the last scan. `live`: last prices, in market hours."""
-    calls = sorted((r for r in rows if r.get("buy")), key=lambda r: r["buy"]["rank"])
-    if not calls:
-        return []
-    p, live = gate.params, live or {}
-    session = next_session(date.fromisoformat(calls[0]["buy"]["day"]))
-    opens, closes = (datetime.combine(session, t, IST) for t in (OPEN, CLOSE))
-    # The personal rules as they will stand when the buy is made: a loss limit hit today doesn't stop tomorrow's buy.
-    clock, at = gate.clock, max(now, opens)
-    gate.clock = lambda: at
-    gate.params = p.model_copy(update={"max_new_trades_day": 0})  # counted below: a buy over it is a spare, not refused
-    try:
-        limits, guard, tilt = gate.risk_status(), gate.guard(), gate.tilt()
-    finally:
-        gate.clock, gate.params = clock, p
-    blocked = next((x.reason for x in (limits, guard, tilt) if x.blocked), "")
-    room = p.max_new_trades_day - guard.new_trades_today if p.max_new_trades_day else math.inf
-    pct = min(risk_pct_of(p), guard.max_risk_pct_now if guard.max_risk_pct_now is not None else 100) * tilt.risk_factor
-    free, out = bal.cash if bal else 0.0, []
-    for r in calls:
-        b, sym = r["buy"], r["symbol"]
-        price = live.get(sym) or b["price"]
-        o = BuyOrder(symbol=sym, rank=b["rank"], state="buy", session=session.isoformat(), close=b["price"], price=price, stop=b["stop"], highest=b["highest"])
-        out.append(o)
-        if gate.held(sym) > 0 or bal and sym in bal.held:
-            o.state, o.why = "held", "You already hold it."
-        elif now > closes:
-            o.state, o.why = "over", f"This buy was for the open on {session:%d %b}. Don't chase it."
-        elif blocked:
-            o.state, o.why = "blocked", blocked
-        elif price <= b["stop"]:
-            o.state, o.why = "skip", "Price is at or under the stop-loss."
-        elif price > b["highest"]:
-            o.state, o.why = "skip", f"Price ran past {_rs(b['highest'])}: too far from the stop-loss."
-        if o.state != "buy":
-            continue
-        if bal is None:
-            o.state, o.why = "login", LOG_IN
-        elif bal.equity <= 0:
-            o.state, o.why = "no_money", "No money in the Kite account."
-            continue
-        else:
-            o.risk_pct, o.risk_money = round(pct, 3), bal.equity * pct / 100
-            full, n = shares_for(bal.equity, free, o.risk_money, p.max_position_pct, b["price"], b["stop"])
-            if price != b["price"]:  # as in the test: never more than planned the evening before, fewer when the open is higher
-                full = min(full, math.floor(o.risk_money / (price - b["stop"])))
-                n = min(full, fit(free, price))
-            if full <= 0:
-                o.state, o.why = "no_money", "One share is more than your risk or largest-position rule allows."
-                continue
-            if n <= 0 or n * 2 < full:
-                o.state, o.why = "no_money", "Free cash pays for less than half of the planned shares."
-                continue
-            o.shares, o.amount, o.risk = n, n * price, n * (price - b["stop"])
-            by_risk = math.floor(o.risk_money / (price - b["stop"]))
-            o.cut = "free cash" if n < full else "the largest-position rule" if full < by_risk and price == b["price"] else ""
-            free -= n * price + buy_charges(n * price).total
-        if room <= 0:
-            o.state, o.why = "spare", f"Spare: {p.max_new_trades_day} new trades a day is the limit. Buy it only if one above can't be bought."
-        room -= 1
-    return out
 
 
 # ---------- open trades ----------
@@ -313,41 +220,3 @@ def manage(plan: TradePlan, candles: Sequence[Candle], opened: date, held: int, 
     else:
         detail = f"Under its {n}-day average of {line:,.2f}, {HOLD_WHY[exit]}."
     return PositionCall(**base, action="hold", headline=f"Hold. Stop {stop:,.2f}", detail=detail)
-
-
-# ---------- the rules in words ----------
-
-def describe(p) -> dict:
-    """The base and every rule on top of it, for the Rules tab. The numbers are the ones the code above uses."""
-    rule, f = live_rule(), filter_rules()
-    sells = {
-        "weak50": "Sell at the next open after a close under its 50-day average, but only if it also did worse than both the Nifty 50 and its sector over 20 days.",
-        "alone50": "Sell at the next open after a close under its 50-day average, but only while the Nifty 50 is above its own 50-day average.",
-        "avg50": "Sell at the next open after a close under its 50-day average.",
-    }
-    holds = {"weak50": "A stock that only falls along with the market or its sector is held.", "alone50": "While the whole market is weak, it is held.", "avg50": ""}
-    return {
-        "rule": rule.key,
-        "base": {"title": "The base: a strong stock breaks out", "rules": [
-            f"It rose more than {strong.LEAD_RS:.0%} of all stocks over the last 3 months.",
-            "It closes above its 50-day average.",
-            f"It closes above its highest price of the last {strong.HIGH_DAYS} days.",
-            f"The day's volume is {strong.LEAD_VOLUME:g}x its usual or more.",
-            f"It closes in the top {1 - strong.LEAD_CLOSE:.0%} of the day's range."]},
-        "on_top": [
-            {"title": "When to buy", "rules": [
-                "Only while the Nifty 50 closes above its 50-day average. Under it, no new buys.",
-                f"Only stocks at ₹{f.min_price:g} or more that trade ₹{f.min_turnover_cr:g} crore a day, and not under ASM / GSM surveillance.",
-                "Buy at the next day's open. That one day only: a missed buy is not chased.",
-                f"At most {p.max_new_trades_day} new trades a day, strongest stock first." if p.max_new_trades_day else "Strongest stock first."]},
-            {"title": "How much", "rules": [
-                f"Lose at most {risk_pct_of(p):g}% of your real Kite account if the stop-loss is hit.",
-                f"At most {p.max_position_pct:g}% of the account in one stock, and only with free cash.",
-                *([f"Half the risk after {p.halve_after_losses} losses in a row, until a win."] if p.halve_after_losses else []),
-                f"No new buys for the rest of the week after losing {p.weekly_limit_r:g}R (1R is the money risked on one trade)."]},
-            {"title": "When to sell", "rules": [
-                f"Stop-loss {strong.STOP_ATR:g} average day-ranges under the breakout close, {strong.MAX_RISK:.0%} at most. It never moves.",
-                " ".join(x for x in (sells[rule.exit], holds[rule.exit]) if x),
-                "No target: a rising stock is kept."]},
-        ],
-    }

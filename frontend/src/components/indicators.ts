@@ -1,11 +1,10 @@
 // The indicators the buy and sell rules read, worked out from the candles on the chart (today's live one included).
-// The rules themselves run on evening closes in the backend (app/backtest/strong.py, app/growth/hold.py): keep the numbers equal.
+// The rules themselves run on evening closes in the backend (app/picks, app/calls/breakout.py, app/growth/hold.py): keep the numbers equal.
 import type { Candle } from "../types";
 
-export const HIGH_BARS = 20; // a breakout closes above the high of the 20 days before it
+export const HIGH_BARS = 250; // a buy is within 10% of the high of the last year
 export const VOLUME_BARS = 20; // "usual volume": the average of the 20 days before
-export const LEAD_VOLUME = 1.5; // times the usual volume a breakout needs
-export const STRENGTH_BARS = 63; // strength is read over 3 months
+export const LEAD_VOLUME = 1.5; // times the usual volume: drawn in full colour
 
 export interface Point { ts: string; value: number }
 
@@ -18,7 +17,7 @@ export function average(c: Candle[], n: number): Point[] {
   });
 }
 
-// For each candle, the high of the n before it: the price its close had to beat.
+// For each candle, the high of the n before it.
 export const highBefore = (c: Candle[], n = HIGH_BARS): Point[] =>
   c.slice(n).map((k, i) => ({ ts: k.ts, value: Math.max(...c.slice(i, i + n).map((x) => x.high)) }));
 
@@ -32,15 +31,23 @@ export function usualVolume(c: Candle[], n = VOLUME_BARS): (number | null)[] {
   });
 }
 
-const day = (ts: string) => new Date(Date.parse(ts) + 330 * 60_000).toISOString().slice(0, 10);
+// The Nifty 50 beside every candle: its last Daily close before the next candle starts, so it fits 1W, 1D and 4H alike.
+export function niftyBeside(c: Candle[], nifty: Candle[]): (number | null)[] {
+  let at = -1;
+  const days = nifty.map((k) => Date.parse(k.ts)), last = days[days.length - 1] ?? 0;
+  return c.map((k, i) => {
+    const start = Date.parse(k.ts), end = i + 1 < c.length ? Date.parse(c[i + 1].ts) : Infinity;
+    while (at + 1 < days.length && days[at + 1] < end) at++;
+    return at < 0 || start - last > 86_400_000 ? null : nifty[at].close; // nothing for a candle newer than the stored index
+  });
+}
 
-// The Nifty 50 over the last 3 months, drawn from the stock's own price at the start: the stock above the line has beaten it.
-export function niftyFrom(c: Candle[], nifty: Candle[]): Point[] {
-  const at = new Map(nifty.map((k) => [day(k.ts), k.close]));
-  const part = c.slice(-STRENGTH_BARS - 1), first = part.findIndex((k) => at.has(day(k.ts)));
+// Drawn from the stock's own price at candle `from`, the first one on screen: the stock above the line has beaten the index since then.
+export function niftyFrom(c: Candle[], beside: (number | null)[], from: number): Point[] {
+  const first = beside.findIndex((v, i) => i >= from && v !== null);
   if (first < 0) return [];
-  const scale = part[first].close / at.get(day(part[first].ts))!;
-  return part.slice(first).flatMap((k) => { const v = at.get(day(k.ts)); return v === undefined ? [] : [{ ts: k.ts, value: v * scale }]; });
+  const scale = c[first].close / beside[first]!;
+  return c.flatMap((k, i) => (beside[i] === null ? [] : [{ ts: k.ts, value: beside[i]! * scale }]));
 }
 
 // 1,24,000 -> 1.24L, as volumes are read in India.

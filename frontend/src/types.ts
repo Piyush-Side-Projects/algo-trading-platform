@@ -257,6 +257,7 @@ export interface JournalEntry {
   plan_id: string; symbol: string; style: string; status: "open" | "closed"; opened_at: string; closed_at: string | null; result_r: number | null;
   exit_reason: string | null; warnings: string[]; gate_breaches: string[]; emotions: Emotions; flags: Flag[]; tilt_signs: string[];
   stages_passed: number | null; rules_version: string | null; adopted: boolean; kite_avg_price: number | null;
+  setup?: string | null; // the setup it was bought on, null = not known
 }
 export interface Journal { entries: JournalEntry[]; emotions: string[] }
 
@@ -341,7 +342,7 @@ export interface PositionCall {
   entry: number | null; stop: number | null; initial_stop: number | null; t1: number | null; target: number | null; t1_hit: boolean;
   action: CallAction; headline: string; detail: string; book_quantity: number | null; exit_reason: string | null; as_of: string | null;
   adopted: boolean; kite_avg_price: number | null;
-  rule: "breakout" | "multibagger" | "old" | null; // bought on the live rules, held for the long run, or managed by the plan it had before them
+  rule: "strong" | "notice" | "breakout" | "multibagger" | "old" | null; // the live setup, a bonus or split notice, or how it was bought before
   average: number | null; // the average it is sold under: 50 days for a breakout, 40 weeks for a multibagger
 }
 
@@ -362,14 +363,14 @@ export interface Multibagger {
   hand_checks: { key: string; text: string; where: string }[]; sell: string[];
 }
 
-// ---- The live rules (backend app/calls/breakout.py) ----
-export interface MarketCheck { date: string | null; nifty: number | null; average: number | null; rising: boolean | null }
-export type BuyState = "buy" | "login" | "spare" | "held" | "blocked" | "skip" | "no_money" | "over";
+// ---- The live setup (backend app/picks) ----
+export type BuyState = "buy" | "login" | "held" | "full" | "theme" | "spare" | "paused" | "blocked" | "skip" | "no_money" | "over";
 export interface BuyOrder {
-  symbol: string; rank: number; state: BuyState; why: string; session: string; close: number; price: number; stop: number; highest: number;
-  shares: number | null; amount: number | null; risk: number | null; risk_pct: number | null; risk_money: number | null; cut: string;
+  symbol: string; rank: number; model: "strong" | "notice"; state: BuyState; why: string; session: string; close: number; price: number; stop: number; highest: number;
+  target: number | null; shares: number | null; amount: number | null; risk: number | null; pct: number | null; // % of the account it gets
+  ways: string[]; // how the trade ends
 }
-export interface Buys { as_of: string | null; market: MarketCheck | null; note: string; orders: BuyOrder[] }
+export interface Buys { as_of: string | null; orders: BuyOrder[]; paused: string } // paused: the account fell too far from its peak
 export type Phase = "before" | "during" | "after";
 export interface CheckIn { id: string; plan_id: string | null; symbol: string; phase: Phase; side: Side; quantity: number; price: number; ts: string | null; message: string }
 export interface SyncResult {
@@ -391,7 +392,7 @@ export interface ReportMetrics {
 }
 export interface CurvePoint { date: string; portfolio: number; nifty: number | null }
 export interface SectorSlice { sector: string; value: number; pct: number; symbols: string[] }
-export interface CallOutcome { symbol: string; as_of: string; entry: number | null; stop: number | null; target: number | null; outcome: "hit" | "miss" | "open"; closed_on: string | null }
+export interface CallOutcome { symbol: string; as_of: string; entry: number | null; stop: number | null; target: number | null; outcome: "hit" | "miss" | "open"; closed_on: string | null; setup?: string | null }
 export interface Scorecard { total: number; hits: number; misses: number; open: number; hit_rate_pct: number | null; miss_rate_pct: number | null; calls: CallOutcome[] }
 export interface TradeAudit {
   trades: number; target: number; wins: number; losses: number; win_rate_pct: number | null; avg_win_r: number | null; avg_loss_r: number | null;

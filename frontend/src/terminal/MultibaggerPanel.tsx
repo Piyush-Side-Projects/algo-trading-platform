@@ -1,25 +1,22 @@
-// Call panel for a stock on the Multibagger list, in the order every call panel has: name, signal and status, what it waits for,
-// prices with target and reward to risk, phase, chart analysis; then its filings, his own checks, and its results closed away. Texts and rules come from backend app/growth.
+// Call panel for a stock only on the older Multibagger list, in the order every call panel has (PanelParts.tsx): name and price, where
+// it stands, buy zone to risk and reward, timing, phase; then its filings, his own checks, its results and how it is sold. Texts and rules come from backend app/growth.
 import { useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api } from "../api";
-import { mask, useShowMoney } from "../format";
 import type { Filing, GrowthRow, Multibagger, PositionCall } from "../types";
-import { ChartAnalysis, CheckList, Head, More, PlanRows, Row, Section, StatusIcon, Tag } from "./PanelParts";
-import { price } from "./call";
-import { LONG_EXTENSION, MULTIBAGGER_STOP, planOf } from "./plan";
-import type { ScanRow } from "./scanner";
+import { CheckList, Head, More, PhaseSection, PlanRows, Section, StatusIcon, Tag, TimingSection } from "./PanelParts";
 import { useDesk } from "./desk";
 import { NEED, needOf, sayOf } from "./multibagger";
+import { planOf } from "./plan";
+import type { ScanRow } from "./scanner";
 
 const BTN = "flex h-7 items-center justify-center rounded-sm px-3 text-[12px] transition-colors disabled:opacity-50";
 const PRIMARY = `${BTN} bg-cta-fill font-medium text-[var(--on-accent)] hover:bg-cta-fill/90`;
 const PLAIN = `${BTN} border border-hairline text-fg hover:bg-elevated`;
 
 export default function MultibaggerPanel({ g, pos, row }: { g: GrowthRow; pos?: PositionCall; row?: ScanRow }) {
-  const { multibagger: m, setMultibagger, kite, live } = useDesk();
-  const [showMoney] = useShowMoney();
+  const { multibagger: m, setMultibagger, live } = useDesk();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const need = needOf(g, !!pos), tag = NEED[need];
@@ -30,41 +27,27 @@ export default function MultibaggerPanel({ g, pos, row }: { g: GrowthRow; pos?: 
   const all = m?.hand_checks ?? [], byFiling = (k: string) => g.filed[k]?.ok === true, ticked = all.filter((h) => byFiling(h.key) || g.hand.includes(h.key)).length;
   const toggle = (k: string) => act(api.changeMultibagger(g.symbol, { hand: g.hand.includes(k) ? g.hand.filter((x) => x !== k) : [...g.hand, k] }));
   const last = live[g.symbol]?.ltp ?? g.price?.close ?? row?.ltp ?? 0;
-  const first = kite?.account_value ? (kite.account_value * g.full_pct) / 200 : null;
-  const firstText = first ? Math.round(first).toLocaleString("en-IN") : "";
   const screen = g.figures?.checks.filter((c) => !c.trap) ?? [], closer = g.figures?.checks.filter((c) => c.trap) ?? [];
-  const good = screen.filter((c) => c.ok).length, weak = [...screen, ...closer].filter((c) => c.ok === false);
-  const priceMissing = g.stage === "watching" && g.checked && !pos ? g.price?.checks.filter((c) => !c.ok) ?? [] : [];
-  const at = g.price ? (need === "buy" ? g.price.close : g.price.beat) : row?.beat ?? null;
-  const open = all.length - ticked;
-  const waits = need === "waiting" && g.price ? `A close above ₹${price(g.price.beat)} on high volume.`
-    : need === "check" ? `${open ? `Your ${open} open ${open === 1 ? "check" : "checks"} below` : "Your checks below"}${weak.length ? ", and a look at what is weak in its results" : ""}. Buy alerts start when all are ticked.`
-    : sayOf(g, need, pos);
-  const plan = pos || g.stage === "dropped" ? null
-    : planOf(row?.reading ?? null, at, at === null ? "" : need === "buy" ? `Around ${price(at)}` : `Above ${price(at)}`, last, (p) => p * (1 - MULTIBAGGER_STOP), LONG_EXTENSION);
+  const weak = [...screen, ...closer].filter((c) => c.ok === false);
+  const plan = pos || g.stage === "dropped" ? null : planOf(row?.reading ?? null, last);
 
   return (
     <section className="flex flex-col gap-4 p-3" aria-label="Multibagger">
-      {!pos && <Head name={g.symbol} company={g.name} tag={<Tag tone={tag.tone}>{tag.label}</Tag>}
-        signal={screen.length ? `Multibagger signal: ${good} of ${screen.length} results checks passed` : "Multibagger signal: results not read yet"} />}
-      {pos ? need === "review" && <p className="text-[13px] leading-snug text-fg">{sayOf(g, need, pos)}</p> : (
+      {!pos && <Head name={g.symbol} company={g.name} tag={<Tag tone={tag.tone}>{tag.label}</Tag>} ltp={last} changePct={row?.changePct} />}
+      {(need !== "held" || g.note) && (
         <div>
-          <h3 className="text-[13px] font-semibold text-fg">{need === "waiting" || need === "check" || need === "review" ? "Waiting for" : "What to do"}</h3>
-          <p className="mt-0.5 text-[13px] leading-snug text-fg">{waits}</p>
-          {priceMissing.length > 0 && <div className="mt-1.5"><CheckList items={priceMissing} /></div>}
+          {need !== "held" && <p className="text-[13px] leading-snug text-fg">{sayOf(g, need, pos)}</p>}
           {g.note && need !== "dropped" && <p className="mt-1.5 text-[12px] leading-snug text-fg-2">Note: {g.note}</p>}
         </div>
       )}
-
-      {plan && <PlanRows plan={plan} ltp={last} long extra={need === "buy" && (
-        <Row k="First half" v={`${g.full_pct / 2}% of account`} note={first ? `₹${showMoney ? firstText : mask(firstText)}` : undefined} strong />
-      )} />}
+      {plan && <PlanRows plan={plan} />}
+      {!pos && row && g.stage !== "dropped" && <><TimingSection row={row} ltp={last} /><PhaseSection ph={row.phaseDetail} /></>}
 
       {g.news.length > 0 && <Filings symbol={g.symbol} items={g.news} />}
 
       {g.stage !== "dropped" && !g.checked && all.length > 0 && (
         <div>
-          <h3 className="mb-1 flex items-baseline justify-between text-[13px] font-semibold text-fg">Checks before you buy<span className="num font-normal text-fg-3">{ticked} of {all.length}</span></h3>
+          <h3 className="mb-1 flex items-baseline justify-between text-[13px] font-semibold text-fg">Your checks<span className="num font-normal text-fg-3">{ticked} of {all.length}</span></h3>
           <ul>
             {all.map((h) => {
               const said = g.filed[h.key];
@@ -95,8 +78,6 @@ export default function MultibaggerPanel({ g, pos, row }: { g: GrowthRow; pos?: 
         </div>
       )}
 
-      {row && g.stage !== "dropped" && <ChartAnalysis row={row} ltp={last} tested={false} />}
-
       {g.stage !== "dropped" && (
         <Section title="Results">
           {g.figures?.stalled && <p className="mb-1 text-[12px] leading-snug text-warn">Growth was under 10% two quarters in a row.</p>}
@@ -108,7 +89,7 @@ export default function MultibaggerPanel({ g, pos, row }: { g: GrowthRow; pos?: 
           </div>}
         </Section>
       )}
-      <More title="When to sell it"><ul className="flex list-disc flex-col gap-1 pl-4 text-[13px] leading-snug text-fg">{m?.sell.map((x) => <li key={x}>{x}</li>)}</ul></More>
+      <More title="When to sell it"><ul className="flex list-disc flex-col gap-1 pl-4 text-[12px] leading-snug text-fg">{m?.sell.map((x) => <li key={x}>{x}</li>)}</ul></More>
 
       <div className="flex flex-col gap-2 border-t border-hairline pt-3">
         {error && <p role="alert" className="text-[12px] leading-snug text-bear">{error}</p>}
@@ -127,10 +108,10 @@ const when = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "
 
 // Filings, newest first. Serious ones stay marked until he has read them.
 export function Filings({ symbol, items }: { symbol: string; items: Filing[] }) {
-  const { setMultibagger } = useDesk();
+  const { setMultibagger, reloadScan } = useDesk();
   const [failed, setFailed] = useState(false);
   const open = items.some((n) => n.level === "serious" && !n.reviewed);
-  const read = () => { setFailed(false); api.reviewedMultibagger(symbol).then(setMultibagger).catch(() => setFailed(true)); };
+  const read = () => { setFailed(false); api.reviewedMultibagger(symbol).then((m) => { setMultibagger(m); reloadScan(); }).catch(() => setFailed(true)); };
   return (
     <div>
       <h3 className="mb-1 text-[13px] font-semibold text-fg">Company news</h3>
@@ -158,4 +139,16 @@ export function Filings({ symbol, items }: { symbol: string; items: Filing[] }) 
 
 function Out({ href, children }: { href: string; children: string }) {
   return <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-cta hover:underline">{children}<ExternalLink size={12} strokeWidth={1.5} /></a>;
+}
+
+function Row({ k, v, note, tone, strong }: { k: string; v: string; note?: string; tone?: string; strong?: boolean }) {
+  return (
+    <div className="flex items-baseline gap-2">
+      <dt className="text-fg-2">{k}</dt>
+      <dd className="ml-auto flex items-baseline gap-2">
+        {note && <span className="num text-[11px] text-fg-3">{note}</span>}
+        <span className={cn("num text-fg", strong && "font-semibold", tone)}>{v}</span>
+      </dd>
+    </div>
+  );
 }

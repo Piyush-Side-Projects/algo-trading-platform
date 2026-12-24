@@ -1,45 +1,47 @@
-// Scanner lists for the left rail, from the evening job's stored scan (backend app/calls/breakout.py applies the live rules):
-// Opportunity = broke out, a buy for the next open, Radar = one step away, Universe = everything watched. Score = checks
-// passed, 0-7. The fourth list, Multibagger, is not from this scan (multibagger.ts).
-import type { StoredScanRow } from "../api";
+// Scanner lists for the left rail, from the evening job's stored scan (backend app/picks/rules.py):
+// Universe = the numbers pass, Radar = the company passes too, Opportunity = every check answered and the price is right: a buy for
+// the next open. "own" = held, or on the older Multibagger list, but not passing the numbers.
+import type { PickCheck, StoredScanRow, ThemeTrend } from "../api";
 import type { AnalysisResult, MarketPhase, PhaseResult } from "../types";
 import { readingOf, type Reading } from "./plan";
 
-export type List = "opportunity" | "radar" | "universe";
-export const CHECKS = 7;
+export type List = "opportunity" | "radar" | "universe" | "own";
 export interface ScanRow {
   symbol: string;
+  name: string;
+  theme: string;
+  themeTrend: ThemeTrend | null; // null = no scan has read it yet, or too few companies
   ltp: number;
   changePct: number;
-  score: number;
   list: List;
-  checks: { key: string; ok: boolean; text: string }[];
   reason: string;
-  buy: { rank: number; price: number; stop: number } | null;
-  average: number | null; // 50-day average
-  beat: number | null; // the 20-day high the next close has to be above
-  phase: MarketPhase | null; // Daily market phase
-  phaseEarly: boolean;
+  notice: string; // a bonus or split the board will decide on
+  pick: NonNullable<StoredScanRow["pick"]> | null;
+  ready: boolean; // the price is ready
+  open: number; // company checks not answered yet
+  company: PickCheck[];
+  price: PickCheck[]; // numbers and price
+  wrongIf: string;
+  score: number; total: number; // setup stage: checks passed so far, of all that decide (the numbers every listed stock passes left out)
+  phase: MarketPhase | null; phaseEarly: boolean; // Daily, from the evening scan
   // the open stock's chart reading, from its own Daily analysis: context, never part of the call
   phaseDetail: PhaseResult | null;
-  reading: Reading | null; // its 1-year range, stop distance and the levels around the price
+  reading: Reading | null; // its averages, RSI, 1-year range and the levels around the price
 }
 
-const EMPTY = { checks: [], buy: null, average: null, beat: null, phase: null, phaseEarly: false, phaseDetail: null, reading: null };
+const EMPTY = { name: "", theme: "", notice: "", pick: null, ready: false, open: 0, company: [], price: [], wrongIf: "", themeTrend: null, score: 0, total: 0, phase: null, phaseEarly: false, phaseDetail: null, reading: null };
+const GIVEN = ["value", "profit"]; // true of every stock on a list
+const deciding = (r: StoredScanRow) => [...(r.company ?? []), ...(r.checks ?? []).filter((c) => !GIVEN.includes(c.key))];
 
-export function fromStored(r: StoredScanRow): ScanRow {
-  const old = !r.checks; // saved before the live rules: its lists meant something else
-  return {
-    ...EMPTY, symbol: r.symbol, ltp: r.close ?? 0, changePct: r.change_pct ?? 0, score: old ? 0 : r.passed ?? 0,
-    list: old || r.list === "basing" ? "universe" : r.list, checks: r.checks ?? [],
-    reason: old ? "The new rules check this stock in the next evening scan." : r.reason ?? "", buy: r.buy ?? null, average: r.average ?? null, beat: r.beat ?? null,
-    phase: r.phase ?? null, phaseEarly: r.phase_confidence === "early",
-  };
-}
+export const fromStored = (r: StoredScanRow): ScanRow => ({
+  ...EMPTY, symbol: r.symbol, name: r.name ?? "", theme: r.theme ?? "", ltp: r.close ?? 0, changePct: r.change_pct ?? 0, list: r.list, reason: r.reason ?? "",
+  notice: r.notice ?? "", pick: r.pick ?? null, ready: !!r.ready, open: r.open ?? 0, company: r.company ?? [], price: r.checks ?? [], wrongIf: r.wrong_if ?? "",
+  themeTrend: r.theme_trend ?? null, score: deciding(r).filter((c) => c.ok).length, total: deciding(r).length, phase: r.phase ?? null, phaseEarly: r.phase_confidence === "early",
+});
 
-// A stock with no row in the scan: outside the index, or a local run without an evening scan.
+// A stock with no row in the scan: not one the setup picks, or a local run without an evening scan.
 export const unscanned = (symbol: string, ltp: number, changePct: number, reason: string): ScanRow =>
-  ({ ...EMPTY, symbol, ltp, changePct, score: 0, list: "universe", reason });
+  ({ ...EMPTY, symbol, ltp, changePct, list: "own", reason });
 
 export const withDetail = (row: ScanRow, d: AnalysisResult): ScanRow =>
   ({ ...row, phaseDetail: d.phase ?? null, reading: readingOf(d) });

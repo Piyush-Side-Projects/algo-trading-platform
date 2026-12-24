@@ -1,59 +1,55 @@
-// Left rail: open positions with their current call, then the scanner lists that drive entry calls.
-// Opportunity = broke out, a buy for the next open, Radar = one step away, Universe = everything watched (sorted by checks passed),
-// Multibagger = fast-growing companies followed for the long run, sorted by what each needs from him.
+// Left rail: open positions with their current call, then the lists of the live setup, best first (scanner.ts). Opportunity = a buy
+// for the next open, Radar = waits for its price or an open check, Universe = every stock whose numbers pass.
 import { useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import DataTable, { columnHelper, type ColMeta } from "@/components/DataTable";
 import { cn } from "@/lib/utils";
-import type { SortingState } from "@tanstack/react-table";
 import { useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
 import { ActionTag, PhaseDot, Readiness } from "./bits";
-import MultibaggerList from "./MultibaggerList";
-import { onList } from "./multibagger";
 import type { List, ScanRow } from "./scanner";
+import { setupName } from "./setups";
 
-const LISTS: { key: List | "multibagger"; label: string }[] = [
-  { key: "universe", label: "Universe" },
-  { key: "radar", label: "Radar" },
-  { key: "opportunity", label: "Opportunity" },
-  { key: "multibagger", label: "Multibagger" },
-];
+type Tab = Exclude<List, "own">;
+const TABS: { key: Tab; label: string }[] = [{ key: "universe", label: "Universe" }, { key: "radar", label: "Radar" }, { key: "opportunity", label: "Opportunity" }];
 
 const col = columnHelper<ScanRow>();
 const num = (w?: number): ColMeta => ({ numeric: true, width: w });
-const columns = [
-  col.accessor("symbol", {
-    header: "Symbol", meta: { truncate: true },
-    // The square is the Daily market phase (blue accumulation, green markup, amber distribution, red markdown);
-    // grey before a phase is known.
-    cell: (c) => { const r = c.row.original; return (
+const signed = (v: number, digits: number) => <span className={v >= 0 ? "text-bull" : "text-bear"}>{v >= 0 ? "+" : "−"}{Math.abs(v).toFixed(digits)}%</span>;
+const symbol = col.accessor("symbol", {
+  header: "Stock", meta: { truncate: true },
+  cell: (c) => { const r = c.row.original; return (
+    <span className="block py-1 leading-tight">
       <span className="flex min-w-0 items-center gap-1.5">
-        {r.phase ? <PhaseDot phase={r.phase} early={r.phaseEarly} />
-          : <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-[1px] bg-fg-3" />}
+        {r.phase ? <PhaseDot phase={r.phase} early={r.phaseEarly} /> : <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-[1px] bg-fg-3" />}
         <span className="truncate font-medium text-fg">{c.getValue()}</span>
       </span>
-    ); },
-  }),
-  col.accessor("score", {
-    header: "Ready", meta: num(52), sortDescFirst: true,
-    cell: (c) => <Readiness score={c.getValue()} />,
-  }),
-  col.accessor("ltp", {
-    header: "LTP", meta: num(66),
-    cell: (c) => { const v = c.getValue(), d = v < 10_000 ? 2 : 0; return v.toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }); }, // paise don't fit
-  }),
-  col.accessor("changePct", {
-    header: "Chg", meta: num(48),
-    cell: (c) => { const v = c.getValue(); return <span className={v >= 0 ? "text-bull" : "text-bear"}>{v >= 0 ? "+" : ""}{v.toFixed(1)}%</span>; },
-  }),
-];
-// A buy passed every check, so its place in the buying order (strongest first) stands there instead.
-const buyColumns = [columns[0], col.accessor((r) => r.buy?.rank ?? 0, { id: "rank", header: "Buy", meta: num(36) }), ...columns.slice(2)];
-const TABLE: Record<List, { columns: typeof columns; sort: SortingState }> = {
-  opportunity: { columns: buyColumns as typeof columns, sort: [{ id: "rank", desc: false }] },
-  radar: { columns, sort: [{ id: "score", desc: true }] },
-  universe: { columns, sort: [{ id: "score", desc: true }] },
+      <span className="block truncate text-[11px] text-fg-3">{r.notice ? `Short trade on ${r.notice}` : r.theme || r.name}</span>
+    </span>
+  ); },
+});
+const stage = col.accessor((r) => (r.total ? r.score / r.total : 0), { id: "stage", header: "Setup stage", meta: num(84), sortDescFirst: true,
+  cell: (c) => { const r = c.row.original; return (
+    <span className="block py-1 leading-tight">
+      {r.total > 0 && <span className="block"><Readiness score={r.score} total={r.total} /></span>}
+      <span className="block font-sans text-[11px] text-fg-3" title="The setup that put it here">{setupName(r.notice ? "notice" : r.pick ? "strong" : "multibagger")}</span>
+    </span>
+  ); } });
+const ltp = col.accessor("ltp", {
+  header: "LTP", meta: num(68),
+  cell: (c) => { const v = c.getValue(), d = v < 10_000 ? 2 : 0; return (
+    <span className="block py-1 leading-tight">
+      <span className="block">{v.toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d })}</span>
+      <span className="block text-[11px]" title="Change today">{signed(c.row.original.changePct, 1)}</span>
+    </span>
+  ); }, // paise don't fit over 10,000
+});
+const COLUMNS = [symbol, stage, ltp] as (typeof symbol)[];
+
+const EMPTY: Record<Tab, string> = {
+  opportunity: "No buy tonight. A stock gets here when every check has passed and its price is right.",
+  radar: "No company has passed its checks yet.",
+  universe: "The first list comes with the next evening scan.",
 };
 
 // Section open/closed, kept in this browser.
@@ -75,38 +71,34 @@ function SectionHead({ label, open, onToggle, children }: { label: string; open:
 }
 
 export default function ScannerRail({ onPick }: { onPick?: () => void }) {
-  const { scanner, buys, calls, multibagger, scanning, scanError, retryScan, symbol, setSymbol, offline } = useDesk();
+  const { scanner, calls, scanning, scanError, retryScan, symbol, setSymbol, offline } = useDesk();
   const [posOpen, togglePos] = useOpen("railPositions");
   const [scanOpen, toggleScan] = useOpen("railScanner");
-  const [list, setList] = useState<List | "multibagger">("opportunity");
-  const counts = useMemo(() => ({
-    opportunity: scanner.filter((r) => r.list === "opportunity").length,
-    radar: scanner.filter((r) => r.list === "radar").length,
-    universe: scanner.length,
-  }), [scanner]);
-  const growing = multibagger?.rows.filter((r) => onList(r, calls.some((c) => c.symbol === r.symbol))) ?? [];
-  const review = growing.some((r) => r.review > 0), ready = growing.some((r) => r.checked && r.price?.ready);
-  const rows = useMemo(() => (list === "universe" ? scanner : scanner.filter((r) => r.list === list)), [scanner, list]);
+  const [list, setList] = useState<Tab>("opportunity");
+  const rows = useMemo<Record<Tab, ScanRow[]>>(() => ({
+    opportunity: scanner.filter((r) => r.list === "opportunity"),
+    radar: scanner.filter((r) => r.list === "radar" || (r.list === "own" && !calls.some((c) => c.symbol === r.symbol))), // held ones are under Open positions
+    universe: scanner.filter((r) => r.list !== "own" && r.pick),
+  }), [scanner, calls]);
 
   return (
     <aside className="flex h-full min-h-0 flex-col bg-panel" aria-label="Positions and scanner">
       <Positions onPick={onPick} open={posOpen} onToggle={togglePos} fill={!scanOpen} />
       <SectionHead label="Scanner" open={scanOpen} onToggle={toggleScan}>
-        {scanning ? (scanOpen ? null : <SutraLoader size={14} label="Loading scan" />) : counts.universe || null}
+        {scanning ? (scanOpen ? null : <SutraLoader size={14} label="Loading scan" />) : rows.universe.length || null}
       </SectionHead>
       {scanOpen && <>
       <div role="tablist" aria-label="Scanner list" className="flex shrink-0 border-b border-hairline">
-        {LISTS.map((l) => (
+        {TABS.map((l) => (
           <button key={l.key} role="tab" type="button" aria-selected={list === l.key} onClick={() => setList(l.key)}
             className={cn("relative flex h-9 flex-auto flex-col items-center justify-center px-1 text-[12px] text-fg-2 transition-colors hover:text-fg",
               list === l.key && "text-fg after:absolute after:inset-x-1 after:bottom-0 after:h-px after:bg-cta")}>
             <span>{l.label}</span>
-            {l.key === "multibagger" ? <span className={cn("num text-[10px]", review ? "text-bear" : ready ? "text-bull" : "text-fg-3")}>{multibagger ? growing.length : "–"}</span>
-              : <span className={cn("num text-[10px]", l.key === "opportunity" && counts.opportunity > 0 ? "text-bull" : "text-fg-3")}>{scanning || scanError ? "–" : counts[l.key]}</span>}
+            <span className={cn("num text-[10px]", l.key === "opportunity" && rows.opportunity.length > 0 ? "text-bull" : "text-fg-3")}>{scanning || scanError ? "–" : rows[l.key].length}</span>
           </button>
         ))}
       </div>
-      {list === "multibagger" ? <MultibaggerList onPick={onPick} /> : <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 flex-1 overflow-auto">
         {scanning && !scanner.length ? (
           <div className="flex justify-center px-3 py-10"><SutraLoader label="Loading scan" /></div>
         ) : scanError ? (
@@ -116,11 +108,10 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
             <button type="button" onClick={retryScan}
               className="mt-1 h-7 rounded-sm border border-hairline px-3 text-[12px] text-fg transition-colors hover:bg-elevated">Try again</button>
           </div>
-        ) : <DataTable key={list} className="table-fixed" dense scroll={false} data={rows} columns={TABLE[list].columns} rowKey={(r) => r.symbol} selectedKey={symbol}
-          initialSort={TABLE[list].sort}
+        ) : <DataTable key={list} className="table-fixed" dense scroll={false} data={rows[list]} columns={COLUMNS} rowKey={(r) => r.symbol} selectedKey={symbol}
           onRowClick={(r) => { setSymbol(r.symbol); onPick?.(); }}
-          empty={offline ? "No symbols" : scanning ? "Scanning…" : list === "opportunity" ? (buys?.market?.rising === false ? "No buys while the Nifty 50 is under its 50-day average." : buys && !buys.market ? "The new rules start with the next evening scan." : "No stock broke out.") : list === "radar" ? "No stock is close to a breakout." : "No symbols watched."} />}
-      </div>}
+          empty={offline ? "No stocks" : EMPTY[list]} />}
+      </div>
       </>}
     </aside>
   );

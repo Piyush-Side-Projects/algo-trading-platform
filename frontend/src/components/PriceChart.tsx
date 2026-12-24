@@ -6,7 +6,7 @@ import {
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import { chartColors } from "./chartTheme";
-import { LEAD_VOLUME, average, highBefore, niftyFrom, usualVolume, type Point } from "./indicators";
+import { LEAD_VOLUME, average, highBefore, niftyBeside, niftyFrom, usualVolume, type Point } from "./indicators";
 import { ZonesPrimitive } from "./zones";
 import { fibAt, type YearRange } from "../terminal/plan";
 import type { Candle } from "../types";
@@ -79,7 +79,7 @@ export default function PriceChart({ candles, today, interval, call, shown, sele
     const line = (color: string, extra = {}) => c.addSeries(LineSeries, { color, lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, ...extra });
     lines.current = {
       average: line(k.average), high: line(k.warn, { lineType: LineType.WithSteps }),
-      nifty: line(k.nifty, { autoscaleInfoProvider: () => null }), // never squeezes the candles
+      nifty: line(k.nifty),
       usual: line(k.muted, { priceScaleId: "vol" }),
     };
     markers.current = createSeriesMarkers(series.current, []);
@@ -143,28 +143,45 @@ export default function PriceChart({ candles, today, interval, call, shown, sele
     const first = candles.find((c) => c.ts >= r.from) ?? candles[0];
     const from = toTime(first.ts), to = toTime(candles[candles.length - 1].ts), mid = fibAt(r, 50);
     const band = (bottom: number, top: number, color: string, label: string, at?: "bottom") => ({ from, to, top, bottom, fill: `${color}0f`, border: color, label, at, plain: true });
-    const line = (pct: number, label: string, main = false) => ({ from, to, top: fibAt(r, pct), bottom: fibAt(r, pct), fill: "transparent", border: main ? k.text : k.muted, label, extend: true, dash: !main, fit: main });
+    const near = (p: number) => call?.lines.some((l) => Math.abs(l.price - p) < (r.high - r.low) * 0.05); // the call's own label stands there
+    const line = (pct: number, label: string, main = false) => ({ from, to, top: fibAt(r, pct), bottom: fibAt(r, pct), fill: "transparent", border: main ? k.text : k.muted, label: near(fibAt(r, pct)) ? "" : label, extend: true, dash: !main, fit: main });
     fair.current!.setZones([
       band(mid, r.high, k.warn, "Premium", "bottom"), band(r.low, mid, k.bull, "Discount"),
       line(61.8, `61.8% ${px(fibAt(r, 61.8))}`), line(50, `Fair price ${px(mid)}`, true), line(38.2, `38.2% ${px(fibAt(r, 38.2))}`),
     ]);
-  }, [candles, shown.range]);
+  }, [candles, shown.range, call]);
 
   useEffect(() => {
     const all = withToday(candles, today), k = colors.current, l = lines.current!;
     const put = (line: ISeriesApi<"Line">, points: Point[]) => line.setData(points.map((p) => ({ time: toTime(p.ts), value: p.value })));
     put(l.average, shown.average ? average(all, shown.average) : []);
     put(l.high, shown.high ? highBefore(all) : []);
-    put(l.nifty, shown.nifty ? niftyFrom(all, shown.nifty) : []);
     series.current!.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: shown.volume ? 0.2 : 0.08 } }); // the candles stand clear of the bars
     const usual = shown.volume ? usualVolume(all) : [];
     put(l.usual, usual.flatMap((v, i) => (v === null ? [] : [{ ts: all[i].ts, value: v }])));
-    // Full colour = the volume a breakout needs; pale = less.
+    // Full colour = 1.5x the usual volume or more; pale = less.
     volume.current!.setData(!shown.volume ? [] : all.map((c, i) => ({
       time: toTime(c.ts), value: c.volume,
       color: (c.close >= c.open ? k.bull : k.bear) + (usual[i] && c.volume >= LEAD_VOLUME * usual[i]! ? "d9" : "4d"),
     })));
   }, [candles, today, shown]);
+
+  // The Nifty 50 starts at the stock's price at the left edge, over the whole width, and starts anew when he scrolls or zooms.
+  useEffect(() => {
+    const nifty = shown.nifty, line = lines.current!.nifty, scale = chart.current!.timeScale();
+    if (!nifty?.length || !candles.length) { line.setData([]); return; }
+    const all = withToday(candles, today), beside = niftyBeside(all, nifty);
+    let from = -1;
+    const draw = () => {
+      const edge = Math.min(all.length - 1, Math.max(0, Math.ceil(scale.getVisibleLogicalRange()?.from ?? 0)));
+      if (edge === from) return;
+      from = edge;
+      line.setData(niftyFrom(all, beside, edge).map((p) => ({ time: toTime(p.ts), value: p.value })));
+    };
+    draw();
+    scale.subscribeVisibleLogicalRangeChange(draw);
+    return () => scale.unsubscribeVisibleLogicalRangeChange(draw);
+  }, [candles, today, shown.nifty]);
 
   return <div ref={box} className="h-full" />;
 }

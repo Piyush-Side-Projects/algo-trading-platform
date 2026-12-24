@@ -13,15 +13,15 @@ import { chartCall } from "./chartCall";
 import { TAG_TONE, readCall } from "./call";
 import { NEED, needOf, sayOf } from "./multibagger";
 
-// What a rule reads today, and premium / discount, which he asked for as a guide. `on`: where it exists. The call's lines, volume, averages and the 20-day high start on.
+// What a rule reads today, and premium / discount, which he asked for as a guide. `on`: where it exists. The call's lines, volume, averages and the 1-year high start on.
 type Key = "call" | "fair" | "volume" | "average50" | "average40w" | "high" | "nifty";
 const INDICATORS: { key: Key; label: string; title: string; on: string[]; swatch?: string }[] = [
-  { key: "call", label: "Call", title: "Price lines of the call: bought or breakout price, stop-loss, or the price to beat", on: ["1w", "1d", "4h"] },
-  { key: "volume", label: "Volume", title: "Full colour = at least 1.5x the usual volume, which a breakout needs. The line is the average of the 20 candles before", on: ["1w", "1d", "4h"] },
+  { key: "call", label: "Call", title: "Price lines of the call: the buy or bought price, stop-loss and target, or the price to get back over", on: ["1w", "1d", "4h"] },
+  { key: "volume", label: "Volume", title: "Full colour = at least 1.5x the usual volume. The line is the average of the 20 candles before", on: ["1w", "1d", "4h"] },
   { key: "fair", label: "Premium / discount", title: "The 1-year range. Above its middle (the fair price, Fibonacci 50%) the stock is at a premium, under it at a discount. A guide, not a buy rule", on: ["1w", "1d", "4h"] },
-  { key: "average50", label: "50-day average", title: "A buy has to be above it; a breakout trade is sold under it when it is also weaker than the Nifty 50 and its sector", on: ["1d"], swatch: "var(--series-7)" },
-  { key: "high", label: "20-day high", title: "The highest price of the 20 days before: a breakout closes above it", on: ["1d"], swatch: "var(--warn-mark)" },
-  { key: "nifty", label: "vs Nifty 50", title: "The Nifty 50 over the last 3 months, started at this stock's price. The stock above the line has beaten it", on: ["1d"], swatch: "var(--series-3)" },
+  { key: "average50", label: "50-day average", title: "Up to 5% over it is a good price for a strong stock. An older breakout trade is sold under it when it is also weaker than the Nifty 50 and its sector", on: ["1d"], swatch: "var(--series-7)" },
+  { key: "high", label: "1-year high", title: "The highest price of the year before. A buy has to be within 10% of it", on: ["1d"], swatch: "var(--warn-mark)" },
+  { key: "nifty", label: "vs Nifty 50", title: "The Nifty 50, started at this stock's price at the left edge of the chart. The stock above the line has beaten it since then", on: ["1w", "1d", "4h"], swatch: "var(--series-3)" },
   { key: "average40w", label: "40-week average", title: "A Multibagger stock is sold after two weekly closes under it", on: ["1w"], swatch: "var(--series-7)" },
 ];
 const SAVED = "chartIndicators"; // the ones switched off, kept in this browser
@@ -47,7 +47,7 @@ export default function ChartWorkspace() {
   useEffect(() => {
     if (!wantNifty || nifty) return;
     let on = true;
-    api.history("NIFTY50", "1d", 100).then((c) => { if (on) setNifty(c); }).catch(() => {});
+    api.history("NIFTY50", "1d", 1000).then((c) => { if (on) setNifty(c); }).catch(() => {});
     return () => { on = false; };
   }, [wantNifty, nifty, symbol]);
   // The strip only describes the open stock: while another stock's chart is still drawn (faded, loading), it stays empty.
@@ -68,15 +68,15 @@ export default function ChartWorkspace() {
   // The call is read on the Daily and drawn on whichever timeframe is open. Memoised on its parts, not the row: the
   // row is rebuilt with every live price.
   const pos = calls.find((x) => x.symbol === symbol);
-  const buy = row?.buy, list = row?.list, beat = row?.beat, phaseDetail = row?.phaseDetail;
-  const call = useMemo(() => (analysis?.symbol === symbol ? chartCall(row, pos) : null),
-    [analysis?.symbol, symbol, pos, buy, list, beat]); // eslint-disable-line react-hooks/exhaustive-deps
+  const said = row && !pos ? readCall(row, buys) : null, order = said?.action === "buy" ? said.order : null;
+  const list = row?.list, near = row?.pick?.high, phaseDetail = row?.phaseDetail;
+  const call = useMemo(() => (analysis?.symbol === symbol ? chartCall(row, pos, order) : null),
+    [analysis?.symbol, symbol, pos, order, list, near]); // eslint-disable-line react-hooks/exhaustive-deps
   // No order and nothing held: say why, so an empty-looking chart still answers "what is the call?".
-  const growth = row?.buy ? undefined : multibagger?.rows.find((r) => r.symbol === symbol && r.stage !== "dropped"); // a live buy goes first
+  const growth = row?.pick || row?.notice ? undefined : multibagger?.rows.find((r) => r.symbol === symbol && r.stage !== "dropped"); // the live setup goes first
   const need = growth && needOf(growth, false);
-  const said = data && row && !growth && !pos && has("call") ? readCall(row, buys) : null;
   const note = data && growth && need && !pos && has("call") ? { ...NEED[need], tag: NEED[need].label, say: sayOf(growth, need) }
-    : said && said.action !== "buy" ? { ...said, tone: TAG_TONE[said.action] } : null;
+    : data && !growth && has("call") && said && said.action !== "buy" ? { ...said, tone: TAG_TONE[said.action] } : null;
   // Phase of the timeframe on screen; 4H shows the Daily phase.
   const phase = interval === "4h" ? phaseDetail?.current ?? data?.phase?.higher : data?.phase?.current;
   const stale = !!analysis && (analysisLoading || analysis.symbol !== symbol || analysis.interval !== interval);

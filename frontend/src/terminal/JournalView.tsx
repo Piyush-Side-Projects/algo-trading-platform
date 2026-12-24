@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../api";
 import type { JournalEntry } from "../types";
 import { useDesk } from "./desk";
+import { BySetup, setupName } from "./setups";
 
 const jc = columnHelper<JournalEntry>();
 const d = (ts: string | null) => (ts ? new Date(ts).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "–");
@@ -20,6 +21,7 @@ const columns = [
       </span>
     ),
   }),
+  jc.accessor((r) => setupName(r.setup), { id: "setup", header: "Setup", meta: { width: 112 }, cell: (c) => <span className={c.row.original.setup ? "text-fg" : "text-fg-3"}>{c.getValue()}</span> }),
   jc.accessor((r) => r.result_r ?? -999, {
     id: "r", header: "R", meta: { numeric: true, width: 56 },
     cell: (c) => { const r = c.row.original.result_r; return r == null ? <span className="text-fg-3">open</span> : <span className={r >= 0 ? "text-bull" : "text-bear"}>{r >= 0 ? "+" : ""}{r.toFixed(2)}</span>; },
@@ -54,8 +56,12 @@ export default function JournalView() {
       </dl>
       {(t?.blocked || guard?.blocked) && <p className="mb-3 max-w-[72ch] rounded-sm bg-bear-tint px-3 py-2 text-[12px] text-bear">{t?.blocked ? t.reason : guard?.reason}</p>}
       {t?.journal_needed && <p className="mb-3 max-w-[72ch] rounded-sm bg-warn-tint px-3 py-2 text-[12px] text-warn">The last losing trade needs a line in its notes before the next buy.</p>}
+      {entries.length > 0 && <section className="mb-4 max-w-[640px] rounded-sm border border-hairline bg-panel" aria-label="Results by setup">
+        <h3 className="border-b border-hairline px-3 py-2 text-[13px] font-semibold">Results by setup</h3>
+        <BySetup what="Trades" items={entries.map((e) => ({ setup: e.setup, right: e.result_r == null ? null : e.result_r > 0, r: e.result_r ?? undefined }))} />
+      </section>}
       <section className="rounded-sm border border-hairline bg-panel">
-        <DataTable className="min-w-[760px] table-fixed" data={entries} columns={columns} rowKey={(r) => r.plan_id} initialSort={[{ id: "opened_at", desc: true }]}
+        <DataTable className="min-w-[872px] table-fixed" data={entries} columns={columns} rowKey={(r) => r.plan_id} initialSort={[{ id: "opened_at", desc: true }]}
           empty="No trades yet" />
       </section>
     </div>

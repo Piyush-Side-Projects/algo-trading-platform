@@ -46,11 +46,11 @@ class PositionCall(BaseModel):
     headline: str  # the call in one line: "Move stop to 2,512.40 on Kite"
     detail: str  # why, from the chart
     book_quantity: int | None = None  # shares to sell for this call (partial or exit)
-    exit_reason: str | None = None  # stop | target | opposing_choch, for the journal
+    exit_reason: str | None = None  # one of risk/management.VALID_EXITS, for the journal
     as_of: datetime | None = None  # close of the candle the call was read on
     adopted: bool = False  # a holding from before the app, managed from the day it was taken over
     kite_avg_price: float | None = None  # Kite's average buy price of an adopted holding
-    rule: Literal["breakout", "multibagger", "old"] | None = None  # bought on the live rules (calls/breakout.py), held for the long run (growth/hold.py), or managed by the plan below
+    rule: Literal["strong", "notice", "breakout", "multibagger", "old"] | None = None  # the live setup and its notices (picks/exits.py), the breakout rules before it (calls/breakout.py), held for the long run (growth/hold.py), or managed by the plan below
     average: float | None = None  # the average it is sold under: 50 days for a breakout, 40 weeks for a multibagger
 
 

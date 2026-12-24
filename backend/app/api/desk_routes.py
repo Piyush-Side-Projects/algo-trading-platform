@@ -8,15 +8,16 @@ from pydantic import BaseModel
 from app.api import deps
 from app.api.cloud_routes import quotes
 from app.api.routes import _specs
-from app.backtest.store import BundleStore, get_bundle_store
 from app.broker import BrokerAccount, BrokerNotConnected
 from app.broker.base import AccountFunds, AccountStatus, BrokerOrder, BrokerPosition, Fill, Holding, account_value
-from app.calls.breakout import BuyOrder, describe, plan_orders
 from app.calls.desk import CheckIn, CheckInAnswer, SyncResult, TradeDesk
 from app.calls.manage import PositionCall
-from app.calls.sizing import read_balance
+from app.calls.sizing import LOG_IN, read_balance
 from app.cloud.store import Store, get_store
 from app.market_calendar import is_open
+from app.picks.company import Answers, account as peak, restart_peak
+from app.picks.orders import BuyOrder, is_buy, plan
+from app.picks.rules import sort_out
 from app.report import build_report
 from app.report.report import Report
 from app.core.models import ParamSpec
@@ -122,63 +123,39 @@ def answer_check_in(check_in_id: str, a: CheckInAnswer, d: TradeDesk = Depends(d
     return d.answer(check_in_id, a)
 
 
-# ---------- tonight's buys and the live rules ----------
+# ---------- tonight's buys ----------
 
 class Buys(BaseModel):
     as_of: str | None = None  # the evening of the scan
-    market: dict | None = None  # the Nifty 50 against its 50-day average: {"date", "nifty", "average", "rising"}
-    note: str = ""  # why there can be no buys tonight
     orders: list[BuyOrder] = []
+    paused: str = ""  # the account fell too far from its peak
 
 
 @router.get("/calls/buys", response_model=Buys)
 def buys(g: RiskGate = Depends(deps.fresh_gate), a: BrokerAccount = Depends(deps.account), store: Store = Depends(get_store)):
-    """The buys of the last evening scan for the next open, strongest first, sized from the real Kite account."""
+    """The buys for the next open, sized from the real Kite account (app/picks/orders.py)."""
     head, rows = store.latest_scan()
-    if not head or "market" not in head:  # nothing stored, or a scan from before the live rules
-        return Buys(as_of=head.get("as_of") if head else None, note="The new rules start with the next evening scan.")
-    called, live = [r["symbol"] for r in rows if r.get("buy")], {}
+    rows = sort_out(rows, Answers(store))
+    called, live = [r["symbol"] for r in rows if is_buy(r)], {}
     now = datetime.now(timezone.utc)
     if called and is_open(now):
         try:
             live = {q["symbol"]: q["ltp"] for q in quotes(",".join(called), store)["quotes"]}
         except HTTPException:  # no live prices: the evening's are shown
             live = {}
-    orders = plan_orders(rows, g, read_balance(a) if called else None, now, live)
-    return Buys(as_of=head["as_of"], market=head["market"], note=(head.get("sources") or {}).get("live_rules", ""), orders=orders)
+    bal = read_balance(a) if called else None
+    orders = plan(rows, g, bal, now, peak(store, bal.equity if bal else None), live)
+    return Buys(as_of=head.get("as_of") if head else None, orders=orders, paused=next((o.why for o in orders if o.state == "paused"), ""))
 
 
-class Evidence(BaseModel):
-    """What the Test tab measured for the live rules: Nifty 500, 2 years, ₹1 lakh (backtest/lab.py)."""
-    trades: int
-    return_pct: float
-    first_year_pct: float
-    second_year_pct: float
-    fall_pct: float | None = None
-    random_low: float | None = None  # the same calls bought in random order: 1 in 10 did worse, the middle, 1 in 10 did better
-    random_middle: float | None = None
-    random_high: float | None = None
-    tried: int  # how many setups were compared: the best of many always looks better than it is
-
-
-class Strategy(BaseModel):
-    rule: str
-    base: dict
-    on_top: list[dict]
-    evidence: Evidence | None = None
-
-
-@router.get("/strategy", response_model=Strategy)
-def strategy(g: RiskGate = Depends(deps.fresh_gate), bundles: BundleStore = Depends(get_bundle_store)):
-    """The live rules in words, with the numbers the code uses, and what the test measured for them."""
-    out = Strategy(**describe(g.params))
-    lab = ((bundles.load("lab") or {}).get("results") or {}).get("nifty500:24") or {}
-    row = next((x for x in lab.get("stay_exits", []) if x["key"] == out.rule), None)
-    if row:
-        luck = next((x["order"] for x in lab.get("luck", []) if x["key"] == out.rule), {})
-        out.evidence = Evidence(trades=row["trades"], return_pct=row["return_pct"], first_year_pct=row["first_half_pct"], second_year_pct=row["second_half_pct"],
-                                fall_pct=(row.get("fall") or {}).get("pct"), random_low=luck.get("low"), random_middle=luck.get("middle"), random_high=luck.get("high"), tried=lab["tried"])
-    return out
+@router.post("/calls/resume")
+def resume(a: BrokerAccount = Depends(deps.account), store: Store = Depends(get_store)) -> dict[str, float]:
+    """He has looked at why the account fell: buy again, and measure the next fall from here."""
+    bal = read_balance(a)
+    if bal is None:
+        raise HTTPException(409, LOG_IN)
+    restart_peak(store, bal.equity)
+    return {"peak": bal.equity}
 
 
 # ---------- management calls ----------
@@ -207,6 +184,7 @@ class JournalRow(BaseModel):
     tilt_signs: list[str] = []
     stages_passed: int | None = None
     rules_version: str | None = None
+    setup: str | None = None  # the setup it was bought on (TradePlan.entry_model); None = not known, never guessed
     adopted: bool = False  # a holding from before the app, measured from the day it was taken over
     kite_avg_price: float | None = None
 
@@ -230,7 +208,7 @@ def journal(g: RiskGate = Depends(deps.fresh_gate)):
                                closed_at=r.closed_at, result_r=r.result_r, exit_reason=e.exit_reason if e else None,
                                warnings=e.warnings if e else [], gate_breaches=r.refusals, emotions=r.emotions,
                                flags=behaviour_flags(r, allr, g.params.risk_pct, g.params.big_win_r, PsychParams()),
-                               tilt_signs=record_signs(r), stages_passed=plan.stages_passed, rules_version=plan.rules_version,
+                               tilt_signs=record_signs(r), stages_passed=plan.stages_passed, rules_version=plan.rules_version, setup=plan.entry_model or None,
                                adopted=r.adopted, kite_avg_price=r.kite_avg_price))
     rows.sort(key=lambda x: x.opened_at, reverse=True)
     return Journal(entries=rows, emotions=list(EMOTIONS))

@@ -37,6 +37,8 @@ INDEX_CLOSE_URL = "https://nsearchives.nseindia.com/content/indices/ind_close_al
 FO_BAN_URL = "https://nsearchives.nseindia.com/archives/fo/sec_ban/fo_secban_{d:%d%m%Y}.csv"
 NSE_HOME = "https://www.nseindia.com/"
 SURVEILLANCE_URL = "https://nsearchives.nseindia.com/content/cm/REG1_IND{d:%d%m%y}.csv"
+PR_URL = "https://nsearchives.nseindia.com/archives/equities/bhavcopy/pr/PR{d:%d%m%y}.zip"
+PE_URL = "https://nsearchives.nseindia.com/content/equities/peDetail/PE_{d:%d%m%y}.csv"
 DELIVERY_URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{d:%d%m%Y}.csv"
 
 
@@ -138,6 +140,112 @@ def fetch_delivery(d: date, timeout: float = 30) -> dict[str, list[float]]:
     return rows
 
 
+def parse_share_counts(raw_csv: str) -> dict[str, int]:
+    """Symbol -> issued shares, from the market value file in NSE's daily report zip."""
+    out = {}
+    for row in csv.DictReader(io.StringIO(raw_csv)):
+        row = {k.strip(): (v or "").strip() for k, v in row.items() if k}
+        try:
+            n = int(float(row["Issue Size"]))
+        except (KeyError, ValueError):
+            continue
+        if n > 0 and (row.get("Series") == "EQ" or row["Symbol"] not in out):
+            out[row["Symbol"]] = n
+    return out
+
+
+def fetch_share_counts(d: date, timeout: float = 30) -> dict[str, int]:
+    try:
+        with zipfile.ZipFile(io.BytesIO(_get(PR_URL.format(d=d), timeout=timeout))) as z:
+            name = next(n for n in z.namelist() if n.lower().startswith("mcap"))
+            rows = parse_share_counts(z.read(name).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise NotPublished(f"No daily report for {d}")
+        raise NseError(f"share counts: {e}")
+    except (urllib.error.URLError, TimeoutError, zipfile.BadZipFile, StopIteration) as e:
+        raise NseError(f"share counts: {e}")
+    if not rows:
+        raise NseError(f"share counts of {d} could not be read")
+    return rows
+
+
+@dataclass
+class DayReport:
+    """What the setup reads from NSE's daily report zip."""
+    caps: dict[str, float]  # symbol -> company value in crore
+    news: list[tuple[str, str]]  # (symbol, text) of every announcement since the afternoon before
+
+
+def parse_market_caps(raw_csv: str) -> dict[str, float]:
+    out = {}
+    for row in csv.DictReader(io.StringIO(raw_csv)):
+        row = {k.strip(): (v or "").strip() for k, v in row.items() if k}
+        try:
+            cap = float(next(v for k, v in row.items() if k.startswith("Market Cap"))) / 1e7
+        except (ValueError, StopIteration):
+            continue
+        if cap > 0 and row.get("Series") in ("EQ", "BE") and (row["Series"] == "EQ" or row["Symbol"] not in out):
+            out[row["Symbol"]] = cap
+    return out
+
+
+def parse_announcements(raw: str) -> list[tuple[str, str]]:
+    """Lines of "Company Name SYMBOL : text"."""
+    out = []
+    for line in raw.splitlines()[1:]:
+        who, sep, text = line.partition(" : ")
+        if sep and who.split():
+            out.append((who.split()[-1], " ".join(text.split())))
+    return out
+
+
+def fetch_day_report(d: date, timeout: float = 30) -> DayReport:
+    try:
+        with zipfile.ZipFile(io.BytesIO(_get(PR_URL.format(d=d), timeout=timeout))) as z:
+            read = lambda start: z.read(next(n for n in z.namelist() if re.match(rf"{start}\d", n.lower()))).decode("latin-1")
+            out = DayReport(parse_market_caps(read("mcap")), parse_announcements(read("an")))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise NotPublished(f"No daily report for {d}")
+        raise NseError(f"daily report: {e}")
+    except (urllib.error.URLError, TimeoutError, StopIteration) as e:
+        raise NseError(f"daily report of {d}: {e}")
+    except zipfile.BadZipFile:  # NSE answers a day without a file with a web page
+        raise NotPublished(f"No daily report for {d}")
+    if not out.caps:
+        raise NseError(f"daily report of {d} could not be read")
+    return out
+
+
+def parse_pe(raw_csv: str) -> dict[str, float]:
+    """Symbol -> P/E on the last four quarters. A company with a loss has none."""
+    out = {}
+    for row in csv.DictReader(io.StringIO(raw_csv)):
+        row = {k.strip(): (v or "").strip() for k, v in row.items() if k}
+        try:
+            pe = float(row["SYMBOL P/E"])
+        except (KeyError, ValueError):
+            continue
+        if pe > 0:
+            out[row["SYMBOL"]] = pe
+    return out
+
+
+def fetch_pe(d: date, timeout: float = 30) -> dict[str, float]:
+    try:
+        rows = parse_pe(_get(PE_URL.format(d=d), timeout=timeout).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise NotPublished(f"No P/E file for {d}")
+        raise NseError(f"P/E file: {e}")
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise NseError(f"P/E file: {e}")
+    if len(rows) < 500:
+        raise NotPublished(f"No P/E file for {d}")
+    return rows
+
+
 def fetch_fo_ban(d: date) -> set[str]:
     """Stocks in the F&O ban period that day (NSE archive CSV)."""
     try:
@@ -184,13 +292,22 @@ def _symbols(payload: object) -> set[str]:
 
 
 def parse_surveillance(raw_csv: str) -> set[str]:
-    """Symbols under GSM, long-term or short-term ASM from NSE's daily surveillance indicator file (REG1_IND). 100 or blank
-    = not under it; every other value is a stage, 0 included."""
+    """Symbols under GSM, long-term or short-term ASM."""
+    return _flagged(raw_csv, ("gsm", "long term additional surv", "short term additional surv"))
+
+
+def parse_pledged(raw_csv: str) -> set[str]:
+    """Symbols NSE lists for a very high pledge: under its pledge measures, or over half of the company's shares locked by the promoters."""
+    return _flagged(raw_csv, ("pledge", "total pledge", "the overall encumbered share"))
+
+
+def _flagged(raw_csv: str, names: tuple[str, ...]) -> set[str]:
+    """From NSE's daily surveillance indicator file (REG1_IND). 100 or blank = not under it; every other value is a stage, 0 included."""
     rows = csv.reader(io.StringIO(raw_csv))
     head = [h.strip().lower().replace("_", " ") for h in next(rows, [])]
     try:
         sym = head.index("symbol")
-        cols = [next(i for i, h in enumerate(head) if h.startswith(name)) for name in ("gsm", "long term additional surv", "short term additional surv")]
+        cols = [next(i for i, h in enumerate(head) if h.startswith(name)) for name in names]
     except (ValueError, StopIteration):  # never read a changed file as "nothing is under surveillance"
         raise NseError("surveillance file: its columns have changed")
     out, seen = set(), 0
@@ -205,24 +322,36 @@ def parse_surveillance(raw_csv: str) -> set[str]:
     return out
 
 
-def fetch_surveillance(today: date | None = None) -> set[str]:
-    """Stocks under ASM (long + short term) or GSM: the newest daily file of the past week. The website's own lists refuse
-    cloud servers (403), so they are only the fallback."""
+def _surveillance_file(today: date | None) -> str:
+    """The newest daily file of the past week."""
     today, why = today or datetime.now(IST).date(), "none published in the past week"
     for back in range(7):
         try:
-            return parse_surveillance(_get(SURVEILLANCE_URL.format(d=today - timedelta(days=back))).decode("utf-8", "replace"))
+            return _get(SURVEILLANCE_URL.format(d=today - timedelta(days=back))).decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             why = str(e)
             if e.code != 404:
                 break
-        except (urllib.error.URLError, TimeoutError, NseError) as e:
+        except (urllib.error.URLError, TimeoutError) as e:
             why = str(e)
             break
+    raise NseError(f"surveillance file: {why}")
+
+
+def fetch_surveillance(today: date | None = None) -> set[str]:
+    """Stocks under ASM (long + short term) or GSM. The website's own lists refuse cloud servers (403), so they are only the fallback."""
+    try:
+        return parse_surveillance(_surveillance_file(today))
+    except NseError as e:
+        why = e
     try:
         return _symbols(nse_api("reportASM")) | _symbols(nse_api("reportGSM"))
     except NseError as e:
-        raise NseError(f"surveillance file: {why}; {e}")
+        raise NseError(f"{why}; {e}")
+
+
+def fetch_pledged(today: date | None = None) -> set[str]:
+    return parse_pledged(_surveillance_file(today))
 
 
 BOARD_MEETINGS_RSS = "https://nsearchives.nseindia.com/content/RSS/Board_Meetings.xml"

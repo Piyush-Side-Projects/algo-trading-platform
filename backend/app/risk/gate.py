@@ -46,6 +46,7 @@ def style_of(plan: TradePlan) -> str:
     return base + (f", {plan.targets[0].close_pct:g}% partial" if len(plan.targets) > 1 else "")
 
 RISK_TOLERANCE = 1.005  # rounding slack on the 1R check
+SIZED_BY_MONEY = ("strong", "notice", "multibagger")  # their stop is far away on purpose; the position itself is kept small (picks/orders.py, growth/hold.py)
 BREAKOUT_TOLERANCE = 1.1  # the open can be a little above the price the shares were worked out at
 
 
@@ -250,7 +251,7 @@ class RiskGate:
             stop_fill = req.stop_price * (1 - self.exec_params.stop_slippage_pct / 100)
         risk = (ref - stop_fill) * req.quantity
         signs = candidate_signs(list(self.records.values()), self.clock(), self.params,
-                                risk / equity * 100 if equity and plan.entry_model != "multibagger" else None, plan)
+                                risk / equity * 100 if equity and plan.entry_model not in SIZED_BY_MONEY else None, plan)
         allsigns = sorted(set(signs) | set(t.tilt_signs_today))
         self._pending_signs = signs
         if self.params.tilt_stop_signs and len(allsigns) >= self.params.tilt_stop_signs:
@@ -272,7 +273,7 @@ class RiskGate:
                      t: TiltStatus, g: GuardStatus) -> str | None:
         """The size rules: risk against 1R (lowered by tilt, a mitigation block or the live rollout) and the position cap."""
         cap = equity * self.params.max_position_pct / 100
-        if plan.entry_model == "multibagger":  # its stop is far away on purpose; the position itself is kept small (growth/hold.py)
+        if plan.entry_model in SIZED_BY_MONEY:
             return None if ref * req.quantity <= cap else f"needs ₹{ref * req.quantity:,.0f}, above the max position size (₹{cap:,.0f}, {self.params.max_position_pct:g}% of equity)"
         one_r = equity * self.params.risk_pct / 100
         if t.risk_factor < 1 and risk > one_r * t.risk_factor * RISK_TOLERANCE:

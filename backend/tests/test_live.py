@@ -98,6 +98,15 @@ def test_surveillance_file():
             nse_eod.parse_surveillance(bad)
 
 
+def test_very_high_pledges():
+    head = HEAD + ",Pledge,Add-on_PB,Total Pledge,The Overall encumbered share in the scrip is more than 50 Percent."
+    rows = [f"NA,OK{i},N,A,EQ,100,100,100,100,100,1,100,100" for i in range(1200)] + [
+        "NA,MEASURE,N,A,EQ,100,100,100,100,1,100,100,100", "NA,ALL,N,A,EQ,100,100,100,100,100,100,1,100", "NA,LOCKED,N,A,EQ,100,100,100,100,100,100,100,0"]
+    assert nse_eod.parse_pledged("\n".join([head, *rows])) == {"MEASURE", "ALL", "LOCKED"}
+    with pytest.raises(nse_eod.NseError):
+        nse_eod.parse_pledged("\n".join([HEAD, *rows]))
+
+
 def test_universe_adds_held_and_multibagger_stocks_and_drops_surveilled_ones(monkeypatch):
     more = {"GROW": "INE000GROW01", "WATCHED": "INE00WATCH01", "BOUGHT": "INE0BOUGHT01"}
     feeds = FakeFeeds()
@@ -107,6 +116,7 @@ def test_universe_adds_held_and_multibagger_stocks_and_drops_surveilled_ones(mon
     src = feeds.sources()
     src.index_list = lambda: [{"symbol": s, "isin": i, "name": s, "sector": "IT"} for s, i in SYMS.items() if s not in more]
     src.surveillance = lambda: {"TCS", "WATCHED", "BOUGHT"}
+    src.day_report = lambda d: nse_eod.DayReport({s: 20_000.0 for s in SYMS if s not in more}, [])  # the three don't pass the numbers
     store, candles = MemoryStore(), MemoryCandleStore()
     for s in ("GROW", "WATCHED"):
         book.add(store, s, by="you", stage="watching")
@@ -116,7 +126,7 @@ def test_universe_adds_held_and_multibagger_stocks_and_drops_surveilled_ones(mon
     _, rows = store.latest_scan()
     got = {r["symbol"]: r for r in rows}
     assert set(got) == set(SYMS) - {"TCS", "WATCHED"}  # what he holds stays, whatever its state
-    assert got["GROW"]["list"] == got["BOUGHT"]["list"] == "universe" and "Multibagger" in got["GROW"]["reason"] and "hold" in got["BOUGHT"]["reason"]
+    assert got["GROW"]["list"] == got["BOUGHT"]["list"] == "own" and "Multibagger" in got["GROW"]["reason"] and "hold" in got["BOUGHT"]["reason"]
     assert got["GROW"]["close"] and got["GROW"]["data"]["4h"]["status"] == "ok"
     assert out["left_out"] == {"WATCHED": "under ASM/GSM surveillance"}
     src.surveillance = lambda: set()  # it comes back the evening it is off the list, not a week later
