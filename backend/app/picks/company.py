@@ -1,9 +1,10 @@
 """The company checks behind Radar, answered by the app. Three come from the results at Upstox (read by the growth job), two from the
-files companies send to NSE (growth/filings.py), one from the news watch (growth/news.py).
+files companies send to NSE (growth/filings.py, growth/reports.py), one from the news watch (growth/news.py).
 
 An answer is True, False or None. None means not known yet: it is shown as open and stops a buy, it never counts as passed. An open
 check can be ticked by hand after reading the filing; one that failed can't. NSE lists no older files, so for most stocks the pledge
-check is answered by the first shareholding filing after January 2027 and the auditor check by the yearly accounts in May.
+check is answered by the first shareholding filing after January 2027 and, where growth/reports.py has no report, the auditor check by
+the yearly accounts in May.
 
 Store:  PICKFIG <SYMBOL>  the results      PICK <SYMBOL>  his ticks      PICKSTATE ACCOUNT  when the setup started, and the account's peak"""
 from __future__ import annotations
@@ -115,6 +116,7 @@ class Answers:
     def __init__(self, store: Store) -> None:
         self.figures, self.filed, self.hand = (book.by_symbol(store, pk) for pk in (FIGURES, book.FILED, HAND))
         self.news = book.news(store)
+        self.pledged = store.get(STATE, "PLEDGED") or {}
 
     def checks(self, symbol: str) -> list[dict]:
         ticked = (self.hand.get(symbol) or {}).get("ticks") or {}
@@ -125,12 +127,19 @@ class Answers:
             c = (results if key in FROM_RESULTS else filed).get(key) or {}
             ok = c.get("ok")
             row = {"key": key, "ok": ok, "text": c.get("text") or OPEN[key], "link": c.get("link"), "look": LOOK[key]}
-            if ok is None and key in ticked:
+            if key == "pledge" and symbol in (self.pledged.get("symbols") or []):
+                row.update(ok=False, text=f"NSE listed it for a very high pledge on {_day(self.pledged['as_of'])}", link=None)
+            elif ok is None and key in ticked:
                 row.update(ok=True, by="you", text=f"{SEEN[key]}. You checked it on {_day(ticked[key])}")
             out.append(row)
         waiting = book.to_review(self.news.get(symbol, []))
         out.append({"key": "news", "ok": not waiting, "text": f"Read this filing first: {waiting[0]['title']}" if waiting else "No bad news waiting to be read"})
         return out
+
+
+def save_pledged(store: Store, symbols: set[str], as_of: str) -> None:
+    """NSE's daily list of very high pledges can only fail a stock: not being on it doesn't mean nothing is pledged."""
+    book.save(store, STATE, "PLEDGED", {"symbols": sorted(symbols), "as_of": as_of})
 
 
 def _day(iso: str) -> str:

@@ -303,7 +303,7 @@ class FakeFeeds:
     def sources(self) -> Sources:
         return Sources(day_report=self.report, pe=self.pe, companies=dict, bhavcopy=self.bhav, history=self.history,
                        index_list=lambda: self._lists([{"symbol": s, "isin": i, "name": s, "sector": "IT"} for s, i in SYMS.items()]),
-                       surveillance=lambda: self._lists(set()), results=lambda names=None: self._lists({}),
+                       surveillance=lambda: self._lists(set()), pledged=lambda: self._lists(set()), results=lambda names=None: self._lists({}),
                        fo_ban=lambda d: self._lists(set()), index_close=self.index_close, kite_master=lambda: {"TCS": {"kite_token": 1, "kite_symbol": "TCS"}},
                        upstox_master=lambda: {})
 

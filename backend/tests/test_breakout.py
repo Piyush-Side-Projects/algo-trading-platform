@@ -232,7 +232,7 @@ def test_the_evening_job_keeps_what_the_sell_rule_needs_and_calls_no_breakout(wo
         monkeypatch.setattr(f"app.jobs.evening.{name}", value)
     src = Sources(bhavcopy=lambda x: {f"S{k[1:]}": nse_eod.BhavRow(f"S{k[1:]}", k, "EQ", next(c for c in v if signals.ist_day(c) == today), 1e9) for k, v in candles.items()},
                   history=lambda *a: [], index_list=lambda: [{"symbol": f"S{k[1:]}", "isin": k, "name": k, "sector": x} for k, x in sectors.items()],
-                  surveillance=set, results=lambda names=None: {}, fo_ban=lambda x: set(), index_close=lambda x: candle(x, *[nifty[d]] * 4, 1),
+                  surveillance=set, pledged=set, results=lambda names=None: {}, fo_ban=lambda x: set(), index_close=lambda x: candle(x, *[nifty[d]] * 4, 1),
                   kite_master=dict, upstox_master=dict, day_report=lambda x: nse_eod.DayReport({}, []), pe=lambda x: {})
     out = EveningJob(store, saved, today=today, sources=src, bundles=bundles).run()
     assert out["as_of"] == d and out["market"]["rising"] and bundles.load("live")["against"].keys() == {s["symbol"] for s in stocks.values()}

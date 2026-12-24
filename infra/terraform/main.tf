@@ -59,8 +59,8 @@ locals {
     }
     filings = {
       handler     = "app.lambda_handler.filings"
-      description = "Results and shareholding files on NSE: auditor, related-party deals and pledges of the Multibagger stocks."
-      memory      = 512
+      description = "Results and shareholding files on NSE: auditor, related-party deals and pledges of the stocks on the lists."
+      memory      = 1024 # yearly reports are PDFs of up to 20 MB
       timeout     = 240
       schedule    = "cron(*/5 8-23 ? * * *)" # the feeds name only the last 20 files
       retries     = 0

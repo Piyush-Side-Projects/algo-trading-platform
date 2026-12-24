@@ -98,6 +98,15 @@ def test_surveillance_file():
             nse_eod.parse_surveillance(bad)
 
 
+def test_very_high_pledges():
+    head = HEAD + ",Pledge,Add-on_PB,Total Pledge,The Overall encumbered share in the scrip is more than 50 Percent."
+    rows = [f"NA,OK{i},N,A,EQ,100,100,100,100,100,1,100,100" for i in range(1200)] + [
+        "NA,MEASURE,N,A,EQ,100,100,100,100,1,100,100,100", "NA,ALL,N,A,EQ,100,100,100,100,100,100,1,100", "NA,LOCKED,N,A,EQ,100,100,100,100,100,100,100,0"]
+    assert nse_eod.parse_pledged("\n".join([head, *rows])) == {"MEASURE", "ALL", "LOCKED"}
+    with pytest.raises(nse_eod.NseError):
+        nse_eod.parse_pledged("\n".join([HEAD, *rows]))
+
+
 def test_universe_adds_held_and_multibagger_stocks_and_drops_surveilled_ones(monkeypatch):
     more = {"GROW": "INE000GROW01", "WATCHED": "INE00WATCH01", "BOUGHT": "INE0BOUGHT01"}
     feeds = FakeFeeds()

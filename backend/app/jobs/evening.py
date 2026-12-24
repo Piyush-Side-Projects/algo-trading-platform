@@ -64,7 +64,7 @@ HISTORY_PARALLEL = 4        # Upstox calls at once (app/data/upstox.py also spac
 NSE_WORKERS = 4             # parallel NSE archive downloads
 HISTORY_DAYS = 760          # calendar days of NSE daily files to load (~2 years, about 520 sessions)
 HISTORY_TARGET = 500        # sessions (~2 years) a stock should have before the NSE backfill stops for it
-SOFT_SOURCES = {"results_calendar"}  # badge-only data (results soon)
+SOFT_SOURCES = {"pledged", "results_calendar"}  # badge-only data (results soon)
 BACKFILL_BELOW = 500        # stored daily bars (~2 years) under which Upstox is asked for the full adjusted history (4 years)
 
 
@@ -97,6 +97,7 @@ class Sources:
     index_list: Callable[[], list[dict]] = lambda: nse_eod.fetch_index_list(
         nse_eod.INDEX_LIST_URLS.get(settings.universe_index, nse_eod.NIFTY200_URL))
     surveillance: Callable[[], set[str]] = nse_eod.fetch_surveillance
+    pledged: Callable[[], set[str]] = nse_eod.fetch_pledged
     results: Callable[..., dict[str, str]] = nse_eod.fetch_results_calendar  # (symbol -> company name)
     fo_ban: Callable[[date], set[str]] = nse_eod.fetch_fo_ban
     index_close: Callable[[date], Candle | None] = nse_eod.fetch_index_close
@@ -624,6 +625,8 @@ class EveningJob:
             except Exception as e:
                 log.exception("scan failed for %s", c["symbol"])
                 rows.append({"symbol": c["symbol"], "isin": c["isin"], "list": "own", "reason": f"Scan error: {e}"})
+        if (pledged := _try(self.src.pledged, label="pledged", notes=self.notes)) is not None:
+            company.save_pledged(self.store, pledged, as_of)
         rows = rules.sort_out(rows, company.Answers(self.store))
         counts = {k: sum(1 for r in rows if r.get("list") == k) for k in rules.LISTS}
         bad = [r["symbol"] for r in rows if any((q or {}).get("status") != "ok" for q in (r.get("data") or {}).values())]

@@ -131,6 +131,17 @@ def test_a_tick_answers_an_open_check_but_never_a_failed_one():
     assert next(c for c in place(s)["company"] if c["key"] == "auditor")["ok"] is None
 
 
+def test_a_very_high_pledge_at_nse_fails_whatever_was_said_before():
+    s = answered(filed=CLEAN)
+    assert place(s)["list"] == "opportunity"
+    company.save_pledged(s, {"AAA"}, "2026-12-24")
+    company.tick(s, "AAA", "pledge", True)
+    r = place(s)
+    assert r["list"] == "universe" and "very high pledge on 24 Dec 2026" in r["reason"]
+    company.save_pledged(s, {"BBB"}, "2026-12-28")
+    assert place(s)["list"] == "opportunity"
+
+
 def test_bad_news_holds_a_buy_until_it_is_read():
     s = answered()
     book.add_news(s, {"symbol": "AAA", "at": "2026-12-23T10:00:00+05:30", "level": "serious", "kind": "auditor", "title": "The auditor resigned", "text": ""}, "k")
@@ -274,7 +285,7 @@ def evening(monkeypatch, store, news=(), size=True, held=()):
         monkeypatch.setattr(f"app.jobs.evening.{name}", 0)
     caps = {s: 10_000.0 for s in stocks}
     src = Sources(bhavcopy=lambda d: {s: nse_eod.BhavRow(s, f"INE{s}", "EQ", bars(c)[-1], 1e9) for s, c in stocks.items()}, history=lambda *a: [],
-                  index_list=lambda: [{"symbol": "BBB", "isin": "INEBBB", "name": "B", "sector": "IT"}], surveillance=set, results=lambda names=None: {}, fo_ban=lambda d: set(),
+                  index_list=lambda: [{"symbol": "BBB", "isin": "INEBBB", "name": "B", "sector": "IT"}], surveillance=set, pledged=set, results=lambda names=None: {}, fo_ban=lambda d: set(),
                   index_close=lambda d: bars([24_000.0])[0], kite_master=dict, upstox_master=dict, companies=dict,
                   day_report=lambda d: nse_eod.DayReport(caps, list(news) if d == TODAY else []),
                   pe=lambda d: {s: 40.0 if (ago := (TODAY - d).days) < 100 or s == "GIFT" else 50.0 if ago < 300 else 60.0 for s in stocks})
