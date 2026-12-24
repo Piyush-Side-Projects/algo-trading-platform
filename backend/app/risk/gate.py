@@ -250,7 +250,7 @@ class RiskGate:
             stop_fill = req.stop_price * (1 - self.exec_params.stop_slippage_pct / 100)
         risk = (ref - stop_fill) * req.quantity
         signs = candidate_signs(list(self.records.values()), self.clock(), self.params,
-                                risk / equity * 100 if equity else None, plan)
+                                risk / equity * 100 if equity and plan.entry_model != "multibagger" else None, plan)
         allsigns = sorted(set(signs) | set(t.tilt_signs_today))
         self._pending_signs = signs
         if self.params.tilt_stop_signs and len(allsigns) >= self.params.tilt_stop_signs:
@@ -271,6 +271,9 @@ class RiskGate:
     def _size_reason(self, req: OrderRequest, plan: TradePlan, ref: float, stop_fill: float, risk: float, equity: float,
                      t: TiltStatus, g: GuardStatus) -> str | None:
         """The size rules: risk against 1R (lowered by tilt, a mitigation block or the live rollout) and the position cap."""
+        cap = equity * self.params.max_position_pct / 100
+        if plan.entry_model == "multibagger":  # its stop is far away on purpose; the position itself is kept small (growth/hold.py)
+            return None if ref * req.quantity <= cap else f"needs ₹{ref * req.quantity:,.0f}, above the max position size (₹{cap:,.0f}, {self.params.max_position_pct:g}% of equity)"
         one_r = equity * self.params.risk_pct / 100
         if t.risk_factor < 1 and risk > one_r * t.risk_factor * RISK_TOLERANCE:
             ok = int(one_r * t.risk_factor // (ref - stop_fill))
@@ -300,7 +303,6 @@ class RiskGate:
         if g.max_risk_pct_now is not None and risk / equity * 100 > g.max_risk_pct_now * RISK_TOLERANCE:
             return (f"no sizing up after a big win: this risks {risk / equity * 100:.2f}% of equity, more than the "
                     f"{g.max_risk_pct_now:.2f}% used on the winning trade")
-        cap = equity * self.params.max_position_pct / 100
         if ref * req.quantity > cap:
             return f"needs ₹{ref * req.quantity:,.0f}, above the max position size (₹{cap:,.0f}, {self.params.max_position_pct:g}% of equity)"
         return None

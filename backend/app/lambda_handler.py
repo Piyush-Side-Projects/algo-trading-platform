@@ -6,8 +6,10 @@ evening  the 6:30 PM IST scan; invoke by hand with {"refresh_universe": true} to
 morning  8:30 AM IST: the Kite login link alert
 market   every 5 minutes, 9:15-15:35 IST: new fills booked (saved in DynamoDB) with a check-in alert, holdings
          from before the app adopted, and alerts when a management call asks to change the stop-loss, book or exit
+growth   every 30 minutes, 8:25 AM to 11:55 PM IST, every day: exchange filings of the Multibagger list and held stocks, their
+         figures after new results, and the search for new companies after each results season (app/growth)
 backtest every 20 minutes, 7:00-9:40 PM IST: works out past calls for the Test tab; quits at once when up to date
-The evening, morning and market runs end by sending new alerts to Telegram and web push (app/notify/dispatch.py), once each.
+The evening, morning, market and growth runs end by sending new alerts to Telegram and web push (app/notify/dispatch.py), once each.
 """
 import logging
 
@@ -35,6 +37,7 @@ def evening(event, context):
     deadline = time.monotonic() + max(left - RESERVE_S, 30) if left else None
     result = EveningJob(store, get_candle_store(), deadline=deadline, bundles=get_bundle_store(), held=_held, orders=_orders).run(
         refresh_universe=bool((event or {}).get("refresh_universe")))
+    result["multibagger"] = _growth_prices(store)
     result["sell_alerts"] = _sell_alerts(store)
     result["kite_alerts"] = _sync_kite_alerts(store)
     result["delivered"] = _deliver(store)
@@ -61,6 +64,47 @@ def _held() -> list[str]:
     except Exception:  # the scan goes on without them; the next evening tries again
         logging.exception("open trades could not be read")
         return []
+
+
+def _growth_prices(store) -> dict | str:
+    """The evening price check of the Multibagger list (app/growth/daily.py)."""
+    from app.api.deps import data_provider
+    from app.growth import daily
+
+    try:
+        return daily.run(store, lambda s: data_provider().history(s, "1d", 250), _held())
+    except Exception as e:  # never in the way of the scan's own alerts
+        logging.exception("multibagger price check failed")
+        return f"failed: {e}"
+
+
+def growth(event, context):
+    import time
+    from datetime import datetime, timezone
+
+    from app.cloud.store import get_store
+    from app.growth import news
+    from app.growth.screen import Screen, Stop
+
+    now, store = datetime.now(timezone.utc), get_store()
+    left = context.get_remaining_time_in_millis() / 1000 if context else None
+    result = {}
+    try:  # the news first: nothing below may hold it up
+        result["news"] = news.read(store, _held(), now)
+    except Exception as e:
+        logging.exception("company news failed")
+        result["news"] = f"failed: {e}"
+    result["delivered"] = _deliver(store)
+    screen = Screen(store, now, deadline=time.monotonic() + left - 60 if left else None)
+    try:
+        result["results_read"] = screen.refresh()
+        result["screen"] = screen.run()
+    except Stop as e:
+        result["screen"] = {"note": str(e)}
+    result["partial"] = bool((result["screen"].get("left") or 0) and not str(result["screen"].get("note")).startswith("Upstox"))
+    result["delivered_after"] = _deliver(store)
+    logging.info("multibagger: %s", result)
+    return result
 
 
 def _sell_alerts(store) -> int | str:

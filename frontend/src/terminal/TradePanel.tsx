@@ -10,6 +10,7 @@ import { useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
 import { ActionTag, PhaseMark, Readiness } from "./bits";
 import { TAG_TONE, dayOf, price as fmt, readCall, type Call } from "./call";
+import MultibaggerPanel, { Filings } from "./MultibaggerPanel";
 import type { ScanRow } from "./scanner";
 
 const ICON = { size: 14, strokeWidth: 1.5 } as const;
@@ -26,9 +27,27 @@ const REFUSED: Record<string, string> = {
 };
 
 export default function TradePanel() {
-  const { selectedRow: row, scanning, symbol, calls, buys, buysFailed } = useDesk();
+  const { selectedRow: row, scanning, symbol, calls, buys, buysFailed, multibagger } = useDesk();
   const pos = calls.find((c) => c.symbol === symbol);
   const call = row ? readCall(row, buys) : null;
+
+  // On the Multibagger list: its own panel, for the long run. A live buy on the same stock is shown under it, with its own verdict.
+  const growth = multibagger?.rows.find((r) => r.symbol === symbol);
+  const filings = multibagger?.others[symbol];
+  if (growth && !(growth.stage === "dropped" && (pos || row?.checks.length))) {
+    const live = !pos && row?.buy && call;
+    return (
+      <aside className="flex h-full min-h-0 flex-col bg-panel" aria-label="Call panel">
+        <div className="min-h-0 flex-1 overflow-auto">
+          {pos && <PositionCallCard c={pos} />}
+          <MultibaggerPanel key={growth.symbol} g={growth} pos={pos} />
+          {live && <div className="border-t border-hairline"><EntryCall call={call} row={row} /></div>}
+          {!live && row && <div className="p-3"><ChartReading row={row} /></div>}
+        </div>
+        {live && <Verdict call={call} row={row} />}
+      </aside>
+    );
+  }
 
   // No verdict until the scan and its buys have loaded and a stock is open: a "Blocked" shown while loading would be wrong.
   if (!pos && (!symbol || !call)) {
@@ -44,6 +63,7 @@ export default function TradePanel() {
     <aside className="flex h-full min-h-0 flex-col bg-panel" aria-label="Call panel">
       <div className="min-h-0 flex-1 overflow-auto">
         {pos && <PositionCallCard c={pos} />}
+        {pos && filings && <section className="border-b border-hairline p-3"><Filings symbol={symbol} items={filings} /></section>}
         {pos ? row && <div className="p-3"><ChartReading row={row} /></div> : row && call && <EntryCall call={call} row={row} />}
       </div>
       {!pos && row && call && <Verdict call={call} row={row} />}
@@ -88,13 +108,13 @@ function PositionCallCard({ c }: { c: PositionCall }) {
         {c.adopted && c.kite_avg_price != null && <Row k="Kite average" v={fmt(c.kite_avg_price)} />}
         <Row k="Price now" v={fmt(c.ltp)} />
         {c.stop != null && <Row k="Stop-loss" v={fmt(c.stop)} note={c.initial_stop != null && c.stop !== c.initial_stop ? `was ${fmt(c.initial_stop)}` : undefined} tone="text-bear" />}
-        {c.average != null && <Row k="50-day average" v={fmt(c.average)} />}
+        {c.average != null && <Row k={c.rule === "multibagger" ? "40-week average" : "50-day average"} v={fmt(c.average)} />}
         {c.t1 != null && <Row k="Target 1" v={fmt(c.t1)} note={c.t1_hit ? "hit" : "sell half"} tone="text-bull" />}
         {c.target != null && <Row k="Final target" v={fmt(c.target)} tone="text-bull" />}
         <Row k="Profit now" v={`₹${showMoney ? pnl : mask(pnl)}`} note={c.open_r != null ? `${c.open_r >= 0 ? "+" : ""}${c.open_r.toFixed(2)}R` : undefined}
           tone={c.open_r == null ? undefined : c.open_r >= 0 ? "text-bull" : "text-bear"} />
       </dl>
-      {c.rule && <p className="mt-2 text-[11px] leading-snug text-fg-3">{c.rule === "old" ? "Opened before the breakout rules: it keeps its own stop-loss and plan." : "Sold by the breakout rules: the stop-loss never moves, and there is no target."}</p>}
+      {c.rule && <p className="mt-2 text-[11px] leading-snug text-fg-3">{c.rule === "multibagger" ? "Held for the long run: only a far stop-loss, two weekly closes under its average, or bad news ends it." : c.rule === "old" ? "Opened before the breakout rules: it keeps its own stop-loss and plan." : "Sold by the breakout rules: the stop-loss never moves, and there is no target."}</p>}
     </section>
   );
 }
@@ -271,7 +291,7 @@ function VolumeBlock({ b }: { b: BookRead }) {
   );
 }
 
-function StatusIcon({ s }: { s: "pass" | "fail" | "skipped" | "ok" | "na" }) {
+export function StatusIcon({ s }: { s: "pass" | "fail" | "skipped" | "ok" | "na" }) {
   if (s === "pass" || s === "ok") return <Check {...ICON} className="mt-px shrink-0 text-bull" aria-label="pass" />;
   if (s === "fail") return <X {...ICON} className="mt-px shrink-0 text-bear" aria-label="fail" />;
   return <CircleDashed {...ICON} className="mt-px shrink-0 text-fg-3" aria-label="not checked" />;

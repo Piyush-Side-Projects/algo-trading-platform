@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api")
 
 @router.get("/scan")
 def scan(list_: str | None = None, store: Store = Depends(get_store)) -> dict[str, Any]:
-    """The latest evening scan: Opportunity (in buy zone), Radar (waiting), Basing (near a low, no setup yet) and Universe rows, best first."""
+    """The latest evening scan: Opportunity (in buy zone), Radar (waiting) and Universe rows, best first."""
     head, rows = store.latest_scan()
     if list_ and list_ not in LISTS:
         raise HTTPException(400, f"list must be one of {LISTS}")

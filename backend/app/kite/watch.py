@@ -112,7 +112,9 @@ def poll(store: Store, desk, now: datetime | None = None) -> dict:
         plan = g.open_plan_for(sym)
         if plan:
             store.add_alert("adopted", f"Now tracking {sym}", f"Held before the app, taken over at {_rs(plan.entry)}. "
-                            f"Set the stop-loss (SL or GTT) at {_rs(plan.stop)} on Kite; target {_rs(plan.targets[-1].price)}.",
+                            f"Set the stop-loss (SL or GTT) at {_rs(plan.stop)} on Kite"
+                            + (". It is on your Multibagger list, so it is held for the long run." if plan.entry_model == "multibagger"
+                               else f"; target {_rs(plan.targets[-1].price)}."),
                             symbol=sym, dedupe=f"adopt#{sym}#{day}")
     for sym in res.closed_outside:
         store.add_alert("closed_outside", f"{sym} is no longer on Kite", "Booked out at the last price. Add a note in the journal.",

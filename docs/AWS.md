@@ -10,13 +10,14 @@ Browser ─▶ algo-trading-ui.pages.dev (Cloudflare Access login)
                                                      ├─ DynamoDB: one state table (scans, calls, alerts, journal, ...)
                                                      └─ S3: candles as Parquet, one file per stock (ISIN) and interval
 EventBridge Scheduler, weekdays 6:30 PM IST ─▶ evening Lambda
-   NSE bhavcopy (daily) + Upstox 1h (4H) ─▶ analysis + 7-stage ─▶ Universe / Basing / Radar / Opportunity, calls, alerts
+   NSE bhavcopy (daily) + Upstox 1h (4H) ─▶ analysis + 7-stage ─▶ Universe / Radar / Opportunity, calls, alerts
 ```
 
 | Piece | Where | Notes |
 | --- | --- | --- |
 | API | Lambda function URL | Refuses any request without a valid Cloudflare Access token (401/403), so the URL is useless on its own. No CORS: the browser only talks to the UI's own address. |
 | Evening scan | Lambda, 15 min max | Nifty 200, weekly hard filters, badges; see `backend/app/jobs/evening.py` |
+| Multibagger list | Lambda, every 30 min 8:25 AM-11:55 PM, every day | Company filings of the listed and held stocks (NSE's RSS files on nsearchives), their figures after new results, and the search through all NSE companies after each results season (Upstox fundamentals, spread over several runs) |
 | Past calls | Lambda, every 20 min 7:00-9:40 PM | For the Test tab: what the app would have said on each past evening, for every Nifty 500 stock. The job calls itself for 20 shares of the stocks, several at a time (at most half of the account's parallel Lambda limit, Service Quotas > Lambda > Concurrent executions), and works out only what is missing: each evening one day, a new or changed rule set only for itself, everything after a change to the shared analysis code. The test's own 3 years of Daily candles come from Upstox once per stock (`candles/1d-3y/`), then grow with the live ones. Shares are `backtest/part-NN.json.gz` in the candles bucket, the result is `backtest/ready.json.gz` |
 | State | DynamoDB, on-demand, 1 table | Keys in `backend/app/cloud/store.py`; conditional writes so retries never alert twice |
 | Candles | S3, Parquet (DuckDB) | `candles/1d/<ISIN>.parquet`, `candles/1h/<ISIN>.parquet` |
@@ -85,7 +86,7 @@ AWS sends a "confirm subscription" email for the budget alarm: confirm it.
 
 While nothing has been scanned yet, the deploy also runs the evening job once (first data load: Nifty 200 filters
 and history for each stock, several minutes) and shows its result in the run summary. After that the schedule keeps
-it fresh. To run any job by hand: GitHub > **Actions** > **Run backend job now** > pick `evening`, `backtest`, `morning` or
+it fresh. To run any job by hand: GitHub > **Actions** > **Run backend job now** > pick `evening`, `growth`, `backtest`, `morning` or
 `market` > **Run workflow**.
 
 The UI's `/api` setting (`API_ORIGIN`) lives in the Pages project settings, so the repo has no `wrangler.toml`: a

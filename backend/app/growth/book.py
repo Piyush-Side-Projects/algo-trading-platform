@@ -1,0 +1,99 @@
+"""The Multibagger list in the state store. Each kind of item has one writer, so jobs and taps never overwrite each other:
+
+  pk            sk             written by
+  GROWTH        <SYMBOL>       the list: stage, note, hand checks (the app; the screen adds and drops its own finds)
+  GROWTHFIG     <SYMBOL>       figures from the results (figures.py)
+  GROWTHPRICE   <SYMBOL>       the evening price check (daily.py)
+  GROWTHNEWS    <time>#<id>    a filing about a listed or held stock (news.py), or a hard fall (daily.py)
+  GROWTHSTATE   SCREEN | NEWS | DUE#<SYMBOL>   how far the screen is, when the feeds were read, results waiting to be read
+
+Stages: found (passed the numbers, needs his own checks) -> watching (he approved it: tell him when to buy) or dropped.
+Whether a stock is held is not stored: it comes from the Kite trades.
+"""
+from __future__ import annotations
+
+import time
+from typing import Any, Literal
+
+from app.cloud.store import Store, now_iso, strip_keys
+from app.growth.seed import SEED
+
+Stage = Literal["found", "watching", "dropped"]
+LIST, FIGURES, PRICE, NEWS, STATE = "GROWTH", "GROWTHFIG", "GROWTHPRICE", "GROWTHNEWS", "GROWTHSTATE"
+NEWS_TTL_DAYS = 400
+
+# What the figures can't show. All five have to be ticked before a stock can be watched for a buy.
+HAND_CHECKS = [
+    ("debt", "Debt is low, or rising only to pay for new capacity", "Balance sheet"),
+    ("pledge", "Promoters have pledged no shares", "Shareholding"),
+    ("bills", "Unpaid customer bills and unsold stock grow no faster than sales", "Balance sheet"),
+    ("one_off", "No one-time gain in the last results", "Quarterly results"),
+    ("people", "Clean auditor report, no large deals with the promoters' other firms", "Annual report"),
+]
+
+
+def listed(store: Store) -> list[dict[str, Any]]:
+    """Every stock on the list, dropped ones too. The first read fills it with the ten companies Piyush sent."""
+    rows = store.query(LIST)
+    if not rows:
+        for s in SEED:
+            add(store, s["symbol"], by="you", **{k: v for k, v in s.items() if k != "symbol"})
+        rows = store.query(LIST)
+    return [strip_keys(r) for r in rows]
+
+
+def followed(store: Store) -> dict[str, dict[str, Any]]:
+    return {r["symbol"]: r for r in listed(store) if r["stage"] != "dropped"}
+
+
+def get(store: Store, symbol: str) -> dict[str, Any] | None:
+    r = store.get(LIST, symbol)
+    return strip_keys(r) if r else None
+
+
+def add(store: Store, symbol: str, by: str, stage: Stage = "found", name: str = "", note: str = "", hand: list[str] | None = None) -> bool:
+    """False when it is on the list already (it then stays as it is)."""
+    new = store.put({"pk": LIST, "sk": symbol, "symbol": symbol, "name": name, "stage": stage, "note": note, "hand": hand or [], "by": by,
+                     "added": now_iso()}, only_if_new=True)
+    if new and stage != "dropped":
+        store.add_extra(symbol)  # the evening job loads and updates its daily prices
+    return new
+
+
+def change(store: Store, symbol: str, **fields: Any) -> dict[str, Any]:
+    row = {**(store.get(LIST, symbol) or {}), **fields, "changed": now_iso()}
+    store.put(row)
+    if row["stage"] != "dropped":
+        store.add_extra(symbol)
+    return strip_keys(row)
+
+
+def by_symbol(store: Store, pk: str) -> dict[str, dict[str, Any]]:
+    return {r["sk"]: strip_keys(r) for r in store.query(pk)}
+
+
+def save(store: Store, pk: str, sk: str, data: dict[str, Any]) -> None:
+    store.put({**data, "pk": pk, "sk": sk})
+
+
+def state(store: Store, sk: str) -> dict[str, Any]:
+    return strip_keys(store.get(STATE, sk) or {})
+
+
+def add_news(store: Store, item: dict[str, Any], key: str) -> bool:
+    """False when this filing is stored already: the same feed is read many times a day."""
+    return store.put({**item, "pk": NEWS, "sk": f"{item['at']}#{key}", "id": f"{item['at']}#{key}",
+                      "ttl": int(time.time()) + NEWS_TTL_DAYS * 86400}, only_if_new=True)
+
+
+def news(store: Store, limit: int = 400) -> dict[str, list[dict[str, Any]]]:
+    """Symbol -> its filings, newest first."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for n in store.query(NEWS, newest_first=True, limit=limit):
+        out.setdefault(n["symbol"], []).append(strip_keys(n))
+    return out
+
+
+def to_review(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Serious news he has not marked as read: no buy alert until then."""
+    return [n for n in items if n["level"] == "serious" and not n.get("reviewed")]

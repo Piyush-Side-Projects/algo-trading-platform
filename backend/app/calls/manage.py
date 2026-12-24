@@ -50,8 +50,8 @@ class PositionCall(BaseModel):
     as_of: datetime | None = None  # close of the candle the call was read on
     adopted: bool = False  # a holding from before the app, managed from the day it was taken over
     kite_avg_price: float | None = None  # Kite's average buy price of an adopted holding
-    rule: Literal["breakout", "old"] | None = None  # bought on the live rules (calls/breakout.py), or managed by the plan below
-    average: float | None = None  # breakout: the average it is sold under
+    rule: Literal["breakout", "multibagger", "old"] | None = None  # bought on the live rules (calls/breakout.py), held for the long run (growth/hold.py), or managed by the plan below
+    average: float | None = None  # the average it is sold under: 50 days for a breakout, 40 weeks for a multibagger
 
 
 def _fmt(x: float) -> str:

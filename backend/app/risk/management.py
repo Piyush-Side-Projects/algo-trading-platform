@@ -90,7 +90,7 @@ class TradePlan(BaseModel):
     entry_method: Literal["limit", "confirm"] | None = None
     # a plan labelled "seven_stage" must carry its stage record (all 7 passed) and the
     # rules version it was checked under (frozen-rules guard and live-risk rollout in the gate).
-    entry_model: str | None = Field(None, pattern="^(seven_stage|breakout|)$")
+    entry_model: str | None = Field(None, pattern="^(seven_stage|breakout|multibagger|)$")
     # "breakout" plans (calls/breakout.py): the way this trade is sold, fixed at the buy (backtest/exits.py). They have no real target:
     # `targets` holds the replay's far limit, which is never shown or acted on.
     exit_rule: str | None = None

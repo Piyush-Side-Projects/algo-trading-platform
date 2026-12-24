@@ -1,10 +1,10 @@
 // Scanner lists for the left rail, from the evening job's stored scan (backend app/calls/breakout.py applies the live rules):
-// Opportunity = broke out, a buy for the next open, Radar = one step away, Basing = accumulating near its range low (only a
-// watch list, no rule of the setup), Universe = everything watched. Score = checks passed, 0-7.
+// Opportunity = broke out, a buy for the next open, Radar = one step away, Universe = everything watched. Score = checks
+// passed, 0-7. The fourth list, Multibagger, is not from this scan (multibagger.ts).
 import type { StoredScanRow } from "../api";
 import type { AnalysisResult, BookRead, MarketPhase, PhaseResult, ZoneRead } from "../types";
 
-export type List = "opportunity" | "radar" | "basing" | "universe";
+export type List = "opportunity" | "radar" | "universe";
 export const CHECKS = 7;
 export interface ScanRow {
   symbol: string;
@@ -31,8 +31,8 @@ export function fromStored(r: StoredScanRow): ScanRow {
   const old = !r.checks; // saved before the live rules: its lists meant something else
   return {
     ...EMPTY, symbol: r.symbol, ltp: r.close ?? 0, changePct: r.change_pct ?? 0, score: old ? 0 : r.passed ?? 0,
-    list: old && r.list !== "basing" ? "universe" : r.list, checks: r.checks ?? [],
-    reason: old ? r.list === "basing" ? r.reason ?? "" : "The new rules check this stock in the next evening scan." : r.reason ?? "", buy: r.buy ?? null, average: r.average ?? null, beat: r.beat ?? null,
+    list: old || r.list === "basing" ? "universe" : r.list, checks: r.checks ?? [],
+    reason: old ? "The new rules check this stock in the next evening scan." : r.reason ?? "", buy: r.buy ?? null, average: r.average ?? null, beat: r.beat ?? null,
     phase: r.phase ?? null, phaseEarly: r.phase_confidence === "early",
   };
 }

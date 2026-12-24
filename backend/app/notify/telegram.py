@@ -21,7 +21,8 @@ API = "https://api.telegram.org/bot{token}/{method}"
 LINK_MINUTES = 30
 ICON = {"opportunity": "🟢", "digest": "📊", "kite_login": "🔑", "fill": "🧾", "manage_stop": "🔴", "manage_t1": "🎯",
         "manage_final": "🏁", "data": "⚠️", "manage_book_partial": "🎯", "manage_move_stop": "🛡️", "manage_exit": "🔴",
-        "adopted": "📥", "closed_outside": "📤"}
+        "adopted": "📥", "closed_outside": "📤",
+        "growth_buy": "🟢", "growth_review": "🔴", "growth_news": "📰", "growth_results": "🧮", "growth_screen": "🔎"}
 
 
 class TelegramError(RuntimeError):

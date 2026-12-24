@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: "evening = data load + scan, morning = Kite login link alert, market = fills check, backtest = past calls for the Test tab"
+        description: "evening = data load + scan, morning = Kite login link alert, market = fills check, growth = company news and the multibagger screen, backtest = past calls for the Test tab"
         type: choice
-        options: [evening, morning, market, backtest]
+        options: [evening, morning, market, growth, backtest]
         default: evening
       refresh_universe:
         description: "Evening only: re-run the weekly Nifty 200 filters now"

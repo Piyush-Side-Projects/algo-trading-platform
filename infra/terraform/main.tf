@@ -48,6 +48,15 @@ locals {
       retries     = 0
       writes_s3   = false
     }
+    growth = {
+      handler     = "app.lambda_handler.growth"
+      description = "Multibagger list: company filings and results every 30 min, and the search for new companies after each results season."
+      memory      = 512
+      timeout     = 600
+      schedule    = "cron(25,55 8-23 ? * * *)" # the announcements file holds the current day only, so the last run is just before midnight
+      retries     = 0
+      writes_s3   = false
+    }
     backtest = {
       handler     = "app.lambda_handler.backtest"
       description = "Past calls of every Nifty 500 stock for the Test tab; calls itself for shares of the stocks, several at a time."
