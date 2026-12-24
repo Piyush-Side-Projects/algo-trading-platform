@@ -19,7 +19,7 @@ from statistics import quantiles
 
 from pydantic import BaseModel
 
-from app.backtest import footprints, rallies, stay
+from app.backtest import footprints, rallies, regimes, stay
 from app.backtest.report import COMPARED, SLIPPAGE_PCT, Count, RuleRow, period, rule_row, views_of
 from app.backtest.rules import BUYS, BY_KEY, COMBOS, RANKED, RANKINGS
 from app.backtest.setups import ENTRIES, FALLEN, UNDER, dips
@@ -166,6 +166,9 @@ class Lab(BaseModel):
     extra: float = EXTRA
     early: list[RuleRow] = []  # EARLY and the 20-day high they are compared with, for each market check
     why: list[WhyRow] = []  # the live setup half by half: the market, the trades, and each rule changed alone
+    levers: list[regimes.LeverRow] = []  # the live setup with less or more of everything by the state of the market
+    kinds: list[regimes.KindRow] = []  # what followed in a strong, choppy and weak market
+    jumped: list[str] = []  # stocks the live setup owned on a day the price moved like a split or demerger that isn't taken out of the prices
     large: list[str] = []  # the Nifty 50 stocks inside a wider index: were they called, bought, passed over (Nifty 500, 2 years)
     compared: list[RuleRow] = []  # the live setup and what the Test tab shows next to it
     checks: list[RuleRow] = []  # CHECKED with every market check and cash rule
@@ -211,6 +214,9 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
     _losses(out, stocks, days, p, bundle["market"])
     _money(out, stocks, days, p, bundle["market"])
     _why(out, stocks, days, p, bundle["market"], bundle.get("nifty") or {}, rows)
+    if months >= 12:
+        out.levers = regimes.levers(stocks, days, AMOUNT, p, bundle["market"], BY_KEY[settings.live_rule], regimes.TRIES if universe == "nifty500" else 0)
+        out.kinds = regimes.followed(stocks, days, bundle["market"], bundle.get("nifty") or {})
     if universe == "nifty500" and months == 24:
         named = lambda k: {bundle["stocks"][i]["symbol"] for i in bundle["indices"].get(k, ()) if i in bundle["stocks"]}
         _large(out, stocks, days, p, bundle["market"], bundle.get("nifty") or {}, named("nifty50"), named("nifty100"))
@@ -281,6 +287,9 @@ def _why(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: d
             i = bisect_left(s["days"], d)
             if i < len(s["days"]) and s["days"][i] == d:
                 held[index[d] >= mid] += n * s["c"][i] / res.curve[index[d]][1] * 100
+        a, b = bisect_left(s["days"], t.opened), bisect_right(s["days"], t.closed or days[-1])
+        out.jumped += [f"{t.symbol} {s['days'][i]} {(s['c'][i] / s['c'][i - 1] - 1) * 100:+.0f}% {(t.gross(res.marks.get(t.symbol, 0.0)) - t.charges.total) / AMOUNT * 100:+.1f}"
+                       for i in range(a + 1, b) if not 0.78 < s["c"][i] / s["c"][i - 1] < 1.25]
     show("money in stocks %", [x / len(h) for x, h in zip(held, halves)])
     show("trades", [float(len(x)) for x in trades])
     gain = lambda t: (t.gross(res.marks.get(t.symbol, 0.0)) - t.charges.total) / AMOUNT * 100

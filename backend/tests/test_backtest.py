@@ -15,7 +15,7 @@ from app.analysis.range_liquidity import LiquidityRankParams
 from app.analysis.resample import STEP, weekly
 from app.analysis.seven_stage import StageParams
 from app.analysis.ote import RuleTweaks
-from app.backtest import footprints, lab, rallies, report, setups, signals, stay, strong
+from app.backtest import footprints, lab, rallies, regimes, report, setups, signals, stay, strong
 from app.backtest.charges import buy_charges, sell_charges
 from app.backtest.rules import BUYS, BY_KEY, CALLED, COMBOS, EXITS, RuleSet, breakout
 from app.backtest.report import months_back, run_test
@@ -348,6 +348,46 @@ def test_large_companies_inside_a_wider_index():
     bought = [int(x.split("bought ")[1].split(",")[0]) for x in out.large if " stocks, average" in x]
     assert len(bought) == 6 and sum(bought) == live.trades
     assert next(x for x in out.large if x.startswith("live: ")).startswith(f"live: {live.return_pct:+.1f}%")
+
+
+def test_levers_by_the_state_of_the_market():
+    stocks, nifty = market_of()
+    b = {"stocks": stocks, "indices": {"nifty500": list(stocks)}, "nifty": nifty, "market": strong.enrich(stocks, nifty, {k: f"S{i % 4}" for i, k in enumerate(stocks)})}
+    rows, days, _ = report.period(b, 6, "nifty500")
+    rule = BY_KEY[settings.live_rule]
+    live = run_test(b, 6, "nifty500", lab.AMOUNT)
+    got = {r.key: r for r in regimes.levers(rows, days, lab.AMOUNT, RiskParams(), b["market"], rule, 2)}
+    assert list(got) == list(regimes.LEVERS)
+    assert (got["live"].return_pct, got["live"].trades) == (live.return_pct, live.trades) and live.trades > 0
+
+    kind = {d: regimes.KINDS[i // 5 % 3] for i, d in enumerate(sorted(b["market"]))}
+    views, top = report.views_of(rows, rule, days[0], b["market"]), regimes.best_of_sector(rows)
+    calls = lambda key: {(v["symbol"], d): x for v in regimes.lever(key, views, kind, top)[0] for d, x in v["signals"].items()}
+    every = calls("live")
+    assert calls("cash") == {k: x for k, x in every.items() if kind[k[1]] == "strong"}
+    assert calls("best") == {k: x for k, x in every.items() if k[0] in top[k[1]]}
+    assert all(sum(s["symbol"] in v for s in rows[i::4]) <= regimes.BEST_OF_SECTOR for v in top.values() for i in range(4))
+    for k, x in calls("wide").items():  # further away, only when the market isn't strong
+        assert x[1] - x[2] == pytest.approx((every[k][1] - every[k][2]) * (1 if kind[k[1]] == "strong" else 1.5), abs=0.011)
+    assert not any(kind[d] == "weak" for _, d in calls("full"))
+
+    left, risk, size, out = regimes.lever("out", views, kind, top)
+    r = simulate(left, days, lab.AMOUNT, RiskParams(), rule.min_rr, rule.exit, scale=(risk, size, out))
+    assert r.trades and any(t.why == "cash" for t in r.trades)
+    for k in regimes.followed(rows, days, b["market"], nifty):
+        assert k.calls == 0 or 0 <= k.wide_stopped_pct <= k.stopped_pct <= 100
+    halves = regimes.followed(rows, days, b["market"], nifty)
+    assert sum(k.evenings for k in halves) == len(days)
+
+
+def test_a_price_jump_while_owned_is_listed():
+    e, days = stock([(100, 101, 99, 100)] * 70 + [(130, 131, 129, 130)] * 30, {60: ["buy", 100.0, 90.0, 120.0, 900.0, "s", 0.5]}, {}, "A")
+    e["rules"], e["strong"], e["signs"] = {}, {"lead": e["signals"]}, [0] * 100
+    e["against"] = [0] * 100
+    market = {d: strong.BIT["nifty50"] for d in days}
+    x = lab.Lab()
+    lab._why(x, [e], days[50:], FLAT, market, {}, [])
+    assert len(x.jumped) == 1 and x.jumped[0].startswith(f"A {days[70]} +30% +")
 
 
 def test_xirr():
