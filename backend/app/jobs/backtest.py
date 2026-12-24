@@ -206,6 +206,7 @@ def _headline(bundles: BundleStore) -> dict:
         if universe == "nifty500":
             out[f"{universe} {months}m"] |= {
                 "ideas " + row + " win needs fullrisk": text(x["ideas"], row + " win_rate_pct needed_win_pct full_risk_pct"),
+                "bottoms key cases above held needs half1 half2 timed cases late left": text(x["bottoms"], "key cases above_pct held_pct needs_pct first_half_pct second_half_pct timed_pct timed_cases late_pct left_pct"),
                 "luck": [f"{r['key']} {r['return_pct']} order {list(r['order'].values())} missed {list(r['missed'].values())}" for r in x["luck"]],
                 "losses key losers wasup roselater fell stop lost": text(x["losses"], "key losers was_up_pct rose_later_pct fell_pct stop_pct lost_pct"),
                 "money (amounts, then extra)": text(x["money"], "key returns base_profit base_year_pct base_drawdown_pct times in_pct extra_profit extra_year_pct drawdown_pct")}

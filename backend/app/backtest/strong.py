@@ -43,6 +43,7 @@ SIGNS = [
     ("nifty50", "Nifty 50 above its 50-day average"),
     ("breadth", "More than half of all stocks above their 20-day average"),
     ("sector", "Its sector rising, and stronger than half of the sectors"),
+    ("nifty20", "Nifty 50 above its 20-day average"),
 ]
 BIT = {k: 1 << i for i, (k, _) in enumerate(SIGNS)}
 KNOWN = 1 << len(SIGNS)  # enough candles to read the signs, and enough trading to buy
@@ -120,7 +121,7 @@ def enrich(stocks: dict[str, dict], nifty: dict[str, float], sectors: dict[str, 
     r3 = _ranks(m3)
     nd = sorted(nifty)
     nc = [nifty[d] for d in nd]
-    n50, n200 = average(nc, 50), average(nc, 200)
+    n20, n50, n200 = average(nc, 20), average(nc, 50), average(nc, 200)
     month = {d: nc[i] / nc[i - 21] for i, d in enumerate(nd) if i >= 21}
     market = {d: (BIT["breadth"] if n[0] * 2 > n[1] else 0) for d, n in over.items()}
     for i, d in enumerate(nd):
@@ -128,6 +129,8 @@ def enrich(stocks: dict[str, dict], nifty: dict[str, float], sectors: dict[str, 
             market[d] |= BIT["nifty50"]
         if d not in market:
             continue
+        if n20[i] is not None and nc[i] > n20[i]:
+            market[d] |= BIT["nifty20"]
         if i and d[:7] != nd[i - 1][:7]:
             market[d] |= MONTH
         if i and date.fromisoformat(d).isocalendar()[:2] != date.fromisoformat(nd[i - 1]).isocalendar()[:2]:
@@ -254,5 +257,5 @@ def _read(k: str, s: dict, a20: list, r3: dict, m1: dict, month: dict[str, float
             sig = ["buy", c[i], round(c[i] - risk, 2), round(c[i] + T1_R * risk, 2), round(c[i] + FINAL_R * risk, 2), d, round(rs, 3)]
             for e in (*found, "wide"):
                 buys[e][d] = sig
-    buys.update(setups.fallen(s, MIN_BARS))
+    buys.update(setups.bottoms(s, MIN_BARS))
     return signs, buys

@@ -22,9 +22,9 @@ from pydantic import BaseModel
 from app.backtest import rallies
 from app.backtest.report import SLIPPAGE_PCT, Count, RuleRow, period, rule_row, views_of
 from app.backtest.rules import BUYS, BY_KEY, COMBOS, RANKED, RANKINGS
-from app.backtest.setups import FALLEN, dips
+from app.backtest.setups import ENTRIES, FALLEN, UNDER, dips
 from app.backtest.simulate import simulate
-from app.backtest.strong import BULLISH, KNOWN, SIGNS, WEEK, ahead
+from app.backtest.strong import BIT, BULLISH, KNOWN, SIGNS, WEEK, ahead
 from app.report.report import max_drawdown_pct
 from app.risk.rules import RiskParams
 
@@ -40,6 +40,7 @@ WATCHED = ("lead.avg50.nifty50", "top.avg50.checks", "mom.rank.all", "mom.cash20
 # side by side: each of these buys with every market check and cash rule, always with the same way to sell
 CHECKED = {**dict.fromkeys(("lead", "top", "wide"), "avg50"), **dict.fromkeys(RANKINGS, "rank")}
 AMOUNTS, EXTRA = (50_000, 100_000, 150_000, 200_000), 100_000
+FOLLOW = 120  # sessions a recovery is followed
 AFTER = 60  # sessions a losing trade is followed after its sale
 
 
@@ -106,6 +107,21 @@ class MoneyRow(BaseModel):
     drawdown_pct: float | None  # with the extra money; payments in and out are not a rise or a fall
 
 
+class BottomRow(BaseModel):
+    """What followed a sign of a bottom (setups.bottoms) in fallen stocks."""
+    key: str
+    cases: int
+    above_pct: float  # how far above the low the buy was
+    held_pct: float | None  # rose 20% from the low before going under it, of the cases that did either
+    needs_pct: float  # how often that has to happen to break even, before charges, when it is sold there
+    first_half_pct: float | None
+    second_half_pct: float | None
+    timed_pct: float | None  # the same, only with the Nifty above its 20-day average
+    timed_cases: int
+    late_pct: float | None  # of the recoveries that followed, how much was over at the buy
+    left_pct: float | None  # and how much the stock still rose after it
+
+
 class Lab(BaseModel):
     amount: float = AMOUNT
     rallies: int = 0  # rises that could be looked at as they started
@@ -123,6 +139,7 @@ class Lab(BaseModel):
     widest: RuleRow | None = None  # of those that passed, the one with buys in the most rises
     picked: RuleRow | None = None  # best of the first half, with MIN_TRADES / 2 trades or more
     luck: list[LuckRow] = []
+    bottoms: list[BottomRow] = []
     losses: list[LossRow] = []
     money: list[MoneyRow] = []
     amounts: tuple[float, ...] = AMOUNTS
@@ -141,6 +158,7 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
     out = Lab()
     _signs(out, stocks, days, found)
     _dips(out, stocks, days)
+    _bottoms(out, stocks, days, bundle["market"])
     rows = []
     for rule in COMBOS:
         row = rule_row(rule, stocks, days, AMOUNT, p, found, bundle["market"])
@@ -263,6 +281,33 @@ def _dips(out: Lab, stocks: list[dict], days: list[str]) -> None:
         out.dips.append(DipRow(dip=n, cases=len(x), fallen_pct=round(sum(f for _, f, _ in x) / len(x) * 100, 1), turned_pct=_pct(sum(t for _, t in known), len(known)),
                                first_half_pct=half(False), second_half_pct=half(True), share_pct=_pct(turns[n], total)))
     out.average_dips = round(sum(n * k for n, k in turns.items()) / total, 1) if total else None
+
+
+def _bottoms(out: Lab, stocks: list[dict], days: list[str], market: dict[str, int]) -> None:
+    middle = days[len(days) // 2]
+    for e in ENTRIES:
+        cases = []  # (second half, Nifty turned up, above the low, held, late, left)
+        for s in stocks:
+            for d, sig in s["strong"].get(e, {}).items():
+                if not days[0] <= d <= days[-1]:
+                    continue
+                i, low = bisect_left(s["days"], d), sig[2] / UNDER
+                end = next((j for j in range(i + 1, len(s["c"])) if s["l"][j] < low), None)
+                top = max(s["h"][i + 1:min(end or len(s["c"]), i + 1 + FOLLOW)], default=0.0)
+                held = True if top >= low * REBOUND else False if end else None
+                late = ((sig[1] - low) / (top - low) * 100, (top / sig[1] - 1) * 100) if held else (None, None)
+                cases.append((d >= middle, bool(market.get(d, 0) & BIT["nifty20"]), (sig[1] / low - 1) * 100, held, *late))
+        if not cases:
+            continue
+        known = [x for x in cases if x[3] is not None]
+        chance = lambda xs: _pct(sum(x[3] for x in xs), len(xs))
+        good = [x for x in known if x[3]]
+        mean = lambda n: round(sum(x[n] for x in good) / len(good), 1) if good else None
+        timed = [x for x in known if x[1]]
+        out.bottoms.append(BottomRow(key=e, cases=len(cases), above_pct=round(sum(x[2] for x in cases) / len(cases), 1), held_pct=chance(known),
+                                     needs_pct=round(sum((100 + x[2] - 100 * UNDER) / (100 * REBOUND - 100 * UNDER) for x in cases) / len(cases) * 100, 1),
+                                     first_half_pct=chance([x for x in known if not x[0]]), second_half_pct=chance([x for x in known if x[0]]),
+                                     timed_pct=chance(timed), timed_cases=len(timed), late_pct=mean(4), left_pct=mean(5)))
 
 
 def _signs(out: Lab, stocks: list[dict], days: list[str], found: list[tuple[dict, rallies.Rally]]) -> None:
