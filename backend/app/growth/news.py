@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from app.cloud.store import Store, now_iso
 from app.data import nse_eod
 from app.growth import book
+from app.market_calendar import is_trading_day
 
 log = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -185,17 +186,21 @@ def read(store: Store, held: list[str], now: datetime, get: Callable[[str], list
     """One round through the feeds."""
     names = names_of(store, list(dict.fromkeys([*book.followed(store), *held])), load)
     figures = book.by_symbol(store, book.FIGURES)
-    notes, new = {}, 0
+    notes, items_read, matched, new = {}, {}, 0, 0
     for feed in FEEDS:
         try:
             items = get(feed)
         except nse_eod.NseError as e:
             notes[feed] = f"not read: {e}"[:200]
             continue
-        notes[feed] = "ok"
+        items_read[feed] = len(items)
+        # Companies file every trading day, so an empty file then means its format changed, not a quiet day.
+        empty = feed == "announcements" and not items and is_trading_day(now.astimezone(IST).date())
+        notes[feed] = "read, but no filings were found in it" if empty else "ok"
         for item in items:
             sym = match(item, names)
             if sym:
+                matched += 1
                 new += _store(store, feed, sym, item, (figures.get(sym) or {}).get("year_sales"), sym in held)
     old = book.state(store, "NEWS")
     ok = notes.get("announcements") == "ok"
@@ -205,7 +210,7 @@ def read(store: Store, held: list[str], now: datetime, get: Callable[[str], list
     if not ok and since and now - datetime.fromisoformat(since) > timedelta(hours=SILENT_HOURS):
         store.add_alert("data", "Company news is not being read", f"NSE's announcements could not be read for a day. {notes['announcements']}. "
                         "Check your stocks' filings by hand until this is fixed.", dedupe=f"growthnews#silent#{now.astimezone(IST).date()}")
-    return {"followed": len(names), "new": new, "feeds": notes}
+    return {"followed": len(names), "items": items_read, "matched": matched, "new": new, "feeds": notes}
 
 
 def _store(store: Store, feed: str, sym: str, item: dict, year_sales: float | None, held: bool) -> bool:
