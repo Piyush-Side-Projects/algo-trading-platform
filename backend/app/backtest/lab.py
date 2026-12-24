@@ -36,7 +36,7 @@ MOST_DIPS, REBOUND = 6, 1.20
 MIN_DAYS = 200  # evenings in each half a set of signs needs to be judged
 ROWS, GROUPS = 12, 8
 TRIES, MISSED, LUCK_ROWS = 50, 0.2, 3
-WATCHED = ("lead.avg50.nifty50", "lead.weak50.nifty50", "lead.alone50.nifty50", "mom.rank.all", "mom.cash200.all", "momw.cash200.all")  # the setups being considered: always in the luck check
+WATCHED = ("lead.avg50.nifty50", "lead.weak50.nifty50", "lead.week40.nifty50", "mom.rank.all", "mom.cash200.all", "momw.cash200.all")  # the setups being considered: always in the luck check
 # side by side: each of these buys with every market check and cash rule, always with the same way to sell
 CHECKED = {**dict.fromkeys(("lead", "top", "wide"), "avg50"), **dict.fromkeys(RANKINGS, "rank")}
 AMOUNTS, EXTRA = (50_000, 100_000, 150_000, 200_000), 100_000
@@ -139,6 +139,9 @@ class Lab(BaseModel):
     prints_up_pct: float | None = None  # the chance on any quiet evening
     stay_dips: list[stay.DipKind] = []  # a rising stock falls under its average: what followed
     stay_exits: list[stay.ExitRow] = []  # the same buys with different ways to sell
+    stay_holds: list[stay.HoldRow] = []  # act on the 50-day break, or wait for the 40-week one: the same buys, each on its own
+    early_better_pct: float | None = None  # of the buys that had a 50-day break, how often selling there beat waiting
+    early_breaks: int = 0
     swap_pct: float = 0  # what selling and buying back costs
     dips: list[DipRow] = []
     average_dips: float | None = None  # the dip at which the falls that turned did so
@@ -167,6 +170,7 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
     _signs(out, stocks, days, found)
     _prints(out, stocks, days, found)
     out.stay_dips, out.swap_pct = stay.dips(stocks, days), stay.swap_pct()
+    out.stay_holds, out.early_better_pct, out.early_breaks = stay.holds(stocks, days, bundle["market"])
     out.stay_exits = stay.exits(stocks, days, AMOUNT, p, bundle["market"], bundle.get("nifty") or {})
     _dips(out, stocks, days)
     _bottoms(out, stocks, days, bundle["market"])

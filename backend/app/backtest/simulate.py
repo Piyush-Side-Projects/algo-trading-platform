@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from app.backtest.charges import Charges, buy_charges, sell_charges
-from app.backtest.exits import AVERAGE, LAGS, average_exit, is_under
+from app.backtest.exits import AVERAGE, IN_A_ROW, LAGS, average_exit, is_under
 from app.backtest.strong import MOM_KEEP
 from app.calls.sizing import MIN_RR
 from app.risk.rules import RiskParams, risk_pct_of
@@ -67,6 +67,8 @@ class Trade:
     left: int = 0
     t1_hit: bool = False
     exit_next_open: bool = False
+    half: str = ""  # selling half early: "" not yet, "next" at the next open, "done"
+    weeks: int = 0  # weekly closes in a row under the 40-week average
     why: str = ""  # of a ranking: why it is sold
     above: bool = False  # closed above the average it is sold under
     proceeds: float = 0.0
@@ -193,6 +195,14 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             t.exit_next_open, t.why = place is not None and not 0 < place <= MOM_KEEP, "cash" if place == -1 else "rank"
             if exit == "weak" and not t.exit_next_open and is_under(s["c"], i, 50) and s["against"][i] & LAGS == LAGS:
                 t.exit_next_open, t.why = True, "weak"
+        elif exit in ("week40", "half50"):
+            week = s["weeks"].get(d)
+            if week is not None:
+                t.weeks = t.weeks + 1 if week else 0
+            t.exit_next_open = t.weeks >= IN_A_ROW
+            early, t.above = average_exit("avg50", s["c"], i, t.opened == d, t.above, 0)
+            if exit == "half50" and early and not t.half:
+                t.half = "next"
         elif exit == "atr3":
             a = max(0, i - 13)
             ranges = [max(s["h"][j], s["c"][j - 1]) - min(s["l"][j], s["c"][j - 1]) if j else s["h"][j] - s["l"][j] for j in range(a, i + 1)]
@@ -253,6 +263,10 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             if t.exit_next_open:
                 sell(t, d, t.left, b[0] * (1 - worse), t.why or ("choch" if exit == "today" else "average"))
             else:
+                if t.half == "next":
+                    t.half = "done"
+                    if n := math.floor(t.left * PARTIAL):
+                        sell(t, d, n, b[0] * (1 - worse), "half")
                 session(t, d, b)
         opened = 0
         for od in orders:
