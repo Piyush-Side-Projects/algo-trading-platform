@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from app.backtest import lab, signals, strong
+from app.backtest import lab, results, signals, strong
 from app.backtest.report import INDEXES
 from app.backtest.rules import CALLED
 from app.backtest.store import BundleStore
@@ -174,18 +174,18 @@ def run_lab(event: dict, bundles: BundleStore) -> dict:
     return out
 
 
-def _lab(stocks: dict, indices: dict, nifty: dict, bundles: BundleStore, invoke: Callable[[dict], dict] | None, deadline: float | None, notes: dict, delivered: int = 0) -> bool | None:
+def _lab(stocks: dict, indices: dict, nifty: dict, bundles: BundleStore, invoke: Callable[[dict], dict] | None, deadline: float | None, notes: dict, delivered: int = 0, valued: int = 0) -> bool | None:
     """Try the combinations again when prices, calls or their code changed. True when they were, None when there was no
-    time left for it. delivered: how much of the delivery data was there."""
+    time left for it. delivered: how much of the delivery data was there, valued: for how many companies the results were."""
     code = hashlib.sha1(b"".join(f.read_bytes() for f in sorted(Path(lab.__file__).parent.glob("*.py")))).hexdigest()[:10]
-    stamp = [code, max(nifty, default=""), sum(len(e["done"]) for e in stocks.values()), sum(len(k["signals"]) for e in stocks.values() for k in e["rules"].values()), delivered]
+    stamp = [code, max(nifty, default=""), sum(len(e["done"]) for e in stocks.values()), sum(len(k["signals"]) for e in stocks.values() for k in e["rules"].values()), delivered, valued]
     old = bundles.load("lab", fresh=True) or {}
     if old.get("stamp") == stamp:
         return False
     if deadline and deadline - time.monotonic() < MIN_LAB_S:
         return None
     call = invoke or (lambda event: run_lab(event, bundles))
-    results: dict = {}
+    found: dict = {}
 
     def one(event: dict) -> dict:
         try:
@@ -203,13 +203,13 @@ def _lab(stocks: dict, indices: dict, nifty: dict, bundles: BundleStore, invoke:
         with ThreadPoolExecutor(LAB_RUNS if invoke else 1) as pool:
             for r in sorted(pool.map(one, events), key=lambda r: len(next(iter(r.values()), {})), reverse=True):  # the parts go into the main results
                 for name, x in r.items():
-                    if name in results or "tried" in x:  # a part alone, without its main result, isn't kept
-                        results.setdefault(name, {}).update(x)
+                    if name in found or "tried" in x:  # a part alone, without its main result, isn't kept
+                        found.setdefault(name, {}).update(x)
     except Exception as e:  # the replay itself is saved; the next run tries again
         log.exception("combinations failed")
         notes["combinations"] = str(e)[:200]
         return False
-    bundles.save("lab", {"stamp": stamp, "results": results})
+    bundles.save("lab", {"stamp": stamp, "results": found})
     return True
 
 
@@ -284,35 +284,42 @@ def _headline(bundles: BundleStore) -> dict:
     """The Test tab's main numbers, short enough for the job's log."""
     out = {}
     text = lambda rows, keys: [" ".join(str(r[k]) for k in keys.split()) for r in rows]
-    results = (bundles.load("lab", fresh=True) or {}).get("results", {})
-    if not any(name.endswith((":12", ":24")) for name in results):
+    found = (bundles.load("lab", fresh=True) or {}).get("results", {})
+    if not any(name.endswith((":12", ":24")) for name in found):
         return out
-    out["key return half1 half2 fall trades xirr"] = {name: text(x["compared"], "key return_pct first_half_pct second_half_pct max_drawdown_pct trades xirr_pct") for name, x in results.items()}
-    out["why: label, 1st half, 2nd half"] = {name: text(x["why"], "label first second") for name, x in results.items() if name.endswith(":24") or name == "nifty500:12"}
+    out["key return half1 half2 fall trades xirr"] = {name: text(x["compared"], "key return_pct first_half_pct second_half_pct max_drawdown_pct trades xirr_pct") for name, x in found.items()}
+    out["why: label, 1st half, 2nd half"] = {name: text(x["why"], "label first second") for name, x in found.items() if name.endswith(":24") or name == "nifty500:12"}
+    for name, x in found.items():
+        if (l := x.get("value")) and l["covered"]:
+            money = "key trades won_pct return_pct first_half_pct second_half_pct max_drawdown_pct"
+            out[f"value {name}: {l['covered']} with results"] = {
+                "account: key trades won return half1 half2 fall random": text(l["money"], money + " random_pct"), "with live": text(l["joined"], money)} | ({
+                "ahead: group half sessions cases rose more_than_all beat_middle": text(l["ahead"], "group half sessions cases rose_pct more_pct beat_pct"),
+                "today: symbol pe sector_pe under_high turned": text(l["picks"][:40], "symbol pe sector_pe under_high_pct turned")} if name == "nifty500:24" else {})
     row = "key trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct"
-    for name, x in results.items():
+    for name, x in found.items():
         if l := x["profile"]:
             out[f"volume profile {name}"] = {
                 "alone: key half calls won r other_r luck": text(l["alone"], "key half calls won_pct r other_r luck_pct"), "untouched POC: half cases reached others": text(l["magnets"], "half cases reached_pct other_pct"),
                 "account: key trades return half1 half2 fall random": text(l["money"], row), "with live": text(l["joined"], row),
                 "live filtered: + skipped, as many at random, beats": text(l["filters"], row + " skipped skip_pct beats_pct")}
-    out["proof: way runs middle worst10 fall better gain by_start"] = {name: text(x["proof"], "way runs middle_pct worst_pct fall_pct better_pct gain_pct by_start") for name, x in results.items() if x["proof"]}
+    out["proof: way runs middle worst10 fall better gain by_start"] = {name: text(x["proof"], "way runs middle_pct worst_pct fall_pct better_pct gain_pct by_start") for name, x in found.items() if x["proof"]}
     filters = "label skipped losers winners r luck_pct best trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct"
-    for name, x in results.items():
+    for name, x in found.items():
         if (l := x["avoided"]) and l["live"]:
             out[f"order {name}: label trades return half1 half2 fall beats"] = text(l["orders"], "label trades return_pct first_half_pct second_half_pct max_drawdown_pct beats_pct")
             if name == "nifty500:24":  # the log has room for one index
                 out[f"losses {name}: label skipped losers winners r luck best10 trades return half1 half2 fall random"] = [f"{l['calls']} calls, won {l['won_pct']}%, average {l['average_r']} R",
                                                                                                                       *text([l["live"], *l["learned"], *l["usual"]], filters)]
                 out["indicators: key winners losers r won, by half"] = text(l["splits"], "key winners losers r won")
-    out["levers: key trades return half1 half2 fall random"] = {name: text(x["levers"], "key trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct") for name, x in results.items() if x["levers"]}
-    out["live setup owned on a price jump"] = {name: x["jumped"] for name, x in results.items() if x["jumped"]}
-    out["gauged: key trades return half1 half2 fall random"] = {name: text(x["gauged"], "key trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct") for name, x in results.items() if x["gauged"]}
-    if two := results.get("nifty500:24"):
+    out["levers: key trades return half1 half2 fall random"] = {name: text(x["levers"], "key trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct") for name, x in found.items() if x["levers"]}
+    out["live setup owned on a price jump"] = {name: x["jumped"] for name, x in found.items() if x["jumped"]}
+    out["gauged: key trades return half1 half2 fall random"] = {name: text(x["gauged"], "key trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct") for name, x in found.items() if x["gauged"]}
+    if two := found.get("nifty500:24"):
         out["gauges: gauge group half evenings calls up20 stopped widestopped"] = text(two["gauges"], "gauge group half evenings calls up_pct stopped_pct wide_stopped_pct")
         out["market: kind half evenings nifty stock calls up20 stopped widestopped leading other best sectors"] = text(two["kinds"], "kind half evenings nifty_pct stock_pct calls up_pct stopped_pct wide_stopped_pct leading_up_pct other_up_pct best_up_pct sectors")
-    out["large companies"] = (results.get("nifty500:24") or {}).get("large", [])
-    for name, x in results.items():
+    out["large companies"] = (found.get("nifty500:24") or {}).get("large", [])
+    for name, x in found.items():
         universe, months = name.split(":")
         if months not in ("12", "24") or universe != "nifty500" and months == "12":
             continue
@@ -337,8 +344,9 @@ def _headline(bundles: BundleStore) -> dict:
 def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | None = None, deadline: float | None = None,
         fetch: Callable[[str], list[dict]] = nse_eod.fetch_index_list, invoke: Callable[[dict], dict] | None = None, parallel: int = 1,
         long_history: Callable[[str, date, date], list] | None = None, delivery: Callable[[date], dict[str, list[float]]] | None = None,
-        index_closes: Callable[[date], dict[str, float]] | None = None) -> dict:
-    """index_closes: fetches one day's closes of all indices. delivery: fetches one day's delivery file (footprints.py). long_history: fetches a stock's candles between two days (LongHistory). deadline: time.monotonic() value at which the function would be cut off. invoke: runs one part somewhere else
+        index_closes: Callable[[date], dict[str, float]] | None = None, fundamentals: Callable | None = None,
+        shares: Callable[[date], dict[str, int]] | None = None) -> dict:
+    """fundamentals, shares: yearly results and share counts (results.py). index_closes: fetches one day's closes of all indices. delivery: fetches one day's delivery file (footprints.py). long_history: fetches a stock's candles between two days (LongHistory). deadline: time.monotonic() value at which the function would be cut off. invoke: runs one part somewhere else
     (a Lambda of its own), `parallel` at a time; without it the parts run here, one after the other."""
     started = time.monotonic()
     today = today or datetime.now(IST).date()
@@ -382,6 +390,9 @@ def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | 
         nifty = {signals.ist_day(c).isoformat(): c.close for c in LongHistory(candles, today, long_history).load(NIFTY)}
         kept, waiting = _delivery(bundles, sorted(nifty), {m["symbol"] for rows in indices.values() for m in rows}, delivery, deadline, notes)
         market = strong.enrich(stocks, nifty, {m["isin"]: m.get("sector", "") for rows in indices.values() for m in rows}, kept)
+        data, unread = results.collect(bundles, members, today, fundamentals, shares, deadline - MIN_LAB_S if deadline else None, notes)
+        waiting = waiting or unread
+        valued = results.attach(stocks, {m["isin"]: m.get("sector", "") for rows in indices.values() for m in rows}, data)
         others = _indexes(bundles, sorted(nifty), index_closes, deadline, notes)
         bundles.save("ready", {"stocks": stocks, "market": market, "indices": {k: [m["isin"] for m in v] for k, v in indices.items()}, "as_of": today.isoformat(),
                                "stocks_ready": ready, "stocks_total": len(members),
@@ -391,7 +402,7 @@ def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | 
         if complete and not waiting:
             if jumps := _jumps(stocks, (today - timedelta(days=2 * 366)).isoformat()):
                 notes["price jumps"] = f"{len(jumps)}: " + "; ".join(jumps[:80])
-            tried = _lab(stocks, indices, nifty, bundles, invoke, deadline, notes, sum(len(v) for v in kept.values()))
+            tried = _lab(stocks, indices, nifty, bundles, invoke, deadline, notes, sum(len(v) for v in kept.values()), valued)
             later = tried is None
         later = later or waiting
     return {"as_of": today.isoformat(), "partial": not complete or later, "stocks_ready": ready, "stocks_total": len(members),
