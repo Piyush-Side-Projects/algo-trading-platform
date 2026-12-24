@@ -59,7 +59,7 @@ EARLY = ("high10", "base", "surge", "back20", "prints3", "held")
 HELD = footprints.BIT["bigday"] | footprints.BIT["holds"]
 ENTRIES = ("lead", "top", "wide", *EARLY, *setups.ENTRIES)
 # facts about a session, kept in the market's number only
-WEEK, MONTH, OVER200, OVER50 = (KNOWN << n for n in range(1, 5))
+WEEK, MONTH, OVER200, OVER50, MOST200 = (KNOWN << n for n in range(1, 6))  # MOST200: at least half of the stocks above their 200-day average
 CASH = {"cash200": OVER200, "cash50": OVER50}  # the way to sell -> what has to hold for the money to stay in stocks
 BULLISH = OVER200 | OVER50 | BIT["nifty50"]  # all of them: the market in which extra money may go in (lab.py)
 LAGS_NIFTY, LAGS_SECTOR, NIFTY_DOWN = (1 << n for n in range(3))  # `against`; down = under its 50-day average
@@ -117,9 +117,10 @@ def enrich(stocks: dict[str, dict], nifty: dict[str, float], sectors: dict[str, 
     m1: dict[str, dict[str, float]] = {}
     over: dict[str, list[int]] = {}
     over50: dict[str, list[int]] = {}
+    over200: dict[str, list[int]] = {}
     avg20 = {}
     for k, s in stocks.items():
-        c, a, a50 = s["c"], average(s["c"], 20), average(s["c"], 50)
+        c, a, a50, a200 = s["c"], average(s["c"], 20), average(s["c"], 50), average(s["c"], 200)
         avg20[k] = a
         for i, d in enumerate(s["days"]):
             if i >= 63:
@@ -133,6 +134,10 @@ def enrich(stocks: dict[str, dict], nifty: dict[str, float], sectors: dict[str, 
             if a50[i] is not None:
                 n = over50.setdefault(d, [0, 0])
                 n[0] += c[i] > a50[i]
+                n[1] += 1
+            if a200[i] is not None:
+                n = over200.setdefault(d, [0, 0])
+                n[0] += c[i] > a200[i]
                 n[1] += 1
     r3 = _ranks(m3)
     nd = sorted(nifty)
@@ -155,9 +160,12 @@ def enrich(stocks: dict[str, dict], nifty: dict[str, float], sectors: dict[str, 
             market[d] |= OVER200
         if d in over50 and over50[d][0] * 2 > over50[d][1]:
             market[d] |= OVER50
+        if d in over200 and over200[d][0] * 2 >= over200[d][1]:
+            market[d] |= MOST200
     rising, moves = _sectors(stocks, sectors or {})
     index = index_moves(nifty)
     for k, s in stocks.items():
+        s["sector"] = (sectors or {}).get(k, "")
         s["prints"] = footprints.read(s, nifty, (daily or {}).get(s["symbol"], {}))
         s["signs"], s["strong"] = _read(k, s, avg20[k], r3, m1, month, market, rising.get((sectors or {}).get(k, ""), set()))
         s["score"] = _scores(s, market)

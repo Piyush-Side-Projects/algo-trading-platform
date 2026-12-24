@@ -118,12 +118,15 @@ def highest_buy(stop: float, final: float, min_rr: float) -> float:
 
 def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams | None = None,
              min_rr: float = MIN_RR, exit: str = "today", slippage_pct: float = 0.0,
-             slots: int | None = None, extra: tuple[float, dict[str, bool]] | None = None) -> Result:
+             slots: int | None = None, extra: tuple[float, dict[str, bool]] | None = None,
+             scale: tuple[dict[str, float], dict[str, float], set[str]] | None = None) -> Result:
     """`stocks`: entries from signals.py. `days`: the sessions to trade, oldest first; calls from the evening before the
     first one are used too, if stored. `min_rr`, `exit`, `slots`: see rules.py. With
     `slots` the account rules (new trades a day, weekly limit, half risk) don't apply: every part is bought at once.
     `extra`: (money, {evening: put it in / take it out}). It is taken out of free cash only, so it can take a while to be back;
-    `Result.flows` has every payment, so that it is never read as profit."""
+    `Result.flows` has every payment, so that it is never read as profit.
+    `scale`: (evening -> share of the usual risk, evening -> share of the usual largest position, evenings after which everything
+    is sold at the next open), see regimes.py."""
     p = p or RiskParams()
     risk_pct = risk_pct_of(p)
     by = {s["symbol"]: s for s in stocks}
@@ -242,8 +245,9 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
                 risk_money = full * (price - stop) * 1.05  # a slightly higher open doesn't cost a share
                 n = min(full, fit(free, price))
             else:
-                risk_money = eq * risk_pct / 100 * factor
-                full, n = shares_for(eq, free, risk_money, p.max_position_pct, price, stop)
+                risk, size = (scale[0].get(d, 1.0), scale[1].get(d, 1.0)) if scale else (1.0, 1.0)
+                risk_money = eq * risk_pct / 100 * factor * risk
+                full, n = shares_for(eq, free, risk_money, p.max_position_pct * size, price, stop)
             if n <= 0 or n * 2 < full:
                 note(key, "no_money")
                 continue
@@ -315,6 +319,9 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             if b is None:
                 continue
             marks[t.symbol] = b[3]
+            if scale and d in scale[2]:
+                t.exit_next_open, t.why = True, "cash"
+                continue
             if exit != "today":
                 follow(t, d)
                 continue
