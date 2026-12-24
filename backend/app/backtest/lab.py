@@ -19,7 +19,7 @@ from statistics import quantiles
 
 from pydantic import BaseModel
 
-from app.backtest import footprints, rallies, regimes, stay
+from app.backtest import avoid, footprints, rallies, regimes, stay
 from app.backtest.report import COMPARED, SLIPPAGE_PCT, Count, RuleRow, period, rule_row, views_of
 from app.backtest.rules import BUYS, BY_KEY, COMBOS, RANKED, RANKINGS
 from app.backtest.setups import ENTRIES, FALLEN, UNDER, dips
@@ -169,6 +169,7 @@ class Lab(BaseModel):
     levers: list[regimes.LeverRow] = []  # the live setup with less or more of everything by the state of the market
     gauged: list[regimes.LeverRow] = []  # the live buys, sold both ways, with more or less money by two other gauges
     gauges: list[regimes.GaugeRow] = []
+    avoided: avoid.Losses | None = None  # what indicators said before the losing trades
     kinds: list[regimes.KindRow] = []  # what followed in a strong, choppy and weak market
     jumped: list[str] = []  # stocks the live setup owned on a day the price moved like a split or demerger that isn't taken out of the prices
     large: list[str] = []  # the Nifty 50 stocks inside a wider index: were they called, bought, passed over (Nifty 500, 2 years)
@@ -222,6 +223,8 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
         if bundle.get("nifty"):
             out.gauged = regimes.gauged(stocks, days, AMOUNT, p, bundle["market"], bundle["nifty"], regimes.TRIES if universe == "nifty500" else 0)
             out.gauges = regimes.gauge_rows(stocks, days, bundle["market"], bundle["nifty"])
+    if months == 24:
+        out.avoided = avoid.losses(stocks, days, AMOUNT, p, bundle["market"], bundle.get("nifty") or {}, BY_KEY[settings.live_rule], avoid.TRIES if universe == "nifty500" else 0)
     if universe == "nifty500" and months == 24:
         named = lambda k: {bundle["stocks"][i]["symbol"] for i in bundle["indices"].get(k, ()) if i in bundle["stocks"]}
         _large(out, stocks, days, p, bundle["market"], bundle.get("nifty") or {}, named("nifty50"), named("nifty100"))

@@ -272,6 +272,13 @@ def _headline(bundles: BundleStore) -> dict:
         return out
     out["key return half1 half2 fall trades xirr"] = {name: text(x["compared"], "key return_pct first_half_pct second_half_pct max_drawdown_pct trades xirr_pct") for name, x in results.items()}
     out["why: label, 1st half, 2nd half"] = {name: text(x["why"], "label first second") for name, x in results.items() if name.endswith(":24") or name == "nifty500:12"}
+    filters = "label skipped losers winners r luck_pct best trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct"
+    for name, x in results.items():
+        if (l := x["avoided"]) and l["live"]:
+            out[f"losses {name}: label skipped losers winners r luck best10 trades return half1 half2 fall random"] = [f"{l['calls']} calls, won {l['won_pct']}%, average {l['average_r']} R",
+                                                                                                                  *text([l["live"], *l["learned"], *l["usual"]], filters)]
+            if name == "nifty500:24":
+                out["indicators: key winners losers r won, by half"] = text(l["splits"], "key winners losers r won")
     out["levers: key trades return half1 half2 fall random"] = {name: text(x["levers"], "key trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct") for name, x in results.items() if x["levers"]}
     out["live setup owned on a price jump"] = {name: x["jumped"] for name, x in results.items() if x["jumped"]}
     out["gauged: key trades return half1 half2 fall random"] = {name: text(x["gauged"], "key trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct") for name, x in results.items() if x["gauged"]}
