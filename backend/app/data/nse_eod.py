@@ -37,6 +37,7 @@ INDEX_CLOSE_URL = "https://nsearchives.nseindia.com/content/indices/ind_close_al
 FO_BAN_URL = "https://nsearchives.nseindia.com/archives/fo/sec_ban/fo_secban_{d:%d%m%Y}.csv"
 NSE_HOME = "https://www.nseindia.com/"
 SURVEILLANCE_URL = "https://nsearchives.nseindia.com/content/cm/REG1_IND{d:%d%m%y}.csv"
+PR_URL = "https://nsearchives.nseindia.com/archives/equities/bhavcopy/pr/PR{d:%d%m%y}.zip"
 DELIVERY_URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{d:%d%m%Y}.csv"
 
 
@@ -135,6 +136,36 @@ def fetch_delivery(d: date, timeout: float = 30) -> dict[str, list[float]]:
         raise NseError(f"delivery file: {e}")
     if not rows:
         raise NseError(f"delivery file of {d} could not be read")
+    return rows
+
+
+def parse_share_counts(raw_csv: str) -> dict[str, int]:
+    """Symbol -> issued shares, from the market value file in NSE's daily report zip."""
+    out = {}
+    for row in csv.DictReader(io.StringIO(raw_csv)):
+        row = {k.strip(): (v or "").strip() for k, v in row.items() if k}
+        try:
+            n = int(float(row["Issue Size"]))
+        except (KeyError, ValueError):
+            continue
+        if n > 0 and (row.get("Series") == "EQ" or row["Symbol"] not in out):
+            out[row["Symbol"]] = n
+    return out
+
+
+def fetch_share_counts(d: date, timeout: float = 30) -> dict[str, int]:
+    try:
+        with zipfile.ZipFile(io.BytesIO(_get(PR_URL.format(d=d), timeout=timeout))) as z:
+            name = next(n for n in z.namelist() if n.lower().startswith("mcap"))
+            rows = parse_share_counts(z.read(name).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise NotPublished(f"No daily report for {d}")
+        raise NseError(f"share counts: {e}")
+    except (urllib.error.URLError, TimeoutError, zipfile.BadZipFile, StopIteration) as e:
+        raise NseError(f"share counts: {e}")
+    if not rows:
+        raise NseError(f"share counts of {d} could not be read")
     return rows
 
 

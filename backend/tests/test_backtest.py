@@ -15,7 +15,7 @@ from app.analysis.range_liquidity import LiquidityRankParams
 from app.analysis.resample import STEP, weekly
 from app.analysis.seven_stage import StageParams
 from app.analysis.ote import RuleTweaks
-from app.backtest import avoid, footprints, lab, rallies, regimes, report, setups, signals, stay, strong, volume_test
+from app.backtest import avoid, footprints, lab, rallies, regimes, report, results, setups, signals, stay, strong, value_test, volume_test
 from app.backtest.charges import buy_charges, sell_charges
 from app.backtest.rules import BUYS, BY_KEY, CALLED, COMBOS, EXITS, RuleSet, breakout
 from app.backtest.report import months_back, run_test
@@ -26,7 +26,7 @@ from app.cloud.candles import MemoryCandleStore
 from app.cloud.store import MemoryStore
 from app.config import settings
 from app.core.models import Candle
-from app.data import nse_eod
+from app.data import nse_eod, upstox
 from app.jobs import backtest as job
 from app.main import app
 from app.report.report import NIFTY
@@ -1126,3 +1126,122 @@ def test_long_history_is_fetched_once_and_again_after_a_split():
     cs.save("J", "1d", full[-300:])
     broken = job.LongHistory(cs, today, down)
     assert broken.load("J") == cs.load("J", "1d") and broken.failed
+
+
+# ---------- good companies bought cheaply ----------
+
+def years(profits=(60, 70, 85, 100), sales=(500, 600, 700, 800), cash=(50, 60, 70, 80)) -> list[list]:
+    return [[f"{2023 + i}-03-01", *x] for i, x in enumerate(zip(sales, profits, cash))]
+
+
+def fell_and_turned(**value) -> dict:
+    """260 quiet sessions at 100, a fall to 60, 30 sessions there, then a slow rise."""
+    c = [100.0] * 260 + [100 - 2 * i for i in range(1, 21)] + [60.0] * 50 + [60 + 0.5 * i for i in range(1, 41)]
+    days = [d.isoformat() for d in weekdays(len(c))]
+    return {"symbol": "X", "days": days, "o": c, "h": [x * 1.01 for x in c], "l": [x * 0.99 for x in c], "c": c, "v": [1e6] * len(c), "signs": [strong.KNOWN] * len(c),
+            "events": {}, "value": {"shares": 100_000_000, "sector": "Metals", "lender": False, "years": years(), **value}}
+
+
+def test_results_count_only_once_they_are_public():
+    r = value_test.Reader(fell_and_turned())
+    before, after = r.days.index("2026-06-12"), r.days.index("2026-06-15")
+    assert r.pe[before] == pytest.approx(1000 / 85 * r.c[before] / 100) and r.pe[after] == pytest.approx(1000 / 100 * r.c[after] / 100)
+    good = lambda **k: value_test.Reader(fell_and_turned(**k)).good[-1]
+    assert good() and not good(years=years(profits=(60, 70, 85, 80))) and not good(years=years(cash=(50, 60, 70, 40)))
+    assert good(years=years(cash=(50, 60, 70, -40)), lender=True) and not good(years=years()[-1:])
+    assert not good(years=years()[:2])  # nothing newer for over a year
+
+
+def test_low_and_turned():
+    r = value_test.Reader(fell_and_turned())
+    assert not any(r.low[:265]) and r.low[300] and sum(r.turned) == 1
+    i = r.turned.index(True)
+    assert i >= 330 and r.c[i] < (r.top[i] + r.bottom[i]) / 2 and not r.up[i]
+
+
+def valued_market(n: int = 30, bars: int = 520) -> dict:
+    stocks, nifty = market_of(n, bars)
+    rnd = random.Random(2)
+    for s in stocks.values():
+        s["value"] = {"shares": int(1e7 * rnd.uniform(1, 30)), "sector": rnd.choice(["A", "B"]), "lender": False, "years": years() if rnd.random() < 0.7 else years(profits=(60, 90, 80, 70))}
+    return {"stocks": stocks, "indices": {"nifty500": list(stocks)}, "nifty": nifty, "market": strong.enrich(stocks, nifty)}
+
+
+def test_value_reads_never_use_later_prices():
+    b = valued_market(8)
+    for s in b["stocks"].values():
+        whole, keep = value_test.Reader(s), 430
+        cut = value_test.Reader({**s, **{x: s[x][:keep] for x in ("days", *"ohlcv", "signs")}})
+        for k in ("pe", "good", "bad", "low", "turned", "up", "top", "bottom"):
+            assert getattr(cut, k) == getattr(whole, k)[:keep]
+
+
+def test_value_test_next_to_the_live_setup():
+    b = valued_market()
+    rows, days, _ = report.period(b, 12, "nifty500")
+    x = value_test.run(rows, days, lab.AMOUNT, RiskParams(), b["market"], BY_KEY[settings.live_rule], 2)
+    live = run_test(b, 12, "nifty500", lab.AMOUNT)
+    assert x.covered == "30/30" and (x.joined[0].return_pct, x.joined[0].trades) == (round(live.return_pct, 1), live.trades)
+    assert len(x.money) == len(value_test.BASKETS) + len(value_test.WAYS) + 1 and len(x.joined) == len(x.money)
+    assert {r.key for r in x.money if r.trades} >= {"cheap.rank", "good.rank", "random.rank", "fallen.high"} and x.ahead
+    m = value_test.Market(rows)
+    held = value_test.basket(m, days, lambda k, r, i: r.pe[i])
+    first = value_test.months(days)[1]
+    ranked = sorted((v["rank"][first], v["symbol"]) for v in held if v["rank"].get(first))
+    pes = [m.readers[k].pe[m.at[k][first]] for _, k in ranked]
+    assert pes == sorted(pes) and sum(first in v["signals"] for v in held) == min(value_test.LISTED, len(ranked))
+
+
+def test_bought_low_is_sold_at_the_goal_or_on_bad_results():
+    s = fell_and_turned()
+    m = value_test.Market([s])
+    r = m.readers["X"]
+    i = r.turned.index(True)
+    view = lambda way: value_test.bought_low(m, [("X", i)], way, True)
+    dear, high = (view(w)[0]["signals"][r.days[i]] for w in ("dear", "high"))
+    assert r.c[i] < dear[4] < high[4] == pytest.approx(101) and dear[2] == pytest.approx(r.c[i] * 0.75, abs=0.01)
+    late = [{**v, "rank": {r.days[i + 3]: 0}} for v in view("high")]
+    t = simulate(late, r.days[i:], 100_000, RiskParams(), 0, "goal", 0.0, value_test.SLOTS).trades[0]
+    assert t.closed == r.days[i + 4] and t.shares * t.entry == pytest.approx(10_000, rel=0.02)
+
+
+def test_share_counts_are_read():
+    text = "Trade Date,Symbol,Series,Security Name,Issue Size,Market Cap(Rs.)     \n23 DEC 2026,AAA,EQ,A LTD  ,Listed ,  \n23 DEC 2026,BBB,EQ,B LTD ,          35286502, 1 \n23 DEC 2026,BBB,E1,B LTD , 5, 1\n"
+    assert nse_eod.parse_share_counts(text) == {"BBB": 35286502}
+
+
+def test_results_are_read_a_part_at_a_time_and_keep_their_first_figures():
+    bs, asked = BundleStore(), []
+    hist = lambda x: [{"period": f"Mar {2026 - i}", "value": v} for i, v in enumerate(x)]
+    answer = {"sales": [800, 700, 600, 500]}
+
+    def get(isin, what, **p):
+        asked.append(isin)
+        if isin == "I2":
+            return None
+        return {"cash_flow": [{"category": "operating", "history": hist([80, 70])}]} if what == "cash-flow" else {
+            "income_statement": [{"category": "revenue", "history": hist(answer["sales"])}, {"category": "net_profit", "history": hist([100, 85, 70, 60])}]}
+
+    def shares(d):
+        if d.day == 24:
+            raise nse_eod.NotPublished("later")
+        return {"S0": 10}
+
+    members, day, notes = {f"I{i}": f"S{i}" for i in range(3)}, date(2026, 12, 24), {}
+    data, more = results.collect(bs, members, day, get, shares, None, notes, requests=2)
+    assert more and asked == ["I0", "I0"] and data["shares"] == {"S0": 10} and data["years"]["I0"][0] == ["2023-03-01", 500.0, 60.0, None]
+    data, more = results.collect(bs, members, day, get, shares, None, notes)
+    assert not more and data["years"]["I0"][-1] == ["2026-03-01", 800.0, 100.0, 80.0] and data["years"]["I2"] == [] and notes["results"] == "2 of 3 companies, 0 to read"
+    asked.clear()
+    assert results.collect(bs, members, day, get, shares, None, notes) == (data, False) and not asked
+    answer["sales"] = [999, 999, 999, 999]
+    data, _ = results.collect(bs, members, day + timedelta(days=90), get, lambda d: {"S0": 10}, None, notes)
+    assert asked and data["years"]["I0"][-1][1] == 800.0
+
+    def refuse(*a, **k):
+        raise upstox.UpstoxError("Error 429")
+
+    data, more = results.collect(BundleStore(), members, day, refuse, shares, None, notes)
+    assert not more and "429" in notes["results"]
+    stocks = {"I0": {"symbol": "S0"}, "I1": {"symbol": "S1"}}
+    assert results.attach(stocks, {"I0": results.LENDERS}, bs.load("results")) == 1 and stocks["I0"]["value"]["lender"]
