@@ -112,7 +112,10 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
     sym = req.symbol.upper()
     if req.interval == "4h":
         # NSE has no native 4H: build it (and its higher timeframe) from 1H bars, two session blocks a day.
-        base = d.history(sym, "1h", 5000)
+        try:
+            base = d.history(sym, "1h", 5000)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         candles = resample(base, "4h").candles[-req.bars:]
         htf = "1d" if req.htf == "auto" else None if req.htf == "off" else req.htf
         if htf not in (None, "1d", "1w"):
@@ -121,7 +124,10 @@ def analysis(req: AnalysisRequest, d: MarketDataProvider = Depends(deps.data_pro
         return build_analysis(sym, "4h", candles, req, hdata)
     if req.interval == "1w":
         # Weekly (the swing HTF) is built from daily bars, Monday-based IST weeks. Nothing above it yet, so no HTF.
-        candles = weekly(d.history(sym, "1d", 5000))[-req.bars:]
+        try:
+            candles = weekly(d.history(sym, "1d", 5000))[-req.bars:]
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         return build_analysis(sym, "1w", candles, req, None)
     try:
         candles = d.history(sym, req.interval, req.bars)

@@ -9,13 +9,15 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time as clock, timedelta, timezone
 from statistics import median
+from urllib.parse import quote
 
 from app.cloud.store import Store, now_iso
 from app.data import nse_eod, upstox
 from app.growth import book
 from app.growth.figures import Company, Get, stalled, weakened
+from app.market_calendar import is_trading_day
 
 log = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -28,6 +30,7 @@ READ_AGAIN = 7  # days: a filing can be missed on a busy day
 FIRST_QUARTER = "2026-09-01"  # the last quarter when the first stocks were dropped
 DUE_DAYS = 12  # how long to wait for filed results to show up at Upstox
 EVENING = (18, 20)  # IST hours left to the evening scan
+MARKET = (clock(9, 0), clock(15, 45))  # and on trading days while live prices are read
 
 
 class Stop(Exception):
@@ -37,10 +40,6 @@ class Stop(Exception):
 def season(today: date) -> date:
     """The latest search day on or before `today`."""
     return today - timedelta(days=(today.weekday() - SEARCH_DAY) % 7)
-
-
-def next_season(today: date) -> date:
-    return season(today) + timedelta(days=7)
 
 
 class Screen:
@@ -144,8 +143,8 @@ class Screen:
         fresh = st.get("season") == key and st.get("reading") == READING
         if fresh and st.get("finished"):
             return {"skipped": f"done for {key}"}
-        if EVENING[0] <= self.now.hour < EVENING[1]:
-            return {"skipped": "left to the evening scan"}
+        if self._busy():
+            return {"skipped": "left to live prices and the evening scan"}
         try:
             if not fresh:
                 queue = self._queue()
@@ -181,10 +180,25 @@ class Screen:
         self.store.save_instrument(isin, symbol=sym)
         self.save(sym, f)
         if row is None:
-            st["new"] += book.add(self.store, sym, by="screen", name=(self.store.instrument(isin) or {}).get("name") or "")
+            if book.add(self.store, sym, by="screen", name=(self.store.instrument(isin) or {}).get("name") or ""):
+                self._found(st, sym, f)
         elif row["stage"] == "dropped" and self._back(row, f):
             book.change(self.store, sym, stage="found", dropped_by=None, note="")
-            st["new"] += row["dropped_by"] != "screen"
+            if row["dropped_by"] != "screen":
+                self._found(st, sym, f)
+
+    def _busy(self) -> bool:
+        """Live prices and the evening scan share Upstox's request limit with the search, so it waits for them."""
+        market = is_trading_day(self.now.date()) and MARKET[0] <= self.now.time() < MARKET[1]
+        return market or EVENING[0] <= self.now.hour < EVENING[1]
+
+    def _found(self, st: dict, sym: str, f: dict) -> None:
+        """A find is not on the list, so its alert is the way to it: it opens the stock, where he can add it."""
+        st["new"] += 1
+        q = next((c["text"] for c in f["checks"] if c["key"] == "quarter"), "")
+        warn = [c["text"] for c in f["checks"] if c.get("trap") and c["ok"] is False]
+        self.store.add_alert("growth_screen", f"{sym} passes your multibagger screen", f"{q}. " + (f"Look at this first: {warn[0]}. " if warn else "") + "Open it to add it to your list.",
+                             symbol=sym, link=f"/?alert=find&symbol={quote(sym)}", dedupe=f"growthfind#{sym}#{f['quarter']}")
 
     @staticmethod
     def _back(row: dict, f: dict) -> bool:
@@ -198,8 +212,3 @@ class Screen:
         if read * 2 < st["total"]:
             self.store.add_alert("data", "The multibagger search could not read most companies",
                                  f"Upstox had figures for {read} of {st['total']} companies. The list is not complete.", dedupe=f"growthscreen#{READING}#{st['season']}")
-            return
-        if not st["new"]:
-            return
-        self.store.add_alert("growth_screen", f"Multibagger search: {st['new']} new {'company' if st['new'] == 1 else 'companies'} to check",
-                             f"{st['found']} of {read} companies passed on their results. They are kept apart under the Multibagger list. Add only the ones you want to follow.", dedupe=f"growthscreen#{READING}#{st['season']}")

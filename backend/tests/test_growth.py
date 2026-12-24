@@ -12,14 +12,14 @@ from app.core.models import Candle, Side
 from app.data import nse_eod, upstox
 from app.data.nse_eod import BhavRow
 from app.growth import book, daily, figures, hold, news
-from app.growth.screen import Screen, next_season, season
+from app.growth.screen import Screen, season
 from app.main import app
 from app.market_calendar import is_trading_day
 from app.risk.gate import RiskGate
 from tests.test_desk import _Feed, _Kite, _swing_chart
 
 IST = timezone(timedelta(hours=5, minutes=30))
-NOW = datetime(2026, 12, 24, 14, 0, tzinfo=IST)
+NOW = datetime(2026, 12, 24, 16, 0, tzinfo=IST)
 
 
 def hist(values, periods):
@@ -146,7 +146,6 @@ def test_stalled_needs_two_slow_quarters():
 
 def test_seasons():
     assert season(date(2026, 12, 24)) == date(2026, 12, 19) and season(date(2026, 12, 26)) == date(2026, 12, 26)
-    assert next_season(date(2026, 12, 24)) == date(2026, 12, 26) and next_season(date(2026, 12, 26)) == date(2027, 1, 2)
 
 
 def bhav(symbols, price=500.0, turnover=9e7, series="EQ", day=date(2026, 12, 23)):
@@ -164,11 +163,12 @@ def test_screen_goes_on_where_it_stopped_and_finds_the_good_one():
     assert last["left"] == 0 and (last["total"], last["found"], last["new"]) == (3, 2, 2)
     # kept apart: not followed and no prices loaded until he adds them
     assert book.get(store, "AAA")["stage"] == "found" and not book.get(store, "BAD") and "AAA" not in book.followed(store) and "AAA" not in store.extras()
-    assert [a["kind"] for a in store.alerts()] == ["growth_screen"]
+    find = next(a for a in store.alerts() if a["symbol"] == "AAA")
+    assert len(store.alerts()) == 2 and find["kind"] == "growth_screen" and find["link"] == "/?alert=find&symbol=AAA" and "sales +30%" in find["body"]
     assert "skipped" in Screen(store, NOW, get=get, bhavcopy=lambda d: files).run()  # once a week
     # a later week AAA fails: its own find is dropped with the reason, one he approved stays
     book.change(store, "ZZZ", stage="watching")
-    Screen(store, datetime(2027, 2, 17, 12, tzinfo=IST), get=bad, bhavcopy=lambda d: files).run()
+    Screen(store, datetime(2027, 2, 17, 16, tzinfo=IST), get=bad, bhavcopy=lambda d: files).run()
     assert book.get(store, "AAA")["stage"] == "dropped" and "cash" in book.get(store, "AAA")["note"] and book.get(store, "ZZZ")["stage"] == "watching"
 
 
@@ -191,6 +191,8 @@ def test_screen_stops_when_upstox_refuses_and_keeps_its_place():
     out = Screen(store, NOW, get=refuse, bhavcopy=lambda d: bhav(["AAA", "BBB"])).run()
     assert out["left"] == 2 and "403" in out["note"] and not store.alerts()
     assert "skipped" in Screen(store, NOW.replace(hour=18), get=refuse, bhavcopy=lambda d: {}).run()
+    assert "skipped" in Screen(store, NOW.replace(hour=11), get=refuse, bhavcopy=lambda d: {}).run()  # live prices share the limit
+    assert not Screen(store, datetime(2026, 12, 26, 11, tzinfo=IST))._busy()  # a Saturday
 
 
 @pytest.mark.parametrize("held", [False, True, None])
@@ -500,8 +502,6 @@ def test_the_list_starts_with_the_ones_worth_following(client, monkeypatch):
     every = [h["key"] for h in out["hand_checks"]]
     row = next(r for r in c.put("/api/multibagger/SANDUMA", json={"hand": every}).json()["rows"] if r["symbol"] == "SANDUMA")
     assert row["checked"] and row["stage"] == "watching"
-    c.put("/api/multibagger/SANDUMA", json={"stage": "dropped"})
-    assert c.post("/api/multibagger", json={"symbol": "SANDUMA"}).status_code == 200 and book.get(store, "SANDUMA")["stage"] == "watching"
-    monkeypatch.setattr(news, "companies", lambda: {"NEWCO": {"name": "New Co", "isin": "INE9", "series": "EQ"}, "TTCO": {"name": "T", "isin": "INE8", "series": "BE"}})
-    assert c.post("/api/multibagger", json={"symbol": " newco "}).status_code == 200 and store.isin_for("NEWCO") == "INE9"
-    assert [c.post("/api/multibagger", json={"symbol": s}).status_code for s in ("NEWCO", "TTCO", "DANISH1")] == [409, 422, 404]
+    assert c.put("/api/multibagger/NOPE", json={"stage": "watching"}).status_code == 404
+    book.add(store, "NEWCO", by="screen")  # a find: added from its alert, in the call panel
+    assert c.put("/api/multibagger/NEWCO", json={"stage": "watching"}).status_code == 200 and "NEWCO" in book.followed(store) and "NEWCO" in store.extras()

@@ -10,6 +10,7 @@ backfills. It replaces Yahoo, which answers 429 to AWS servers.
 - Today's bars: GET .../historical-candle/intraday/{instrument_key}/{unit}/{interval} (the historical endpoint adds
   them only around 7 AM the next day).
 - Hourly bars go back to January 2022 and come at most one quarter per request, so longer ranges are split.
+- Daily bars come stamped at midnight; they are moved to 9:15 IST, the start NSE's daily bars have here.
 - Prices are adjusted for splits and bonuses (Upstox re-adjusts history after corporate actions).
 - NSE hourly bars start at 9:15 IST, so four make the 9:15-13:15 block and three the 13:15-15:30 block.
 - Limits: 50 requests a second, 500 a minute, 2,000 per 30 minutes. Calls are spaced to stay under the minute
@@ -27,6 +28,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from app.cloud.secrets import secret
 from app.core.models import Candle
+from app.data.nse_eod import day_start
 
 API = "https://api.upstox.com/v3/"
 BASE = API + "historical-candle/"
@@ -70,6 +72,11 @@ def parse_candles(payload: dict) -> list[Candle]:
         out.append(Candle(ts=ts, open=o, high=h, low=lo, close=c, volume=int(r[5] or 0)))
     out.sort(key=lambda x: x.ts)
     return out
+
+
+def _stamped(bars: list[Candle], interval: str) -> list[Candle]:
+    """Upstox stamps a day at midnight, the rest of the app at the session open. Left as it is, a day read from both is there twice."""
+    return bars if interval != "1d" else [c.model_copy(update={"ts": day_start(c.ts.astimezone(IST).date())}) for c in bars]
 
 
 USER_AGENT = "Mozilla/5.0 (compatible; algo-trading-platform/1.0)"
@@ -121,7 +128,7 @@ def fetch_range(key: str, interval: str, start: date, end: date, retries: int = 
         url = f"{BASE}{urllib.parse.quote(key, safe='')}/{unit}/{n}/{hi.isoformat()}/{lo.isoformat()}"
         for attempt in range(retries + 1):
             try:
-                for c in parse_candles(_get(url, timeout)):
+                for c in _stamped(parse_candles(_get(url, timeout)), interval):
                     bars[c.ts] = c
                 break
             except UpstoxError as e:
@@ -153,7 +160,7 @@ def fetch(key: str, interval: str, rng: str | None = None, today: date | None = 
 def fetch_today(key: str, interval: str, timeout: float = 20) -> list[Candle]:
     """The current session's bars (empty on a holiday or before the open)."""
     unit, n = UNITS[interval]
-    return parse_candles(_get(f"{BASE}intraday/{urllib.parse.quote(key, safe='')}/{unit}/{n}", timeout))
+    return _stamped(parse_candles(_get(f"{BASE}intraday/{urllib.parse.quote(key, safe='')}/{unit}/{n}", timeout)), interval)
 
 
 def ltp(keys: list[str], timeout: float = 10) -> dict[str, dict]:

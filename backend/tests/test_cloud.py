@@ -584,6 +584,67 @@ def test_stock_outside_the_universe_is_remembered_and_loaded_from_nse():
     assert not any(c[0] == "INFY" and c[1] == "1d" for c in feeds.calls)  # NSE, not Upstox
 
 
+def test_a_day_read_from_both_sources_is_one_candle(monkeypatch):
+    from app.core.models import Candle
+    from app.data import nse_eod, upstox
+
+    day = lambda n, close, ts=None: Candle(ts=ts or nse_eod.day_start(date(2026, 12, n)), open=1, high=9, low=1, close=close, volume=5)
+    midnight = lambda n: datetime(2026, 12, n, tzinfo=upstox.IST)
+    store = MemoryCandleStore()
+    # a file saved before the fix: Upstox's midnight bars beside NSE's of the same days, and one day only NSE has
+    store.data[("INE1", "1d")] = [day(21, 4, midnight(21)), day(21, 8), day(22, 5, midnight(22)), day(22, 5), day(23, 6)]
+    assert [(c.ts, c.close) for c in store.load("INE1", "1d")] == [(nse_eod.day_start(date(2026, 12, n)), x) for n, x in ((21, 4), (22, 5), (23, 6))]
+    assert len(store.save("INE1", "1d", [day(23, 7)])) == len(store.data[("INE1", "1d")]) == 3 and store.load("INE1", "1d")[-1].close == 7
+    row = ["2026-12-23T00:00:00+05:30", 1, 9, 1, 6, 5, 0]
+    monkeypatch.setattr(upstox, "_get", lambda url, timeout: {"status": "success", "data": {"candles": [row]}})
+    assert upstox.fetch_today("k", "1d")[0].ts == nse_eod.day_start(date(2026, 12, 23)) == upstox.fetch_range("k", "1d", date(2026, 12, 1), date(2026, 12, 24))[0].ts
+
+
+def test_a_stock_without_stored_candles_is_read_from_upstox():
+    from app.data import upstox
+    from app.data.stored import StoredDataProvider
+    from app.data.simulated import SimulatedDataProvider
+
+    asked, down = [], []
+
+    def fetch(key, interval):
+        asked.append((key, interval))
+        if down:
+            raise upstox.UpstoxError("HTTP Error 429")
+        return SimulatedDataProvider().history("X", interval, 300)
+    store, candles = MemoryStore(), MemoryCandleStore()
+    store.save_instrument("INE1", symbol="SMALL")
+    p = StoredDataProvider(store, candles, fetch=fetch)
+    assert len(p.history("SMALL", "1d", 250)) == 250 and p.history("SMALL", "1h") and p.history("small", "1d", 10)
+    assert asked == [("NSE_EQ|INE1", "1d"), ("NSE_EQ|INE1", "1h")]  # kept for a few minutes
+    assert store.extras() == ["SMALL"] and not candles.load("INE1", "1d")
+    down.append(1)
+    store.save_instrument("INE2", symbol="OTHER")
+    for _ in range(2):
+        with pytest.raises(ValueError, match="tonight's evening run"):
+            p.history("OTHER", "1d")
+    assert len(asked) == 3  # a failure is kept too, so an open chart doesn't hammer Upstox
+    with pytest.raises(ValueError):
+        StoredDataProvider(store, candles, remember_missing=False, fetch=fetch).history("SMALL", "1d")
+
+
+@pytest.mark.parametrize("interval", ["1w", "1d", "4h"])
+def test_a_chart_without_candles_says_why(interval):
+    from fastapi.testclient import TestClient
+    from app.api import deps
+    from app.data.stored import StoredDataProvider
+    from app.main import app
+
+    before = dict(app.dependency_overrides)
+    app.dependency_overrides[deps.data_provider] = lambda: StoredDataProvider(MemoryStore(), MemoryCandleStore())
+    try:
+        r = TestClient(app).post("/api/analysis", json={"symbol": "NOPE", "interval": interval})
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(before)
+    assert r.status_code == 400 and "stored" in r.json()["detail"]
+
+
 def test_evening_job_provider_does_not_remember_missing_stocks():
     from app.data.stored import StoredDataProvider
 

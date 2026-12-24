@@ -90,7 +90,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [offline, setOffline] = useState(false);
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [specs, setSpecs] = useState<AnalysisParamSpecs | null>(null);
-  const [symbol, setSymbol] = useState("");
+  const [symbol, setSymbol] = useState(() => new URLSearchParams(location.search).get("symbol") ?? ""); // an alert can open its stock
   const [interval, setInterval] = useState<string>("1d");
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [analysisError, setAnalysisError] = useState("");

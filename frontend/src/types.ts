@@ -359,8 +359,6 @@ export interface GrowthRow {
 export interface Multibagger {
   rows: GrowthRow[]; others: Record<string, Filing[]>; // filings of held stocks outside the list
   hand_checks: { key: string; text: string; where: string }[]; sell: string[];
-  screen: { season?: string | null; finished?: string | null; total?: number | null; found?: number | null; unread?: number | null; note?: string | null; left: number; next: string };
-  news_checked: string | null; news_problem: boolean;
 }
 
 // ---- The live rules (backend app/calls/breakout.py) ----
