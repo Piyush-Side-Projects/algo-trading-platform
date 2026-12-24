@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Runs one of the backend Lambdas now and prints its result as a GitHub annotation.
 #   infra/run-job.sh evening '{"refresh_universe": true}'     the evening scan (data load + Universe/Radar/Opportunity)
-#   infra/run-job.sh morning | market | growth | backtest
+#   infra/run-job.sh morning | market | growth | filings | backtest
 # Needs AWS credentials (the deploy workflow's). Fails when the function raised an error.
 set -euo pipefail
-job="${1:?job name: evening, morning, market, growth or backtest}"
+job="${1:?job name: evening, morning, market, growth, filings or backtest}"
 payload="${2:-}"
 [ -n "$payload" ] || payload="{}"
 fn="${NAME:-algo-trading}-$job"

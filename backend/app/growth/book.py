@@ -3,6 +3,7 @@
   pk            sk             written by
   GROWTH        <SYMBOL>       the list: stage, note, hand checks (the app; the screen adds and drops its own finds, which are not on the list yet)
   GROWTHFIG     <SYMBOL>       figures from the results (figures.py)
+  GROWTHFILED   <SYMBOL>       checks answered by its filings (filings.py)
   GROWTHPRICE   <SYMBOL>       the evening price check (daily.py)
   GROWTHNEWS    <time>#<id>    a filing about a listed or held stock (news.py), or a hard fall (daily.py)
   GROWTHSTATE   SCREEN | NEWS | DUE#<SYMBOL>   how far the screen is, when the feeds were read, results waiting to be read
@@ -20,16 +21,17 @@ from app.cloud.store import Store, now_iso, strip_keys
 from app.growth.seed import DROP, KEEP, SEED
 
 Stage = Literal["found", "watching", "dropped"]
-LIST, FIGURES, PRICE, NEWS, STATE = "GROWTH", "GROWTHFIG", "GROWTHPRICE", "GROWTHNEWS", "GROWTHSTATE"
+LIST, FIGURES, FILED, PRICE, NEWS, STATE = "GROWTH", "GROWTHFIG", "GROWTHFILED", "GROWTHPRICE", "GROWTHNEWS", "GROWTHSTATE"
 NEWS_TTL_DAYS = 400
 
-# What the figures can't show. All five have to be ticked before there is a buy alert.
+# What the figures can't show. All have to be ticked, by him or by its filings (filings.py), before there is a buy alert.
 HAND_CHECKS = [
     ("debt", "Debt is under half of equity, and profit covers interest more than 4 times", "Balance sheet"),
     ("pledge", "Promoters have pledged no shares", "Shareholding"),
     ("bills", "Unpaid customer bills and unsold stock grow no faster than sales", "Balance sheet"),
     ("one_off", "No one-time gain in the last results", "Quarterly results"),
-    ("people", "Clean auditor report, no large deals with the promoters' other firms", "Annual report"),
+    ("auditor", "The auditor had no objections to the yearly accounts", "Annual report"),
+    ("related", "Deals with the promoters' other firms are under 10% of sales", "Annual report"),
 ]
 
 
@@ -58,9 +60,10 @@ def _review(store: Store, rows: list[dict[str, Any]]) -> None:
             change(store, r["sk"], stage="dropped", dropped_by="review", note=DROP[r["sk"]])
 
 
-def checked(row: dict[str, Any]) -> bool:
-    """Every hand check is ticked."""
-    return {k for k, _, _ in HAND_CHECKS} <= set(row.get("hand") or [])
+def checked(row: dict[str, Any], filed: dict[str, Any] | None = None) -> bool:
+    """Every hand check is ticked by him or answered well by a filing. `filed`: the stock's FILED item."""
+    good = {k for k, c in ((filed or {}).get("checks") or {}).items() if c["ok"]}
+    return {k for k, _, _ in HAND_CHECKS} <= {*(row.get("hand") or []), *good}
 
 
 def followed(store: Store) -> dict[str, dict[str, Any]]:
