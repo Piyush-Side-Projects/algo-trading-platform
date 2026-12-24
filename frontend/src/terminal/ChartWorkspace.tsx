@@ -13,14 +13,15 @@ import { chartCall } from "./chartCall";
 import { TAG_TONE, readCall } from "./call";
 import { NEED, needOf, sayOf } from "./multibagger";
 
-// Only what a rule reads today. `on`: where it exists. The call's lines, volume, averages and the 1-year high start on.
-type Key = "call" | "volume" | "average50" | "average40w" | "high" | "nifty";
+// What a rule reads today, and premium / discount, which he asked for as a guide. `on`: where it exists. The call's lines, volume, averages and the 1-year high start on.
+type Key = "call" | "fair" | "volume" | "average50" | "average40w" | "high" | "nifty";
 const INDICATORS: { key: Key; label: string; title: string; on: string[]; swatch?: string }[] = [
   { key: "call", label: "Call", title: "Price lines of the call: the buy or bought price, stop-loss and target, or the price to get back over", on: ["1w", "1d", "4h"] },
   { key: "volume", label: "Volume", title: "Full colour = at least 1.5x the usual volume. The line is the average of the 20 candles before", on: ["1w", "1d", "4h"] },
+  { key: "fair", label: "Premium / discount", title: "The 1-year range. Above its middle (the fair price, Fibonacci 50%) the stock is at a premium, under it at a discount. A guide, not a buy rule", on: ["1w", "1d", "4h"] },
   { key: "average50", label: "50-day average", title: "Up to 5% over it is a good price for a strong stock. An older breakout trade is sold under it when it is also weaker than the Nifty 50 and its sector", on: ["1d"], swatch: "var(--series-7)" },
   { key: "high", label: "1-year high", title: "The highest price of the year before. A buy has to be within 10% of it", on: ["1d"], swatch: "var(--warn-mark)" },
-  { key: "nifty", label: "vs Nifty 50", title: "The Nifty 50 over the last 3 months, started at this stock's price. The stock above the line has beaten it", on: ["1d"], swatch: "var(--series-3)" },
+  { key: "nifty", label: "vs Nifty 50", title: "The Nifty 50, started at this stock's price at the left edge of the chart. The stock above the line has beaten it since then", on: ["1w", "1d", "4h"], swatch: "var(--series-3)" },
   { key: "average40w", label: "40-week average", title: "A Multibagger stock is sold after two weekly closes under it", on: ["1w"], swatch: "var(--series-7)" },
 ];
 const SAVED = "chartIndicators"; // the ones switched off, kept in this browser
@@ -46,13 +47,14 @@ export default function ChartWorkspace() {
   useEffect(() => {
     if (!wantNifty || nifty) return;
     let on = true;
-    api.history("NIFTY50", "1d", 100).then((c) => { if (on) setNifty(c); }).catch(() => {});
+    api.history("NIFTY50", "1d", 1000).then((c) => { if (on) setNifty(c); }).catch(() => {});
     return () => { on = false; };
   }, [wantNifty, nifty, symbol]);
-  const volumeOn = has("volume"), highOn = has("high"), averageOf = has("average50") ? 50 : has("average40w") ? 40 : null;
-  const shown = useMemo<Shown>(() => ({ volume: volumeOn, high: highOn, average: averageOf, nifty: wantNifty ? nifty : null }), [volumeOn, highOn, averageOf, wantNifty, nifty]);
   // The strip only describes the open stock: while another stock's chart is still drawn (faded, loading), it stays empty.
   const data = analysis && analysis.symbol === symbol ? analysis : null;
+  const range = has("fair") ? row?.reading?.range ?? null : null;
+  const volumeOn = has("volume"), highOn = has("high"), averageOf = has("average50") ? 50 : has("average40w") ? 40 : null;
+  const shown = useMemo<Shown>(() => ({ volume: volumeOn, high: highOn, average: averageOf, nifty: wantNifty ? nifty : null, range: data ? range : null }), [volumeOn, highOn, averageOf, wantNifty, nifty, data, range]);
   const today = data && data.interval === interval ? liveCandles : NONE;
   const candles = useMemo(() => (data ? withToday(data.candles, today) : []), [data, today]);
   const i = hover ?? pinned ?? candles.length - 1;

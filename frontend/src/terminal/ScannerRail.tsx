@@ -6,8 +6,9 @@ import DataTable, { columnHelper, type ColMeta } from "@/components/DataTable";
 import { cn } from "@/lib/utils";
 import { useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
-import { ActionTag } from "./bits";
+import { ActionTag, PhaseDot, Readiness } from "./bits";
 import type { List, ScanRow } from "./scanner";
+import { setupName } from "./setups";
 
 type Tab = Exclude<List, "own">;
 const TABS: { key: Tab; label: string }[] = [{ key: "universe", label: "Universe" }, { key: "radar", label: "Radar" }, { key: "opportunity", label: "Opportunity" }];
@@ -19,12 +20,21 @@ const symbol = col.accessor("symbol", {
   header: "Stock", meta: { truncate: true },
   cell: (c) => { const r = c.row.original; return (
     <span className="block py-1 leading-tight">
-      <span className="block truncate font-medium text-fg">{c.getValue()}</span>
-      <span className="block truncate text-[11px] text-fg-3">{r.notice ? `Short trade on ${r.notice}` : r.list === "own" ? "Your Multibagger list" : r.theme || r.name}</span>
+      <span className="flex min-w-0 items-center gap-1.5">
+        {r.phase ? <PhaseDot phase={r.phase} early={r.phaseEarly} /> : <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-[1px] bg-fg-3" />}
+        <span className="truncate font-medium text-fg">{c.getValue()}</span>
+      </span>
+      <span className="block truncate text-[11px] text-fg-3">{r.notice ? `Short trade on ${r.notice}` : r.theme || r.name}</span>
     </span>
   ); },
 });
-const six = col.accessor((r) => (r.pick?.six ?? 0) * 100, { id: "six", header: "6 mo", meta: num(50), sortDescFirst: true, cell: (c) => (c.row.original.pick?.six == null ? <span className="text-fg-3">–</span> : signed(c.getValue(), 0)) });
+const stage = col.accessor((r) => (r.total ? r.score / r.total : 0), { id: "stage", header: "Setup stage", meta: num(84), sortDescFirst: true,
+  cell: (c) => { const r = c.row.original; return (
+    <span className="block py-1 leading-tight">
+      {r.total > 0 && <span className="block"><Readiness score={r.score} total={r.total} /></span>}
+      <span className="block font-sans text-[11px] text-fg-3" title="The setup that put it here">{setupName(r.notice ? "notice" : r.pick ? "strong" : "multibagger")}</span>
+    </span>
+  ); } });
 const ltp = col.accessor("ltp", {
   header: "LTP", meta: num(68),
   cell: (c) => { const v = c.getValue(), d = v < 10_000 ? 2 : 0; return (
@@ -34,10 +44,7 @@ const ltp = col.accessor("ltp", {
     </span>
   ); }, // paise don't fit over 10,000
 });
-// Radar: how many company checks are still open. Amber when they are all that is missing.
-const open = col.accessor("open", { header: "Open", meta: num(44), sortDescFirst: true,
-  cell: (c) => { const r = c.row.original; return r.list === "own" || !c.getValue() ? <span className="text-fg-3">–</span> : <span className={r.ready ? "font-medium text-warn" : "text-fg-2"} title={`${c.getValue()} company checks not answered yet${r.ready ? ", and the price is ready" : ""}`}>{c.getValue()}</span>; } });
-const COLUMNS = { opportunity: [symbol, six, ltp], radar: [symbol, six, ltp, open], universe: [symbol, six, ltp] } as Record<Tab, (typeof symbol)[]>;
+const COLUMNS = [symbol, stage, ltp] as (typeof symbol)[];
 
 const EMPTY: Record<Tab, string> = {
   opportunity: "No buy tonight. A stock gets here when every check has passed and its price is right.",
@@ -101,7 +108,7 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
             <button type="button" onClick={retryScan}
               className="mt-1 h-7 rounded-sm border border-hairline px-3 text-[12px] text-fg transition-colors hover:bg-elevated">Try again</button>
           </div>
-        ) : <DataTable key={list} className="table-fixed" dense scroll={false} data={rows[list]} columns={COLUMNS[list]} rowKey={(r) => r.symbol} selectedKey={symbol}
+        ) : <DataTable key={list} className="table-fixed" dense scroll={false} data={rows[list]} columns={COLUMNS} rowKey={(r) => r.symbol} selectedKey={symbol}
           onRowClick={(r) => { setSymbol(r.symbol); onPick?.(); }}
           empty={offline ? "No stocks" : EMPTY[list]} />}
       </div>

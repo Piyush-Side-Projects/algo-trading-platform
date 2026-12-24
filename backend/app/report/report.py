@@ -69,6 +69,7 @@ class CallOutcome(BaseModel):
     target: float | None = None
     outcome: Literal["hit", "miss", "open"]
     closed_on: str | None = None
+    setup: str  # which setup gave the call
 
 
 class Scorecard(BaseModel):
@@ -152,7 +153,8 @@ def cagr_pct(first: float, last: float, days: int) -> float | None:
 def judge_call(call: dict, bars: list[Candle]) -> CallOutcome:
     target = call.get("t1") or call.get("final")
     stop, as_of = call.get("stop"), str(call.get("as_of") or "")[:10]
-    out = CallOutcome(symbol=call["symbol"], as_of=as_of, entry=call.get("entry"), stop=stop, target=target, outcome="open")
+    out = CallOutcome(symbol=call["symbol"], as_of=as_of, entry=call.get("entry"), stop=stop, target=target, outcome="open",
+                      setup=call.get("model") or "seven_stage")  # calls carry their setup since the breakout rules; only the 7-step scan gave any before
     if not as_of or stop is None or target is None:
         return out
     start = date.fromisoformat(as_of)

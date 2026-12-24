@@ -184,6 +184,7 @@ class JournalRow(BaseModel):
     tilt_signs: list[str] = []
     stages_passed: int | None = None
     rules_version: str | None = None
+    setup: str | None = None  # the setup it was bought on (TradePlan.entry_model); None = not known, never guessed
     adopted: bool = False  # a holding from before the app, measured from the day it was taken over
     kite_avg_price: float | None = None
 
@@ -207,7 +208,7 @@ def journal(g: RiskGate = Depends(deps.fresh_gate)):
                                closed_at=r.closed_at, result_r=r.result_r, exit_reason=e.exit_reason if e else None,
                                warnings=e.warnings if e else [], gate_breaches=r.refusals, emotions=r.emotions,
                                flags=behaviour_flags(r, allr, g.params.risk_pct, g.params.big_win_r, PsychParams()),
-                               tilt_signs=record_signs(r), stages_passed=plan.stages_passed, rules_version=plan.rules_version,
+                               tilt_signs=record_signs(r), stages_passed=plan.stages_passed, rules_version=plan.rules_version, setup=plan.entry_model or None,
                                adopted=r.adopted, kite_avg_price=r.kite_avg_price))
     rows.sort(key=lambda x: x.opened_at, reverse=True)
     return Journal(entries=rows, emotions=list(EMOTIONS))

@@ -2,6 +2,19 @@
 import { cn } from "@/lib/utils";
 import type { CallAction, MarketPhase } from "../types";
 
+// Setup stage: one bar for each check that decides, filled as they pass.
+export function Readiness({ score, total }: { score: number; total: number }) {
+  const tone = score === total ? "bg-bull" : score >= total - 2 ? "bg-warn" : "bg-fg-2";
+  return (
+    <span className="inline-flex items-center gap-1.5" role="img" aria-label={`${score} of ${total} checks passed`} title={`${score} of ${total} checks passed`}>
+      <span className="flex gap-[2px]" aria-hidden>
+        {Array.from({ length: total }, (_, i) => <span key={i} className={cn("h-2.5 w-[3px] rounded-[1px]", i < score ? tone : "bg-fg-3/25")} />)}
+      </span>
+      <span className="text-fg-2">{score}</span>
+    </span>
+  );
+}
+
 const ACTION_TONE: Record<CallAction, string> = {
   exit: "border-bear/40 bg-bear-tint text-bear", book_partial: "border-warn/40 bg-warn-tint text-warn",
   move_stop: "border-cta/40 bg-cta-tint text-fg", hold: "border-hairline bg-elevated text-fg", no_plan: "border-hairline bg-elevated text-fg-2",

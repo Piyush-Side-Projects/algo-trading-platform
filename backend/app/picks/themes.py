@@ -1,5 +1,9 @@
 """What each company mainly makes, sorted by hand in December 2026: only the label beside a stock, and the most stocks held of one
 theme. A stock in no group gets its NSE industry instead."""
+from __future__ import annotations
+
+from collections.abc import Sequence
+from statistics import median
 
 THEMES = {
     "Transformers & switchgear": "ABB SIEMENS ENRIN CGPOWER POWERINDIA GVT&D TARIL VOLTAMP SHILCTECH ATLANTAELE QPOWER SCHNEIDER HEGAM BHEL",
@@ -49,3 +53,26 @@ BY_SYMBOL = {s: theme for theme, stocks in THEMES.items() for s in stocks.split(
 
 def theme_of(symbol: str, sector: str | None = None) -> str:
     return BY_SYMBOL.get(symbol) or sector or ""
+
+
+FEWEST = 3  # companies a theme needs before its middle says anything
+GROWING = 0.25  # yearly profit growth that counts as growing (rules.YEAR_UP)
+
+
+def trends(stocks: dict[str, Sequence], sectors: dict[str, str], six: dict[str, float]) -> dict[str, dict]:
+    """Theme -> how its companies do: {"companies", "growing" (how many with yearly profit up over 25%), "six" (the middle change of
+    price in 6 months), "pe" (the middle P/E)}. Context beside a stock, never a condition of the setup. `stocks`: profits.read, symbol ->
+    value, P/E, growth in a year, growth in 6 months. `six`: the stocks whose candles are loaded."""
+    groups: dict[str, list[str]] = {}
+    for sym in {*stocks, *six}:
+        if theme := theme_of(sym, sectors.get(sym)):
+            groups.setdefault(theme, []).append(sym)
+    out = {}
+    for theme, syms in groups.items():
+        known = [stocks[s] for s in syms if s in stocks and stocks[s][2] is not None]
+        moves = [six[s] for s in syms if s in six]
+        if len(known) < FEWEST:
+            continue
+        out[theme] = {"companies": len(known), "growing": sum(1 for n in known if n[2] > GROWING), "pe": round(median(n[1] for n in known), 1),
+                      "six": round(median(moves), 4) if len(moves) >= FEWEST else None}
+    return out

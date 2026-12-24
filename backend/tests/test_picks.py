@@ -18,6 +18,7 @@ from app.jobs.evening import EveningJob, Sources
 from app.main import app
 from app.picks import company, exits, orders, profits, rules
 from app.picks.announce import in_time
+from app.picks.themes import trends
 from app.risk.gate import RiskGate
 from tests.test_backtest import weekdays
 from tests.test_desk import _Feed, _Kite
@@ -302,6 +303,7 @@ def test_an_evening_of_the_setup(monkeypatch):
     assert {s: r["list"] for s, r in rows.items()} == {"AAA": "opportunity", "BBB": "universe", "CCC": "radar", "GIFT": "opportunity"}
     assert out["counts"] == {"opportunity": 2, "radar": 1, "universe": 1, "own": 0}
     assert {c["symbol"]: c["model"] for c in store.calls()} == {"AAA": "strong", "GIFT": "notice"}
+    assert rows["AAA"]["phase"] and "theme_trend" not in rows["AAA"]  # no theme of its own
     said = {a["symbol"]: a for a in store.alerts() if a["kind"] == "opportunity"}
     assert said["AAA"]["title"].startswith("Buy ₹49,580 of AAA") and "₹592.00" in said["AAA"]["body"] and "Wrong if" in said["AAA"]["body"]
     assert "₹540.00" in said["GIFT"]["body"]
@@ -310,6 +312,13 @@ def test_an_evening_of_the_setup(monkeypatch):
     n = len(store.alerts())
     evening(monkeypatch, store, [("GIFT", "Board Meeting Intimation for issue of bonus shares")])
     assert len(store.alerts()) == n and len(store.calls()) == 2  # a retry adds nothing
+
+
+def test_a_theme_is_read_from_its_companies():
+    n = lambda pe, year: [10_000, pe, year, .2]
+    stocks = {"TITAN": n(60, .3), "SENCO": n(20, .1), "SKYGOLD": n(40, .5), "GOLDIAM": n(30, None), "ABB": n(50, .4), "X1": n(10, .3), "X2": n(20, .3), "X3": n(30, .3)}
+    out = trends(stocks, {"X1": "Textiles", "X2": "Textiles", "X3": "Textiles"}, {"TITAN": .1, "SENCO": -.2, "SKYGOLD": .3, "X1": .5})
+    assert out == {"Jewellers": {"companies": 3, "growing": 2, "pe": 40, "six": .1}, "Textiles": {"companies": 3, "growing": 3, "pe": 20, "six": None}}
 
 
 def test_an_evening_without_kite_or_company_values(monkeypatch):

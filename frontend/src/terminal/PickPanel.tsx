@@ -1,16 +1,17 @@
-// The call of the live setup for a stock that isn't held: what to do and with how much money, how the trade ends, and every check.
-// The app answers the checks from results and filings; one it could not answer is shown as open, and he can tick it after reading
+// The call of the live setup for a stock that isn't held, in the order every call panel has (PanelParts.tsx): name and price, what to
+// do, buy zone to risk and reward, timing, phase, why this stock; below them the checklist and how the trade ends. The app answers the checks from results and filings; one it could not answer is shown as open, and he can tick it after reading
 // the filing. Texts and rules come from backend app/picks.
 import { Fragment, useState } from "react";
-import { ChevronRight, CircleDashed, ExternalLink } from "lucide-react";
+import { CircleDashed, ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api, type PickCheck } from "../api";
 import { mask, useShowMoney } from "../format";
 import type { Filing } from "../types";
-import { Row, StatusIcon } from "./TradePanel";
+import { Head, More, PhaseSection, PlanRows, Row, Section, StatusIcon, Tag, TimingSection, WhySection } from "./PanelParts";
 import { TAG_TONE, dayOf, price as fmt, type Call } from "./call";
 import { useDesk } from "./desk";
 import { Filings } from "./MultibaggerPanel";
+import { planOf } from "./plan";
 import type { ScanRow } from "./scanner";
 
 const PLAIN = "flex h-7 items-center justify-center rounded-sm border border-hairline px-3 text-[12px] text-fg transition-colors hover:bg-elevated disabled:opacity-50";
@@ -23,58 +24,49 @@ export default function PickPanel({ call, row, filings }: { call: Call; row: Sca
   const [showMoney] = useShowMoney();
   const rs = (v: number) => { const t = Math.round(v).toLocaleString("en-IN"); return `₹${showMoney ? t : mask(t)}`; };
   const o = call.order, buying = call.action === "buy" && o, cash = kite?.funds?.cash;
-  const away = (p: number, from: number) => { const v = ((p - from) / from) * 100; return `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(0)}%`; };
-  const ends = (
-    <ul className="flex list-disc flex-col gap-1 pl-4 text-[12px] leading-snug text-fg marker:text-fg-3">
-      {(o?.ways.length ? o.ways : WAYS).map((w) => <li key={w}>{w}</li>)}
-      {row.wrongIf && <li>Your decision, if the reason to own it is gone. {row.wrongIf}</li>}
-    </ul>
-  );
+  const plan = planOf(row.reading, row.ltp, o);
+  const ends = o?.ways.length ? o.ways : WAYS;
   return (
     <section className="flex flex-col gap-4 p-3" aria-label="Entry call">
+      <Head name={row.symbol} company={row.name} tag={<Tag tone={TAG_TONE[call.action]}>{call.tag}</Tag>} ltp={row.ltp} changePct={row.changePct} />
       <div>
-        <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-[14px] font-semibold">{row.symbol}</span>
-          <span className={cn("inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[11px] font-medium", TAG_TONE[call.action])}>{call.tag}</span>
-        </div>
-        {(row.name || row.theme) && <p className="mt-0.5 text-[12px] leading-snug text-fg-2">{row.name}{row.theme && <span className="block text-fg-3">Theme: {row.theme}</span>}</p>}
         {buying && (
-          <>
-            <p className="mt-3 text-[18px] leading-tight font-semibold text-fg">
-              Buy {o.amount != null ? <><span className="num">₹{Math.round(o.amount).toLocaleString("en-IN")}</span> worth</> : `at the open on ${dayOf(o.session)}`}
-            </p>
-            {o.shares != null && <p className="mt-1 text-[14px] leading-snug font-medium text-fg">{o.shares.toLocaleString("en-IN")} {o.shares === 1 ? "share" : "shares"} at the open on {dayOf(o.session)}</p>}
-            {o.shares != null && cash != null && <p className="mt-1 text-[12px] leading-snug text-fg-2">You have <span className="num">{rs(cash)}</span> free on Kite.</p>}
-            {o.state === "login" && <p className="mt-1 text-[13px] leading-snug text-fg">Log in to Kite to see how much to buy.</p>}
-            <p className="mt-2 text-[13px] leading-snug text-fg">{row.reason}</p>
-          </>
+          <p className="text-[16px] leading-snug font-semibold text-fg">
+            Buy {o.amount != null && o.shares != null ? <><span className="num">₹{Math.round(o.amount).toLocaleString("en-IN")}</span> worth, <span className="num">{o.shares.toLocaleString("en-IN")}</span> {o.shares === 1 ? "share" : "shares"}</> : "at the open"}
+          </p>
         )}
-        <p className={cn("mt-1.5 text-[13px] leading-snug", buying ? "text-fg-2" : "text-fg")}>{call.say}</p>
+        <p className={cn("text-[13px] leading-snug", buying ? "mt-0.5 text-fg-2" : "text-fg")}>
+          {buying ? `At the open on ${dayOf(o.session)}${o.state === "login" ? ". Log in to Kite for the share count." : ""}` : call.say}
+        </p>
         {o?.state === "paused" && buys?.paused && <Resume />}
       </div>
 
-      {buying && (
-        <dl className="flex flex-col gap-1.5 text-[12px]" aria-label="Order">
-          {row.ltp > 0 && <Row k="Price now" v={fmt(row.ltp)} />}
-          <Row k="Don't pay more than" v={fmt(o.highest)} note={away(o.highest, o.close)} />
-          <Row k="Stop-loss" v={fmt(o.stop)} note={away(o.stop, o.price)} tone="text-bear" strong />
-          {o.target != null && <Row k="Sell at" v={fmt(o.target)} note={away(o.target, o.price)} tone="text-bull" strong />}
-          {o.pct != null && <Row k="Part of your account" v={`${o.pct.toFixed(1)}%`} />}
-          {o.risk != null && <Row k="Loss at the stop" v={rs(o.risk)} tone="text-bear" />}
-        </dl>
-      )}
+      {plan && <PlanRows plan={plan} extra={buying && <>
+        <Row k="Don't pay more than" v={fmt(o.highest)} />
+        {o.risk != null && <Row k="Loss at the stop" v={rs(o.risk)} note={o.pct != null ? `on ${o.pct.toFixed(1)}% of account` : undefined} tone="text-bear" />}
+        {o.shares != null && cash != null && <Row k="Free on Kite" v={rs(cash)} />}
+      </>} />}
 
-      {buying ? <div><h3 className="mb-1.5 text-[12px] font-medium text-fg-2">How it ends</h3>{ends}</div> : null}
+      <TimingSection row={row} ltp={row.ltp} buying={!!buying} />
+      <PhaseSection ph={row.phaseDetail} />
+      <WhySection row={row} ltp={row.ltp} />
+
       {filings?.length ? <Filings symbol={row.symbol} items={filings} /> : null}
-      {row.company.length > 0 && <CompanyChecks row={row} />}
-      {row.price.length > 0 && <div><h3 className="mb-1 text-[12px] font-medium text-fg-2">Numbers and price</h3><ul>{row.price.map((c) => <CheckLine key={c.key} c={c} />)}</ul></div>}
-      {!buying && row.pick && (
-        <details className="group">
-          <summary className="flex cursor-pointer list-none items-center gap-1 text-[12px] text-fg-2 hover:text-fg">
-            <ChevronRight size={12} strokeWidth={1.5} className="transition-transform group-open:rotate-90" />How a trade in it would end
-          </summary>
-          <div className="mt-2">{ends}</div>
-        </details>
+      {row.total > 0 && (
+        <Section title="Checklist">
+          <div className="flex flex-col gap-3">
+            {row.company.length > 0 && <CompanyChecks row={row} />}
+            {row.price.length > 0 && <div><h4 className="mb-1 text-[12px] font-medium text-fg-2">Numbers and price</h4><ul>{row.price.map((c) => <CheckLine key={c.key} c={c} />)}</ul></div>}
+          </div>
+        </Section>
+      )}
+      {(o || row.pick) && (
+        <More title="When to sell it">
+          <ul className="flex list-disc flex-col gap-1 pl-4 text-[12px] leading-snug text-fg marker:text-fg-3">
+            {ends.map((w) => <li key={w}>{w}</li>)}
+            {row.wrongIf && <li>Your decision, if the reason to own it is gone. {row.wrongIf}</li>}
+          </ul>
+        </More>
       )}
     </section>
   );
@@ -84,10 +76,10 @@ export default function PickPanel({ call, row, filings }: { call: Call; row: Sca
 export function CompanySection({ row }: { row: ScanRow }) {
   if (!row.company.length) return null;
   return (
-    <section className="flex flex-col gap-3 p-3" aria-label="Company">
-      {row.wrongIf && <div><h3 className="mb-1 text-[12px] font-medium text-fg-2">Sell by your own decision if</h3><p className="text-[12px] leading-snug text-fg">{row.wrongIf}</p></div>}
+    <Section title="Checklist">
       <CompanyChecks row={row} />
-    </section>
+      {row.wrongIf && <div className="mt-2"><More title="Sell by your own decision if"><p className="text-[12px] leading-snug text-fg">{row.wrongIf}</p></More></div>}
+    </Section>
   );
 }
 

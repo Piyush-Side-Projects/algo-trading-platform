@@ -14,6 +14,7 @@ import { mask, money, useShowMoney } from "../format";
 import { useTheme } from "../theme";
 import type { CallOutcome, CurvePoint, Edge, Report } from "../types";
 import { useDesk } from "./desk";
+import { BySetup, setupName } from "./setups";
 
 const EMPTY_RS = "00,00,000.00";
 const sign = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "");
@@ -188,6 +189,7 @@ const OUTCOME = {
 const callColumns = [
   cc.accessor("as_of", { header: "Called", cell: (c) => dd(c.getValue()) }),
   cc.accessor("symbol", { header: "Symbol", cell: (c) => <span className="font-medium text-fg">{c.getValue()}</span> }),
+  cc.accessor((r) => setupName(r.setup), { id: "setup", header: "Setup" }),
   cc.accessor("entry", { header: "Entry", meta: { numeric: true }, cell: (c) => px(c.getValue()) }),
   cc.accessor("stop", { header: "Stop", meta: { numeric: true }, cell: (c) => px(c.getValue()) }),
   cc.accessor("target", { header: "Target", meta: { numeric: true }, cell: (c) => px(c.getValue()) }),
@@ -218,7 +220,8 @@ function Scorecard({ r }: { r: Report | null }) {
           </div>
         </div>
       </div>
-      <DataTable className="min-w-[600px] table-fixed" dense data={s?.calls ?? []} columns={callColumns} rowKey={(c) => `${c.symbol}${c.as_of}${c.entry}`}
+      <div className="border-b border-hairline"><BySetup what="Calls" items={(s?.calls ?? []).map((c) => ({ setup: c.setup, right: c.outcome === "open" ? null : c.outcome === "hit" }))} /></div>
+      <DataTable className="min-w-[700px] table-fixed" dense data={s?.calls ?? []} columns={callColumns} rowKey={(c) => `${c.symbol}${c.as_of}${c.entry}`}
         initialSort={[{ id: "as_of", desc: true }]} empty="No calls yet" />
     </div>
   );

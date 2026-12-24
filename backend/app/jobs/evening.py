@@ -50,7 +50,7 @@ from app.growth.news import companies as company_names, names_of
 from app.picks import company, profits, rules
 from app.picks.announce import announce
 from app.picks.orders import BuyOrder
-from app.picks.themes import theme_of
+from app.picks.themes import theme_of, trends
 from app.scan import universe as uni
 from app.scan.scanner import SETUP_FIELDS, classify
 
@@ -142,6 +142,7 @@ class EveningJob:
         bundles: where the evening's comparison with the market is kept for the sell rule (breakout.BUNDLE).
         held: symbols of the open trades, kept up to date also when they left the index.
         orders(scan rows) -> tonight's buys with their share counts (picks/orders.plan on the real account)."""
+        self.six: dict[str, float] = {}  # change of the index stocks' prices in 6 months, for the themes
         self.bundles, self.held, self.orders = bundles or BundleStore(), held, orders
         self.store, self.candles, self.src = _Serialized(store), candles, sources or Sources()
         self.deadline, self.workers = deadline, workers
@@ -457,6 +458,7 @@ class EveningJob:
         from app.report.report import NIFTY
         load = lambda c: breakout.entry(c["symbol"], self.candles.load(c["isin"], "1d"))
         stocks = {c["isin"]: e for c, e in zip(cands, self._parallel(load, cands))}
+        self.six = {e["symbol"]: e["c"][-1] / e["c"][-1 - rules.SIX_MONTHS] - 1 for e in stocks.values() if len(e["c"]) > rules.SIX_MONTHS}
         nifty = {ist_day(c).isoformat(): c.close for c in self.candles.load(NIFTY, "1d")}
         barred = {e["symbol"] for e in excluded if any(w.startswith(("series", "under ASM")) for w in e.get("reasons", []))}
         out = breakout.read_market(stocks, nifty, {c["isin"]: c.get("sector") or "" for c in cands}, as_of, [load(c) for c in extras], barred)
@@ -617,6 +619,7 @@ class EveningJob:
         hourly = picks + own
         hqs = dict(zip([m["isin"] for m in hourly], self._parallel(lambda m: self._hourly(m, dq.get(m["isin"], {}).get("last")), hourly)))
         rows = self.pick_rows(picks, bundle, dq, hqs, results, fo_ban, as_of)
+        moving = trends(bundle["stocks"], {c["symbol"]: c.get("sector") or "" for c in [*picks, *cands]}, self.six) if bundle else {}
         listed = {r["symbol"] for r in rows}
         more, _ = self.own_stocks(picks, [], listed)  # held, but dropped above for its trading or surveillance
         for c in own + more:
@@ -625,6 +628,9 @@ class EveningJob:
             except Exception as e:
                 log.exception("scan failed for %s", c["symbol"])
                 rows.append({"symbol": c["symbol"], "isin": c["isin"], "list": "own", "reason": f"Scan error: {e}"})
+        for r in rows:  # beside the stock, never a condition
+            if trend := moving.get(r.get("theme")):
+                r["theme_trend"] = trend
         if (pledged := _try(self.src.pledged, label="pledged", notes=self.notes)) is not None:
             company.save_pledged(self.store, pledged, as_of)
         rows = rules.sort_out(rows, company.Answers(self.store))

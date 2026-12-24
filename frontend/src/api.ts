@@ -1,5 +1,5 @@
 // Backend calls. Read-only towards Kite: nothing here places, modifies or cancels an order.
-import type { AnalysisParamSpecs, AnalysisResult, Buys, Candle, CheckIn, GateRisk, GuardStatus, Health, Journal, KiteSnapshot, MarketOverview, Multibagger,
+import type { AnalysisParamSpecs, MarketPhase, AnalysisResult, Buys, Candle, CheckIn, GateRisk, GuardStatus, Health, Journal, KiteSnapshot, MarketOverview, Multibagger,
   PositionCall, Quote, Report, SyncResult, TestResult, TiltInfo } from "./types";
 
 // Reads are retried when the backend is busy or starting (Lambda cold starts and throttling answer 429 / 502-504, or
@@ -67,9 +67,12 @@ export const api = {
 
 // The evening job's scan (AWS): every stock that passes the numbers on its list, and "own" = held, or on the older Multibagger list.
 export interface PickCheck { key: string; ok: boolean | null; text: string; link?: string | null; look?: string; by?: "you"; sites?: { site: string; state: "blocked" | "failed" }[] } // ok null = open: not answered yet, never a pass; sites = where the app looked and got nothing
+// How the companies of its theme do (backend app/picks/themes.py): context, never a condition. six = the middle price change in 6 months.
+export interface ThemeTrend { companies: number; growing: number; six: number | null; pe: number }
 export interface StoredScanRow {
   symbol: string; list: "opportunity" | "radar" | "universe" | "own"; close?: number; change_pct?: number; name?: string; theme?: string | null;
   reason?: string; notice?: string; // "bonus shares" or "a stock split": a short trade, apart from the company picks
+  theme_trend?: ThemeTrend; phase?: MarketPhase; phase_confidence?: "clear" | "early";
   pick?: { value: number; pe: number; year: number; half: number; six: number | null; high: number; average: number | null; over: number | null; strong: boolean };
   ready?: boolean; open?: number; // the price is ready; company checks not answered yet
   checks?: PickCheck[]; company?: PickCheck[]; wrong_if?: string;

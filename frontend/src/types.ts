@@ -257,6 +257,7 @@ export interface JournalEntry {
   plan_id: string; symbol: string; style: string; status: "open" | "closed"; opened_at: string; closed_at: string | null; result_r: number | null;
   exit_reason: string | null; warnings: string[]; gate_breaches: string[]; emotions: Emotions; flags: Flag[]; tilt_signs: string[];
   stages_passed: number | null; rules_version: string | null; adopted: boolean; kite_avg_price: number | null;
+  setup?: string | null; // the setup it was bought on, null = not known
 }
 export interface Journal { entries: JournalEntry[]; emotions: string[] }
 
@@ -391,7 +392,7 @@ export interface ReportMetrics {
 }
 export interface CurvePoint { date: string; portfolio: number; nifty: number | null }
 export interface SectorSlice { sector: string; value: number; pct: number; symbols: string[] }
-export interface CallOutcome { symbol: string; as_of: string; entry: number | null; stop: number | null; target: number | null; outcome: "hit" | "miss" | "open"; closed_on: string | null }
+export interface CallOutcome { symbol: string; as_of: string; entry: number | null; stop: number | null; target: number | null; outcome: "hit" | "miss" | "open"; closed_on: string | null; setup?: string | null }
 export interface Scorecard { total: number; hits: number; misses: number; open: number; hit_rate_pct: number | null; miss_rate_pct: number | null; calls: CallOutcome[] }
 export interface TradeAudit {
   trades: number; target: number; wins: number; losses: number; win_rate_pct: number | null; avg_win_r: number | null; avg_loss_r: number | null;
