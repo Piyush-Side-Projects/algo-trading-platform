@@ -36,6 +36,7 @@ INDEX_LIST_URLS = {
 INDEX_CLOSE_URL = "https://nsearchives.nseindia.com/content/indices/ind_close_all_{d:%d%m%Y}.csv"
 FO_BAN_URL = "https://nsearchives.nseindia.com/archives/fo/sec_ban/fo_secban_{d:%d%m%Y}.csv"
 NSE_HOME = "https://www.nseindia.com/"
+DELIVERY_URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{d:%d%m%Y}.csv"
 
 
 class NseError(RuntimeError):
@@ -105,6 +106,34 @@ def fetch_index_list(url: str = NIFTY200_URL) -> list[dict]:
         raise NseError(f"index list: {e}")
     if len(rows) < 50:
         raise NseError(f"index list looks wrong ({len(rows)} rows)")
+    return rows
+
+
+def parse_delivery(raw_csv: str) -> dict[str, list[float]]:
+    """Symbol -> [delivery % of the traded shares, rupees per trade] from NSE's full security-wise file (EQ series)."""
+    out = {}
+    for row in csv.DictReader(io.StringIO(raw_csv)):
+        row = {k.strip(): (v or "").strip() for k, v in row.items() if k}
+        if row.get("SERIES") != "EQ":
+            continue
+        try:
+            out[row["SYMBOL"]] = [float(row["DELIV_PER"]), round(float(row["TURNOVER_LACS"]) * 100_000 / float(row["NO_OF_TRADES"]))]
+        except (KeyError, ValueError, ZeroDivisionError):  # "-" when nothing was delivered or traded
+            continue
+    return out
+
+
+def fetch_delivery(d: date, timeout: float = 30) -> dict[str, list[float]]:
+    try:
+        rows = parse_delivery(_get(DELIVERY_URL.format(d=d), timeout=timeout).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise NotPublished(f"No delivery file for {d}")
+        raise NseError(f"delivery file: {e}")
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise NseError(f"delivery file: {e}")
+    if not rows:
+        raise NseError(f"delivery file of {d} could not be read")
     return rows
 
 

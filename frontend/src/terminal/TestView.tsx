@@ -158,6 +158,7 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
       {r.lab && <div className="mb-4"><Panel title="Best combinations"><Combos x={r.lab} r={r} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.checks.length > 0 && <div className="mb-4"><Panel title="What each check adds"><Checks x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.early.length > 0 && <div className="mb-4"><Panel title="Getting into a rise earlier"><Early x={r.lab} total={r.rallies?.total ?? 0} picked={r.rules} onRules={onRules} /></Panel></div>}
+      {r.lab && r.lab.prints.length > 0 && <div className="mb-4"><Panel title="Before the rise: signs of large buyers"><Prints x={r.lab} halves={halvesOf(r)} /></Panel></div>}
       {r.lab && r.lab.money.length > 0 && <div className="mb-4"><Panel title="With more or less money"><Money x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.losses.length > 0 && <div className="mb-4"><Panel title="Where the losing trades went wrong"><Losses x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.luck.length > 0 && <div className="mb-4"><Panel title="How much of it was luck"><Luck x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
@@ -454,6 +455,21 @@ function Early({ x, total, picked, onRules }: { x: TestLab; total: number; picke
       <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
         Each cell: how much of the rise was over at the first buy signal, the return with {inr(x.amount)}, the win rate against the one it needs to break even, and the share of the rises of 20% or more with a buy signal.
         All are sold at the stop-loss or after a close under the 50-day average, so only the buy differs.
+      </p>
+    </>
+  );
+}
+
+// footprints.py: what could be seen while the stock was still quiet. The pairs and triples are picked on the first half only.
+function Prints({ x, halves }: { x: TestLab; halves: Halves }) {
+  return (
+    <>
+      <SignTable rows={x.prints} header="Sign" any={x.prints_up_pct} halves={halves} />
+      {x.print_groups.length > 0 && <div className="border-t border-hairline"><SignTable rows={x.print_groups} header="Signs together" any={x.prints_up_pct} halves={halves} /></div>}
+      <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
+        Only evenings on which the stock closed at most 8% above its 20-day low. Rises with it: share of such evenings just before a big rise that showed the sign.
+        Rose 20% next: of all such evenings with the sign, how often the stock then rose 20% before it fell 10%; on any quiet evening that was {whole(x.prints_up_pct)}.
+        The signs together are the best of the first half, so the second half is their real test.
       </p>
     </>
   );

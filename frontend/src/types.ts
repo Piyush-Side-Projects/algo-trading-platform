@@ -407,6 +407,7 @@ export interface TestLab {
   amount: number; rallies: number; up_pct: number | null; signs: TestSign[]; groups: TestSign[]; started: { label: string; count: number }[];
   tried: number; passed: number; combos: TestRuleRow[]; ideas: TestRuleRow[]; dips: TestDip[]; average_dips: number | null; today: TestRuleRow | null; widest: TestRuleRow | null; picked: TestRuleRow | null; luck: TestLuck[];
   bottoms: TestBottom[]; losses: TestLoss[]; money: TestMoney[]; amounts: number[]; extra: number; checks: TestRuleRow[]; early: TestRuleRow[];
+  prints: TestSign[]; print_groups: TestSign[]; prints_up_pct: number | null;
 }
 export interface TestRally { symbol: string; low_day: string; high_day: string; rise_pct: number; running: boolean; bought: string | null; late_pct: number | null; why: string }
 export interface TestRallies { rise_pct: number; fall_pct: number; total: number; bought: number; late_pct: number | null; missed: { label: string; count: number }[]; rows: TestRally[] }
