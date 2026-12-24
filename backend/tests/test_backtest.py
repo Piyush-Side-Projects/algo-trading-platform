@@ -552,6 +552,10 @@ def test_the_job_tries_the_combinations_only_when_something_changed(monkeypatch)
     try:
         res = TestClient(app).get("/api/backtest?months=3").json()
         assert res["lab"]["tried"] == len(COMBOS)
+        old = bs.load("lab")
+        del old["results"]["nifty50:3"]["dips"]
+        bs.save("lab", old)
+        assert TestClient(app).get("/api/backtest?months=3").json()["lab"] is None
         assert TestClient(app).get("/api/backtest?months=3&rules=any.atr3.breadth").json()["rules"] == "any.atr3.breadth"
     finally:
         app.dependency_overrides.pop(get_bundle_store)
