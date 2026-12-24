@@ -46,6 +46,7 @@ from app.core.models import Candle
 from app.data import instruments, nse_eod, upstox
 from app.data.nse_eod import BhavRow
 from app.data.stored import StoredDataProvider
+from app.growth.news import companies as company_names, names_of
 from app.picks import company, profits, rules
 from app.picks.announce import announce
 from app.picks.orders import BuyOrder
@@ -101,6 +102,7 @@ class Sources:
     index_close: Callable[[date], Candle | None] = nse_eod.fetch_index_close
     day_report: Callable[[date], nse_eod.DayReport] = nse_eod.fetch_day_report
     pe: Callable[[date], dict[str, float]] = nse_eod.fetch_pe
+    companies: Callable[[], dict[str, dict]] = company_names
     kite_master: Callable[[], dict[str, dict]] = instruments.fetch_kite
     upstox_master: Callable[[], dict[str, dict]] = instruments.fetch_upstox
 
@@ -487,7 +489,8 @@ class EveningJob:
                 self.store.save_instrument(isin, symbol=sym)
                 c = {"symbol": sym, "isin": isin, "name": (self.store.instrument(isin) or {}).get("name") or "", "sector": ""}
             out.append(c)
-        return out
+        names = names_of(self.store, [c["symbol"] for c in out if not c.get("name")], self.src.companies)  # its filings are found by name too
+        return [{**c, "name": c.get("name") or names.get(c["symbol"], "")} for c in out]
 
     def first_history(self, picks: list[dict]) -> None:
         """A stock seen for the first time gets its adjusted history from Upstox at once, so NSE's two years of daily files aren't read again for it."""

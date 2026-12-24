@@ -1,7 +1,7 @@
 // Shared state for the cockpit: symbol and timeframe, the chart's analysis, scanner rows, gate status, Kite account,
 // position calls and the new-trade check-ins.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, type AnalysisBody, type LiveCandles, type LiveQuote } from "../api";
+import { api, type AnalysisBody, type LiveCandles, type LiveQuote, type StoredScan } from "../api";
 import type { AnalysisParamSpecs, AnalysisResult, Buys, Candle, CheckIn, GateRisk, GuardStatus, Health, KiteSnapshot, Multibagger,
   PositionCall, Quote, TiltInfo } from "../types";
 import { defaults } from "./layers";
@@ -52,6 +52,8 @@ interface Desk {
   scanning: boolean; // the scan (stored or local) is still loading
   scanError: string; // the stored scan could not be read; no fallback rows are shown
   retryScan: () => void;
+  setScan: (s: StoredScan) => void; // the answer of a tick on an open check
+  reloadScan: () => void; // read it again without a loader, after a filing was read
   gate: GateRisk | null;
   tilt: TiltInfo | null;
   guard: GuardStatus | null;
@@ -194,21 +196,22 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [leftOut, setLeftOut] = useState<Record<string, string>>({});
   const [local, setLocal] = useState(false); // backend has never stored a scan (local run)
   const retryScan = useCallback(() => setScanTry((n) => n + 1), []);
+  const setScan = useCallback((s: StoredScan) => {
+    const rows = s.rows.map(fromStored); // best first
+    setLocal(!s.as_of && !rows.length);
+    setAsOf(s.as_of);
+    setLeftOut(s.summary?.left_out ?? {});
+    setStored(rows);
+    if (rows.length) setSymbol((cur) => cur || rows[0].symbol);
+  }, []);
+  const reloadScan = useCallback(() => { api.scan().then(setScan).catch(() => {}); }, [setScan]);
   useEffect(() => {
     let live = true;
     setScanError("");
     setStored(null);
-    api.scan().then((s) => {
-      if (!live) return;
-      const rows = s.rows.map(fromStored);
-      setLocal(!s.as_of && !rows.length);
-      setAsOf(s.as_of);
-      setLeftOut(s.summary?.left_out ?? {});
-      setStored(rows);
-      if (rows.length) setSymbol((cur) => cur || (rows.find((r) => r.buy?.rank === 1) ?? rows.find((r) => r.list === "radar") ?? rows[0]).symbol);
-    }).catch((e) => live && setScanError(e.message || "Scan unavailable"));
+    api.scan().then((s) => { if (live) setScan(s); }).catch((e) => live && setScanError(e.message || "Scan unavailable"));
     return () => { live = false; };
-  }, [scanTry]);
+  }, [scanTry, setScan]);
   useEffect(() => {
     if (local && quotes.length) setSymbol((s) => s || quotes[0].symbol);
   }, [local, quotes]);
@@ -238,15 +241,15 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       .then((d) => {
         if (!live || !d.candles.length) return;
         const last = d.candles[d.candles.length - 1], prev = d.candles[d.candles.length - 2];
-        setExtra(withDetail(unscanned(symbol, last.close, prev ? ((last.close - prev.close) / prev.close) * 100 : 0, "Not one of the scanned stocks, so there is no call for it."), d));
+        setExtra(withDetail(unscanned(symbol, last.close, prev ? ((last.close - prev.close) / prev.close) * 100 : 0, "Its numbers don't pass the Universe, so there is no call for it."), d));
       })
       .catch(() => live && setExtra(null));
     return () => { live = false; };
   }, [symbol, body, inScan]);
   const selectedBase = scanner.find((r) => r.symbol === symbol) ?? (extra?.symbol === symbol ? extra : undefined);
 
-  // The Universe also lists what he holds and the Multibagger stocks. The evening scan adds them; one bought or followed
-  // since then is added here, so the list never waits a day.
+  // The scan also has what he holds and the older Multibagger list. One bought or followed since the evening is added here,
+  // so nothing waits a day.
   const listed = useMemo(() => {
     if (!scanner.length) return scanner;
     const have = new Set(scanner.map((r) => r.symbol));
@@ -305,7 +308,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
 
   const value: Desk = {
     health, offline, quotes, symbol, setSymbol, interval, setInterval, analysis, analysisError, analysisLoading, scanner: liveScanner, live, liveAt, liveFailed, liveCandles, selectedRow,
-    scanning: (stored === null && !scanError && !offline), scanError, retryScan,
+    scanning: (stored === null && !scanError && !offline), scanError, retryScan, setScan, reloadScan,
     gate, tilt, guard, buys, buysFailed, kite, kiteFailed, multibagger, multibaggerFailed, setMultibagger, calls: liveCalls, checkIns, answerCheckIn, refreshAccount,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

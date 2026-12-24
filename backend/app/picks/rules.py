@@ -21,6 +21,7 @@ TURNOVER = 5  # crore a day, average of 20 sessions
 SIX_MONTHS, STRONG = 124, 0.20
 YEAR, NEAR_HIGH = 250, 0.90
 AVERAGE, CLOSE_BY = 50, 0.05
+EMPTY = {"six": None, "average": None, "over": None, "why": None}  # the store leaves out what is None
 LISTS = ("opportunity", "radar", "universe", "own")  # own: held, or on the older Multibagger list, but not passing the numbers
 
 
@@ -51,6 +52,11 @@ def read_price(numbers: Sequence, candles: Sequence[Candle], news: tuple[str, st
             "over": round(over, 4) if over is not None else None, "strong": strong, "why": why}
 
 
+def away(over: float) -> str:
+    """Against the 50-day average, exact enough to stand next to its limit."""
+    return f"{abs(over) * 100:.1f}% {'over' if over >= 0 else 'under'} its 50-day average"
+
+
 def number_checks(p: dict) -> list[dict]:
     return [{"key": "value", "ok": True, "text": f"Worth ₹{p['value']:,.0f} crore, at {p['pe']:.0f} times its yearly profit"},
             {"key": "profit", "ok": True, "text": f"Yearly profit up {pct(p['year'])}, and {pct(p['half'])} in the last 6 months"}]
@@ -64,7 +70,7 @@ def price_checks(p: dict) -> list[dict]:
         {"key": "strong", "ok": six > STRONG, "text": f"Price {'up' if six >= 0 else 'down'} {pct(six)} in 6 months ({pct(STRONG)} up needed)"},
         {"key": "high", "ok": p["close"] >= NEAR_HIGH * p["high"], "text": f"{pct(under)} under its 1-year high ({pct(1 - NEAR_HIGH)} at most)"},
         {"key": "why", "ok": bool(p["why"]), "text": p["why"]["text"] if p["why"] else
-         f"No news in {NEWS_DAYS} sessions, and {pct(over)} {'over' if over >= 0 else 'under'} its 50-day average" if over is not None else f"No news in {NEWS_DAYS} sessions"},
+         f"No news in {NEWS_DAYS} sessions, and {away(over)} (0 to {pct(CLOSE_BY)} over is a good price)" if over is not None else f"No news in {NEWS_DAYS} sessions"},
     ]
 
 
@@ -75,7 +81,7 @@ def wrong_if(symbol: str) -> str:
 
 def place(row: dict, checks: list[dict]) -> dict:
     """The list, and the one line that says what the stock waits for."""
-    p, bad, open_ = row["pick"], [c for c in checks if c["ok"] is False], [c for c in checks if c["ok"] is None]
+    p, bad, open_ = {**EMPTY, **row["pick"]}, [c for c in checks if c["ok"] is False], [c for c in checks if c["ok"] is None]
     results = [c for c in open_ if c["key"] in company.FROM_RESULTS]
     price = price_checks({**p, "close": row.get("close")})
     now = all(c["ok"] for c in price)
@@ -96,6 +102,7 @@ def place(row: dict, checks: list[dict]) -> dict:
 
 def sort_out(rows: list[dict], answers: company.Answers) -> list[dict]:
     """Every scan row on its list, by the answers known now: a check answered since the evening moves the stock at once."""
+    rows = [r for r in rows if r.get("pick") or r.get("notice") or r.get("list") == "own"]  # others are from a scan before this setup
     out = [place(r, answers.checks(r["symbol"])) if r.get("pick") else r for r in rows]
     rank = lambda r: (LISTS.index(r.get("list", "own")) if r.get("list") in LISTS else 9, not r.get("ready"), -((r.get("pick") or {}).get("six") or 0), r["symbol"])
     return sorted(out, key=rank)

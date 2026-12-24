@@ -17,7 +17,7 @@ const TONE: Record<string, string> = {
   opportunity: "bg-bull", manage_t1: "bg-bull", manage_final: "bg-bull",
   manage_stop: "bg-bear", kite_login: "bg-warn", data: "bg-warn", fill: "bg-cta", digest: "bg-fg-3",
   manage_book_partial: "bg-bull", manage_move_stop: "bg-warn", manage_exit: "bg-bear", adopted: "bg-cta", closed_outside: "bg-warn",
-  growth_buy: "bg-bull", growth_review: "bg-bear", growth_news: "bg-bull", growth_results: "bg-cta", growth_screen: "bg-fg-3",
+  pick_check: "bg-warn", growth_buy: "bg-bull", growth_review: "bg-bear", growth_news: "bg-bull", growth_results: "bg-cta", growth_screen: "bg-fg-3",
 };
 
 function ago(iso: string): string {

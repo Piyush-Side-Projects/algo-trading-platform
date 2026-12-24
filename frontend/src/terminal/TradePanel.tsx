@@ -1,50 +1,38 @@
-// Right panel on the Chart tab: the call for the open stock in plain words (what to do, how much money and how many shares,
-// and every check of the live rules), and the gate verdict bar at the foot. Counts and refusals come from the backend
-// (app/calls/breakout.py, plan_orders), so the panel, the alerts and the test use the same rules. A held stock shows only its
-// open trade: the rules never add to one.
+// Right panel on the Chart tab: the open trade or the call for the open stock (PickPanel.tsx), and the gate verdict bar at the
+// foot. Counts and refusals come from the backend (app/picks/orders.py), so the panel and the alerts say the same. A held stock
+// shows its open trade: the rules never add to one.
 import { Check, ChevronRight, CircleDashed, ExternalLink, OctagonX, ShieldCheck, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { BookRead, PhaseResult, PositionCall, ZoneRead } from "../types";
 import { mask, useShowMoney } from "../format";
 import { useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
-import { ActionTag, PhaseMark, Readiness } from "./bits";
-import { TAG_TONE, dayOf, price as fmt, readCall, type Call } from "./call";
+import { ActionTag, PhaseMark } from "./bits";
+import { price as fmt, readCall, type Call } from "./call";
 import MultibaggerPanel, { Filings } from "./MultibaggerPanel";
+import PickPanel, { CompanySection } from "./PickPanel";
 import type { ScanRow } from "./scanner";
 
 const ICON = { size: 14, strokeWidth: 1.5 } as const;
 const KITE_URL = "https://kite.zerodha.com/";
 const count = (n: number) => `${n.toLocaleString("en-IN")} ${n === 1 ? "share" : "shares"}`;
 
-// What stops a buy, in the few words the verdict bar has room for.
-const FAILED: Record<string, string> = {
-  strong: "not among the strongest stocks", trend: "under its 50-day average", high: "no breakout", volume: "volume too low", close: "weak close",
-  tradable: "not a stock the rules buy", nifty: "Nifty 50 not rising",
-};
-const REFUSED: Record<string, string> = {
-  spare: "3 stronger buys come first", held: "already holding it", blocked: "account rule", skip: "price moved too far", no_money: "not enough money", over: "the buy day is over",
-};
-
 export default function TradePanel() {
   const { selectedRow: row, scanning, symbol, calls, buys, buysFailed, multibagger } = useDesk();
   const pos = calls.find((c) => c.symbol === symbol);
   const call = row ? readCall(row, buys) : null;
 
-  // On the Multibagger list: its own panel, for the long run. A live buy on the same stock is shown under it, with its own verdict.
+  // On the older Multibagger list and not picked by the live setup: its own panel, for the long run.
   const growth = multibagger?.rows.find((r) => r.symbol === symbol);
-  const filings = multibagger?.others[symbol];
-  if (growth && !(growth.stage === "dropped" && (pos || row?.checks.length))) {
-    const live = !pos && row?.buy && call;
+  const filings = growth?.news.length ? growth.news : multibagger?.others[symbol];
+  if (growth && !row?.pick && !row?.notice && !(growth.stage === "dropped" && pos)) {
     return (
       <aside className="flex h-full min-h-0 flex-col bg-panel" aria-label="Call panel">
         <div className="min-h-0 flex-1 overflow-auto">
           {pos && <PositionCallCard c={pos} />}
           <MultibaggerPanel key={growth.symbol} g={growth} pos={pos} />
-          {live && <div className="border-t border-hairline"><EntryCall call={call} row={row} /></div>}
-          {!live && row && <div className="p-3"><ChartReading row={row} /></div>}
+          {row && <div className="p-3"><ChartReading row={row} /></div>}
         </div>
-        {live && <Verdict call={call} row={row} />}
       </aside>
     );
   }
@@ -53,7 +41,7 @@ export default function TradePanel() {
   if (!pos && (!symbol || !call)) {
     return (
       <aside className="flex h-full min-h-0 items-center justify-center bg-panel" aria-label="Call panel">
-        {row?.buy && buysFailed ? <p role="alert" className="px-6 text-center text-[12px] text-fg-2">Couldn't load the buy. It is tried again every minute.</p>
+        {row?.list === "opportunity" && buysFailed ? <p role="alert" className="px-6 text-center text-[12px] text-fg-2">Couldn't load the buy. It is tried again every minute.</p>
           : scanning || symbol ? <SutraLoader label="Loading call" />
           : <p className="px-6 text-center text-[12px] text-fg-3">Pick a stock to see its call.</p>}
       </aside>
@@ -64,21 +52,21 @@ export default function TradePanel() {
       <div className="min-h-0 flex-1 overflow-auto">
         {pos && <PositionCallCard c={pos} />}
         {pos && filings && <section className="border-b border-hairline p-3"><Filings symbol={symbol} items={filings} /></section>}
-        {pos ? row && <div className="p-3"><ChartReading row={row} /></div> : row && call && <EntryCall call={call} row={row} />}
+        {row && call && (pos ? <CompanySection row={row} /> : <PickPanel call={call} row={row} filings={filings} />)}
+        {row && <div className="p-3 pt-0"><ChartReading row={row} /></div>}
       </div>
-      {!pos && row && call && <Verdict call={call} row={row} />}
+      {!pos && call && <Verdict call={call} />}
     </aside>
   );
 }
 
 // Signature element: the gate verdict. Green only when the rules and the account both allow the buy.
-function Verdict({ call, row }: { call: Call; row: ScanRow }) {
+function Verdict({ call }: { call: Call }) {
   const o = call.order, clear = o?.state === "buy", login = o?.state === "login";
-  const why = login ? "log in to Kite for the share count" : o ? REFUSED[o.state] : FAILED[row.checks.find((c) => !c.ok)?.key ?? ""] ?? "no call";
   return (
     <div className={cn("shrink-0 border-t px-3 py-2.5", clear ? "border-bull/40 bg-bull-tint" : "border-bear/40 bg-bear-tint")} role="status" aria-live="polite">
       <div className={cn("flex items-center gap-2 text-[13px] font-medium", clear ? "text-bull" : "text-bear")}>
-        {clear ? <ShieldCheck {...ICON} /> : <OctagonX {...ICON} />}{clear ? "Gate clear" : `Blocked: ${why}`}
+        {clear ? <ShieldCheck {...ICON} /> : <OctagonX {...ICON} />}{clear ? "Gate clear" : `Blocked: ${call.block}`}
       </div>
       {login ? (
         <a href="/api/kite/login" className="mt-2 flex h-7 w-full items-center justify-center rounded-sm bg-cta-fill text-[12px] font-medium text-[var(--on-accent)] transition-opacity hover:opacity-90">Log in to Kite</a>
@@ -91,6 +79,14 @@ function Verdict({ call, row }: { call: Call; row: ScanRow }) {
     </div>
   );
 }
+
+const SOLD_BY: Record<NonNullable<PositionCall["rule"]>, string> = {
+  strong: "Sold by the first of four: the stop-loss, 25% under its best close, 3 months without 5% profit, or a yearly profit that stops growing.",
+  notice: "A short trade: sold at the target, the stop-loss, or on the fifth session.",
+  breakout: "Bought on the older breakout rules and sold by them: the stop-loss never moves, and there is no target.",
+  multibagger: "Held for the long run: only a far stop-loss, two weekly closes under its average, or bad news ends it.",
+  old: "Opened before the breakout rules: it keeps its own stop-loss and plan.",
+};
 
 function PositionCallCard({ c }: { c: PositionCall }) {
   const [showMoney] = useShowMoney();
@@ -114,7 +110,7 @@ function PositionCallCard({ c }: { c: PositionCall }) {
         <Row k="Profit now" v={`₹${showMoney ? pnl : mask(pnl)}`} note={c.open_r != null ? `${c.open_r >= 0 ? "+" : ""}${c.open_r.toFixed(2)}R` : undefined}
           tone={c.open_r == null ? undefined : c.open_r >= 0 ? "text-bull" : "text-bear"} />
       </dl>
-      {c.rule && <p className="mt-2 text-[11px] leading-snug text-fg-3">{c.rule === "multibagger" ? "Held for the long run: only a far stop-loss, two weekly closes under its average, or bad news ends it." : c.rule === "old" ? "Opened before the breakout rules: it keeps its own stop-loss and plan." : "Sold by the breakout rules: the stop-loss never moves, and there is no target."}</p>}
+      {c.rule && <p className="mt-2 text-[11px] leading-snug text-fg-3">{SOLD_BY[c.rule]}</p>}
     </section>
   );
 }
@@ -132,80 +128,6 @@ function ChartReading({ row }: { row: ScanRow }) {
         {row.bookDetail?.tag && <VolumeBlock b={row.bookDetail} />}
       </div>
     </details>
-  );
-}
-
-function EntryCall({ call, row }: { call: Call; row: ScanRow }) {
-  const { kite } = useDesk();
-  const [showMoney] = useShowMoney();
-  const rs = (v: number) => { const t = Math.round(v).toLocaleString("en-IN"); return `₹${showMoney ? t : mask(t)}`; };
-  const o = call.order, buying = call.action === "buy" && o;
-  const equity = kite?.account_value ?? 0, cash = kite?.funds?.cash;
-  const away = (p: number, from: number) => { const v = ((p - from) / from) * 100; return `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}%`; };
-  return (
-    <section className="flex flex-col gap-4 p-3" aria-label="Entry call">
-      <div>
-        <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-[14px] font-semibold">{row.symbol}</span>
-          <span className="flex shrink-0 items-center gap-2 text-[11px]">
-            {row.checks.length > 0 && <Readiness score={row.score} />}
-            <span className={cn("inline-flex h-5 items-center rounded-sm border px-1.5 font-medium", TAG_TONE[call.action])}>{call.tag}</span>
-          </span>
-        </div>
-        {buying && (
-          <>
-            <p className="mt-2 text-[18px] leading-tight font-semibold text-fg">
-              Buy {o.amount != null ? <><span className="num">₹{Math.round(o.amount).toLocaleString("en-IN")}</span> worth</> : `at the open on ${dayOf(o.session)}`}
-            </p>
-            {o.shares != null && <p className="mt-1 text-[14px] leading-snug font-medium text-fg">{count(o.shares)} at the open on {dayOf(o.session)}</p>}
-            {o.shares != null && cash != null && <p className="mt-1 text-[12px] leading-snug text-fg-2">You have <span className="num">{rs(cash)}</span> free on Kite.</p>}
-            {o.state === "login" && <p className="mt-1 text-[13px] leading-snug text-fg">Log in to Kite to see how much to buy.</p>}
-          </>
-        )}
-        <p className={cn("mt-1.5 text-[13px] leading-snug", buying ? "text-fg-2" : "text-fg")}>{call.say}</p>
-      </div>
-
-      {o && (
-        <dl className="flex flex-col gap-1.5 text-[12px]" aria-label="Order">
-          {row.ltp > 0 && <Row k="Price now" v={fmt(row.ltp)} />}
-          <Row k="Breakout close" v={fmt(o.close)} />
-          <Row k="Don't pay more than" v={fmt(o.highest)} note={away(o.highest, o.close)} />
-          <Row k="Stop-loss" v={fmt(o.stop)} note={away(o.stop, o.close)} tone="text-bear" strong />
-          {row.average != null && <Row k="50-day average" v={fmt(row.average)} note="sell rule" />}
-          <Row k="Target" v="None" />
-        </dl>
-      )}
-
-      {buying && o.shares != null && o.amount != null && o.risk != null && o.risk_money != null && (
-        <div className="flex flex-col gap-3 border-t border-hairline pt-3">
-          <dl className="flex flex-col gap-1.5 text-[12px]" aria-label="Money">
-            <Row k="Money needed" v={`₹${Math.round(o.amount).toLocaleString("en-IN")}`} note={equity > 0 ? `${((o.amount * 100) / equity).toFixed(0)}% of account` : undefined} />
-            <Row k="Loss at the stop" v={rs(o.risk)} note={equity > 0 ? `${((o.risk * 100) / equity).toFixed(2)}% of account` : undefined} tone="text-bear" />
-          </dl>
-          <div className="rounded-sm bg-elevated px-2.5 py-2 text-[11px] leading-relaxed text-fg-2" aria-label="How the shares are worked out">
-            {equity > 0 && <div className="num">{rs(equity)} × {o.risk_pct}% = {rs(o.risk_money)} risk</div>}
-            <div className="num">{rs(o.risk_money)} ÷ ₹{fmt(o.price - o.stop)} a share = {count(Math.floor(o.risk_money / (o.price - o.stop)))}</div>
-            {o.cut && <div>Cut to {count(o.shares)} by {o.cut}</div>}
-          </div>
-        </div>
-      )}
-
-      {row.checks.length > 0 && (
-        <div>
-          <h3 className="mb-1 text-[12px] font-medium text-fg-2">Checks</h3>
-          <ul>
-            {row.checks.map((c) => (
-              <li key={c.key} className="flex gap-2 py-1">
-                <StatusIcon s={c.ok ? "ok" : "fail"} />
-                <span className="text-[12px] leading-snug text-fg">{c.text}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      <ChartReading row={row} />
-    </section>
   );
 }
 
@@ -297,7 +219,7 @@ export function StatusIcon({ s }: { s: "pass" | "fail" | "skipped" | "ok" | "na"
   return <CircleDashed {...ICON} className="mt-px shrink-0 text-fg-3" aria-label="not checked" />;
 }
 
-function Row({ k, v, note, tone, strong }: { k: string; v: string; note?: string; tone?: string; strong?: boolean }) {
+export function Row({ k, v, note, tone, strong }: { k: string; v: string; note?: string; tone?: string; strong?: boolean }) {
   return (
     <div className="flex items-baseline gap-2">
       <dt className="text-fg-2">{k}</dt>

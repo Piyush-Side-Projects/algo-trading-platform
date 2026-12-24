@@ -91,6 +91,14 @@ def answered(results=GOOD, filed=CLEAN, sym="AAA"):
     return s
 
 
+def test_a_stored_row_without_its_empty_fields_is_still_read():
+    s = answered()
+    s.save_scan("2026-12-23", [row(closes=[500.0] * 60), row("BBB", STRONG[1:] + [900.0])], {})
+    assert [r["list"] for r in rules.sort_out(s.latest_scan()[1], company.Answers(s))] == ["radar", "universe"]
+    s.save_scan("2026-12-24", [{"symbol": "OLD", "isin": "X", "list": "opportunity", "buy": {}}], {})  # saved by the breakout setup
+    assert rules.sort_out(s.latest_scan()[1], company.Answers(s)) == []
+
+
 def place(store, r=None):
     return rules.sort_out([r or row()], company.Answers(store))[0]
 
@@ -267,7 +275,7 @@ def evening(monkeypatch, store, news=(), size=True, held=()):
     caps = {s: 10_000.0 for s in stocks}
     src = Sources(bhavcopy=lambda d: {s: nse_eod.BhavRow(s, f"INE{s}", "EQ", bars(c)[-1], 1e9) for s, c in stocks.items()}, history=lambda *a: [],
                   index_list=lambda: [{"symbol": "BBB", "isin": "INEBBB", "name": "B", "sector": "IT"}], surveillance=set, results=lambda names=None: {}, fo_ban=lambda d: set(),
-                  index_close=lambda d: bars([24_000.0])[0], kite_master=dict, upstox_master=dict,
+                  index_close=lambda d: bars([24_000.0])[0], kite_master=dict, upstox_master=dict, companies=dict,
                   day_report=lambda d: nse_eod.DayReport(caps, list(news) if d == TODAY else []),
                   pe=lambda d: {s: 40.0 if (ago := (TODAY - d).days) < 100 or s == "GIFT" else 50.0 if ago < 300 else 60.0 for s in stocks})
     plan = lambda rows: orders.plan(rows, RiskGate(None), KiteBalance(1e6, 1e6), EVENING, company.account(store, 1e6, TODAY))

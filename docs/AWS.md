@@ -16,9 +16,9 @@ EventBridge Scheduler, weekdays 6:30 PM IST ─▶ evening Lambda
 | Piece | Where | Notes |
 | --- | --- | --- |
 | API | Lambda function URL | Refuses any request without a valid Cloudflare Access token (401/403), so the URL is useless on its own. No CORS: the browser only talks to the UI's own address. |
-| Evening scan | Lambda, 15 min max | Nifty 200, weekly hard filters, badges; see `backend/app/jobs/evening.py` |
-| Multibagger filings | Lambda, every 5 min 8 AM-midnight, every day | Links of every results and shareholding file on NSE; for the listed stocks the auditor's word, deals with related firms and pledged shares are read from them |
-| Multibagger list | Lambda, every 30 min 8:25 AM-11:55 PM, every day | Company filings of the listed and held stocks (NSE's RSS files on nsearchives), their figures after new results, and the search through all NSE companies every Saturday (Upstox fundamentals, spread over several runs; never during market hours or the evening scan) |
+| Evening scan | Lambda, 15 min max | Every NSE company whose profit grows, plus the Nifty 500 for the Dashboard and the Test tab; see `backend/app/jobs/evening.py` |
+| Multibagger filings | Lambda, every 5 min 8 AM-midnight, every day | Links of every results and shareholding file on NSE; for the stocks on the lists the auditor's word, deals with related firms and pledged shares are read from them |
+| Company news and checks | Lambda, every 30 min 8:25 AM-11:55 PM, every day | Company filings of the Radar and held stocks (NSE's RSS files on nsearchives), and the results behind the company checks (Upstox fundamentals, once a week and after a filing; never during market hours or the evening scan). A check answered here can turn a stock into a buy, with its alert, until the next open |
 | Past calls | Lambda, every 20 min 7:00-9:40 PM | For the Test tab: what the app would have said on each past evening, for every Nifty 500 stock. The job calls itself for 20 shares of the stocks, several at a time (at most half of the account's parallel Lambda limit, Service Quotas > Lambda > Concurrent executions), and works out only what is missing: each evening one day, a new or changed rule set only for itself, everything after a change to the shared analysis code. The test's own 3 years of Daily candles come from Upstox once per stock (`candles/1d-3y/`), then grow with the live ones. Shares are `backtest/part-NN.json.gz` in the candles bucket, the result is `backtest/ready.json.gz` |
 | State | DynamoDB, on-demand, 1 table | Keys in `backend/app/cloud/store.py`; conditional writes so retries never alert twice |
 | Candles | S3, Parquet (DuckDB) | `candles/1d/<ISIN>.parquet`, `candles/1h/<ISIN>.parquet` |
@@ -108,7 +108,7 @@ or cancels an order (no order or GTT method exists in `backend/app/kite/client.p
 | 8:30 AM | Alert with the login link (`/api/kite/login`). You log in on Zerodha's own page; password and TOTP are never stored or automated. |
 | after login | Zerodha sends you back to `/api/kite/callback`; the access token is kept in DynamoDB until 6 AM next day. |
 | every 5 min, 9:15-15:35 | New fills: a journal entry waiting for your check-in + a "fill" alert. Held stocks with an entry call: alerts when price hits the stop, T1 (sell half, stop to breakeven) or the final target. Each alert once. |
-| after the 6:30 PM scan | Kite price alerts at each Radar stock's buy zone (`LTP <= top of zone`), named `algo <SYMBOL> buy zone`. Stale ones are removed. Your own alerts are never touched, and 50 of Kite's 500 slots are always left free for you. |
+| after the 6:30 PM scan | The app's old Kite price alerts (`algo <SYMBOL> buy zone`) are removed; the live setup sets none. Your own alerts are never touched. |
 
 ### One-time Kite setup
 1. Go to https://developers.kite.trade, log in, and create an app of type **Personal** (free).

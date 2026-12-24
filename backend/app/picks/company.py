@@ -32,6 +32,8 @@ OPEN = {
     "auditor": "The auditor's word on the yearly accounts is not read yet",
     "pledge": "Not known yet whether the promoters pledged shares",
 }
+SEEN = {"growth": "Last quarter's sales and profit grew", "cash": "Its profit comes in as cash", "one_off": "No one-time gain made the profit",
+        "auditor": "The auditor had no objections to the yearly accounts", "pledge": "Promoters have no shares pledged"}  # what his tick says
 LOOK = {"growth": "Quarterly results", "cash": "Cash flow in the yearly results", "one_off": "Other income in the results", "auditor": "Audit report with the March results",
         "pledge": "Shareholding pattern"}
 
@@ -124,7 +126,7 @@ class Answers:
             ok = c.get("ok")
             row = {"key": key, "ok": ok, "text": c.get("text") or OPEN[key], "link": c.get("link"), "look": LOOK[key]}
             if ok is None and key in ticked:
-                row.update(ok=True, by="you", text=f"You checked this on {_day(ticked[key])}")
+                row.update(ok=True, by="you", text=f"{SEEN[key]}. You checked it on {_day(ticked[key])}")
             out.append(row)
         waiting = book.to_review(self.news.get(symbol, []))
         out.append({"key": "news", "ok": not waiting, "text": f"Read this filing first: {waiting[0]['title']}" if waiting else "No bad news waiting to be read"})

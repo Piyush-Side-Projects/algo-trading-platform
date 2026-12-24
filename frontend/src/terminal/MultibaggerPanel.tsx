@@ -43,20 +43,11 @@ export default function MultibaggerPanel({ g, pos }: { g: GrowthRow; pos?: Posit
         {g.note && need !== "dropped" && <p className="mt-1.5 text-[12px] leading-snug text-fg-2">Note: {g.note}</p>}
       </div>
 
-      {need === "buy" && g.price && (
-        <dl className="flex flex-col gap-1.5 text-[12px]" aria-label="Order">
-          <Row k="First half" v={`${g.full_pct / 2}% of account`} note={first ? `₹${showMoney ? firstText : mask(firstText)}` : undefined} strong />
-          <Row k="Price now" v={price(last ?? g.price.close)} />
-          <Row k="Stop-loss" v={price(g.price.close * 0.75)} note="−25%" tone="text-bear" />
-          <Row k="Target" v="None" />
-        </dl>
-      )}
-
       {g.news.length > 0 && <Filings symbol={g.symbol} items={g.news} />}
 
       {g.stage !== "dropped" && !g.checked && all.length > 0 && (
         <div>
-          <h3 className="mb-1 flex items-baseline justify-between text-[12px] font-medium text-fg-2">Checks before you buy<span className="num font-normal text-fg-3">{ticked} of {all.length}</span></h3>
+          <h3 className="mb-1 flex items-baseline justify-between text-[12px] font-medium text-fg-2">Your checks<span className="num font-normal text-fg-3">{ticked} of {all.length}</span></h3>
           <ul>
             {all.map((h) => {
               const said = g.filed[h.key];
@@ -116,10 +107,10 @@ const when = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "
 
 // Filings, newest first. Serious ones stay marked until he has read them.
 export function Filings({ symbol, items }: { symbol: string; items: Filing[] }) {
-  const { setMultibagger } = useDesk();
+  const { setMultibagger, reloadScan } = useDesk();
   const [failed, setFailed] = useState(false);
   const open = items.some((n) => n.level === "serious" && !n.reviewed);
-  const read = () => { setFailed(false); api.reviewedMultibagger(symbol).then(setMultibagger).catch(() => setFailed(true)); };
+  const read = () => { setFailed(false); api.reviewedMultibagger(symbol).then((m) => { setMultibagger(m); reloadScan(); }).catch(() => setFailed(true)); };
   return (
     <div>
       <h3 className="mb-1 text-[12px] font-medium text-fg-2">Company news</h3>

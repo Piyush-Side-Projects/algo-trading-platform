@@ -62,7 +62,7 @@ def announce(store: Store, rows: list[dict], as_of: str, size: Callable[[list[di
                         dedupe=f"pick#{r['isin']}#{_week(as_of)}")
     waiting = [r for r in rows if r["list"] == "radar" and r.get("ready") and r.get("open") and r["symbol"] not in held]
     for r in waiting:
-        asks = "; ".join(f"{c['text'][0].lower()}{c['text'][1:]} (look at: {c['look'].lower()})" for c in r["company"] if c["ok"] is None)
+        asks = "; ".join(f"{c['text'][0].lower()}{c['text'][1:]} ({c['look'][0].lower()}{c['look'][1:]})" for c in r["company"] if c["ok"] is None)
         store.add_alert("pick_check", f"{r['symbol']} waits for {r['open']} open {'check' if r['open'] == 1 else 'checks'}",
                         f"Its price is ready. Still open: {asks}. The app could not answer {'this' if r['open'] == 1 else 'these'} from the filings yet. Read them on NSE and tick them in the app.",
                         symbol=r["symbol"], dedupe=f"pickcheck#{r['isin']}#{as_of[:7]}")

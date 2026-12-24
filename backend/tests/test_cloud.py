@@ -301,7 +301,7 @@ class FakeFeeds:
         return {s: 60.0 if ago > 300 else 50.0 if ago > 100 else 40.0 for s in SYMS}
 
     def sources(self) -> Sources:
-        return Sources(day_report=self.report, pe=self.pe, bhavcopy=self.bhav, history=self.history,
+        return Sources(day_report=self.report, pe=self.pe, companies=dict, bhavcopy=self.bhav, history=self.history,
                        index_list=lambda: self._lists([{"symbol": s, "isin": i, "name": s, "sector": "IT"} for s, i in SYMS.items()]),
                        surveillance=lambda: self._lists(set()), results=lambda names=None: self._lists({}),
                        fo_ban=lambda d: self._lists(set()), index_close=self.index_close, kite_master=lambda: {"TCS": {"kite_token": 1, "kite_symbol": "TCS"}},
@@ -372,7 +372,7 @@ def test_split_gap_refetches_adjusted_history():
     nxt = today + timedelta(days=1)
     job = EveningJob(store, candles, today=nxt, sources=Sources(
         bhavcopy=lambda d: {"RELIANCE": nse_eod.BhavRow("RELIANCE", "INE002A01018", "EQ", bar(nxt, last.close / 2), 1e9)},
-        history=feeds.history, day_report=feeds.report, pe=feeds.pe))
+        history=feeds.history, day_report=feeds.report, pe=feeds.pe, companies=dict))
     job.bhav, job.notes["bhavcopy"] = job.src.bhavcopy(nxt), "ok"
     q = job.update_daily({"symbol": "RELIANCE", "isin": "INE002A01018"})
     assert "split" in q["note"] and q["source"] == "upstox"
@@ -431,8 +431,8 @@ def test_access_check_off_locally():
 
 def test_scan_and_alert_routes():
     client, _ = make_app(require=False)
-    STORE.save_scan("2026-12-18", [{"symbol": "TCS", "list": "universe", "reason": "x"},
-                                   {"symbol": "INFY", "list": "opportunity", "reason": "y", "passed": 5}], {"counts": {}})
+    STORE.save_scan("2026-12-18", [{"symbol": "TCS", "list": "own", "reason": "x"},
+                                   {"symbol": "INFY", "list": "opportunity", "reason": "y", "notice": "bonus shares"}], {"counts": {}})
     STORE.add_alert("digest", "Evening scan", "body")
     s = client.get("/api/scan").json()
     assert s["as_of"] == "2026-12-18" and [r["symbol"] for r in s["rows"]] == ["INFY", "TCS"]
