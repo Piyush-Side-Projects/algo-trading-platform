@@ -350,7 +350,7 @@ export interface GrowthCheck { key: string; ok?: boolean | null; text: string } 
 export interface Filing { id: string; at: string; level: "serious" | "good" | "minor"; kind: string; title: string; text?: string; link?: string | null; reviewed?: boolean }
 export interface GrowthRow {
   symbol: string; name: string | null; stage: "found" | "watching" | "dropped"; note: string | null; by: "you" | "screen";
-  hand: string[]; // hand checks he ticked
+  hand: string[]; checked: boolean; // hand checks that are ticked; all of them are
   figures: { checks: GrowthCheck[]; passed: boolean; read: string; quarter?: string; stalled?: boolean } | null;
   price: { day: string; close: number; change: number; beat: number; ready: boolean; checks: GrowthCheck[] } | null;
   news: Filing[]; review: number; // filings waiting to be read

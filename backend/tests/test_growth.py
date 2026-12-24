@@ -55,7 +55,7 @@ def upstox_of(sales=(800, 600, 450, 350), profit=(100, 70, 45, 30), cash=(110, 6
 
 
 def read(price=500.0, **kw):
-    return figures.Company("INE1", price, upstox_of(**kw)).read()
+    return figures.Company("INE1", price, upstox_of(**kw), today=NOW.date()).read()
 
 
 def failed(f):
@@ -82,15 +82,50 @@ def test_one_trap_fails_the_company(change, key):
 def test_missing_figures_are_not_known_never_a_pass():
     f = read(profit=(100, 70, 45, -5))  # a loss three years ago: growth means nothing
     assert not f["passed"] and next(c for c in f["checks"] if c["key"] == "profit")["ok"] is None
-    f = figures.Company("INE1", 500.0, lambda *a, **k: None).read()
+    f = figures.Company("INE1", 500.0, lambda *a, **k: None, today=NOW.date()).read()
     assert not f["passed"] and all(c["ok"] is None for c in f["checks"])
     assert read(consolidated=False)["passed"]  # no subsidiaries: its own accounts are read
+
+
+def older(get, kind, back):
+    """The same answers, with every date of one kind of accounts `back` years earlier."""
+    def shift(v):
+        if isinstance(v, dict):
+            return {k: f"{x[:4]}{int(x[4:]) - back}" if k == "period" else shift(x) for k, x in v.items()}
+        return [shift(x) for x in v] if isinstance(v, list) else v
+    return lambda isin, what, **p: shift(get(isin, what, **p)) if p.get("type") == kind else get(isin, what, **p)
+
+
+def test_accounts_that_end_years_ago_are_not_used():
+    day = date(2026, 12, 24)
+    now = lambda get: figures.Company("INE1", 500.0, get, today=day).read()
+    weak = upstox_of(sales=(500, 450, 400, 350))
+    good_then = older(upstox_of(), "consolidated", 4)
+    f = now(lambda i, w, **p: (good_then if p.get("type") == "consolidated" else weak)(i, w, **p))
+    assert not f["passed"] and "sales" in failed(f) and f["year"] == "2026-03-01"  # its own accounts of today decide
+    f = now(older(good_then, "standalone", 4))
+    assert not f["passed"] and f["year"] is None and f["quarter"] is None
+
+
+def test_a_quarter_without_its_year_ago_is_compared_since_the_yearly_results():
+    def four(quarters):
+        get = upstox_of()
+        return lambda i, w, **p: {"income_statement": [{"category": k, "history": hist(v, QUARTERS[:4])} for k, v in zip(("revenue", "net_profit"), quarters)]} \
+            if p.get("time_period") == "quarterly" else get(i, w, **p)
+    read = lambda q: figures.Company("INE1", 500.0, four(q), today=date(2026, 12, 24)).read()
+    # last year 800 and 100, of which October to March 420 and 52: April to September had 380 and 48
+    good, bad = read([[250, 240, 220, 200], [35, 30, 27, 25]]), read([[250, 240, 220, 200], [15, 10, 27, 25]])
+    assert good["passed"] and round(good["quarter_sales"]) == 29 and round(good["quarter_profit"]) == 35
+    assert failed(bad) == {"quarter"} and "since the last yearly results" in bad["checks"][-1]["text"]
+    get = upstox_of()
+    none = figures.Company("INE1", 500.0, lambda i, w, **p: {} if p.get("time_period") == "quarterly" else get(i, w, **p), today=date(2026, 12, 24)).read()
+    assert not none["passed"]
 
 
 def test_strict_reading_stops_at_the_first_failure():
     asked = []
     get = upstox_of(sales=(500, 450, 400, 350))
-    figures.Company("INE1", 500.0, lambda i, what, **p: asked.append(what) or get(i, what, **p), strict=True).read()
+    figures.Company("INE1", 500.0, lambda i, what, **p: asked.append(what) or get(i, what, **p), strict=True, today=NOW.date()).read()
     assert asked == ["income-statement"]
 
 
@@ -120,7 +155,8 @@ def test_screen_goes_on_where_it_stopped_and_finds_the_good_one():
     assert first["left"] == 2 and first["found"] == 1 and "next run" in first["note"]
     last = Screen(store, NOW, get=get, bhavcopy=lambda d: files).run()
     assert last["left"] == 0 and (last["total"], last["found"], last["new"]) == (3, 2, 2)
-    assert {"AAA", "ZZZ"} <= set(book.followed(store)) and "BAD" not in book.followed(store) and "AAA" in store.extras()
+    # kept apart: not followed and no prices loaded until he adds them
+    assert book.get(store, "AAA")["stage"] == "found" and not book.get(store, "BAD") and "AAA" not in book.followed(store) and "AAA" not in store.extras()
     assert [a["kind"] for a in store.alerts()] == ["growth_screen"]
     assert "skipped" in Screen(store, NOW, get=get, bhavcopy=lambda d: files).run()  # once a season
     # next season AAA fails: its own find is dropped with the reason, one he approved stays
@@ -206,16 +242,16 @@ def test_news_is_stored_once_and_alerts_by_level():
                                ("Tinna Rubber And Infrastructure Limited", link + "2", "Received an order of Rs 90 crore|SUBJECT: Bagging of orders"),
                                ("Some Other Limited", link + "3", "Resignation of Statutory Auditor|SUBJECT: Change in Auditors"),
                                ("Reliance Industries Limited", "https://nsearchives.nseindia.com/corporate/RELIANCE_24122026.pdf", "SEBI penalty|SUBJECT: Orders passed")],
-                results=[("NDR Auto Components Limited", link + "4", "Integrated Filing- Financials|Original|")],
-                pledges=[("NGL Fine-Chem Limited", link + "5", "NAME OF PROMOTER(S) : A")])
+                results=[("The Sandur Manganese &amp; Iron Ores Limited", link + "4", "Integrated Filing- Financials|Original|")],
+                pledges=[("The Sandur Manganese &amp; Iron Ores Limited", link + "5", "NAME OF PROMOTER(S) : A")])
     table = lambda: {"BHARATSE": {"name": "Bharat Seats Limited", "isin": "INE415D01024", "series": "EQ"}}
     out = news.read(store, ["RELIANCE"], NOW, get, table)
     assert out["new"] == 5 and store.isin_for("BHARATSE") == "INE415D01024"
     got = {a["symbol"]: a for a in store.alerts()}
-    assert set(got) == {"BHARATSE", "TINNARUBR", "RELIANCE", "NGLFINE"}
+    assert set(got) == {"BHARATSE", "TINNARUBR", "RELIANCE", "SANDUMA"}
     assert got["BHARATSE"]["kind"] == "growth_review" and got["BHARATSE"]["link"] == link and "before you buy" in got["BHARATSE"]["body"]
     assert "You hold it" in got["RELIANCE"]["body"] and got["TINNARUBR"]["kind"] == "growth_news"
-    assert book.state(store, "DUE#NDRAUTO")["since"] == "2026-12-24"
+    assert book.state(store, "DUE#SANDUMA")["since"] == "2026-12-24"
     assert news.read(store, ["RELIANCE"], NOW, get, table)["new"] == 0 and len(store.alerts()) == 4
 
 
@@ -252,10 +288,13 @@ def candles(closes, end=date(2026, 12, 24), volume=1000, last_volume=None):
     return out
 
 
-def prepared(stage="watching"):
+EVERY = [k for k, _, _ in book.HAND_CHECKS]
+
+
+def prepared(stage="watching", hand=None):
     store = MemoryStore()
     book.listed(store)
-    book.change(store, "TINNARUBR", stage=stage)
+    book.change(store, "TINNARUBR", stage=stage, hand=hand if hand is not None else EVERY)
     store.save_scan("2026-12-24", [], {"market": {"rising": True}})
     return store
 
@@ -278,7 +317,7 @@ def test_buy_alert_only_for_an_approved_stock_that_breaks_out():
     assert out["ready"] == ["TINNARUBR"] and a["kind"] == "growth_buy" and "₹84.00" in a["body"] and "2.5% of your account" in a["body"]
     daily.run(store, only("TINNARUBR", candles(UP, last_volume=2000)), [])
     assert len(store.alerts()) == 1
-    for store, held, bars in ((prepared("found"), [], candles(UP, last_volume=2000)), (prepared(), ["TINNARUBR"], candles(UP, last_volume=2000)), (prepared(), [], candles(UP))):
+    for store, held, bars in ((prepared("found"), [], candles(UP, last_volume=2000)), (prepared(hand=EVERY[:4]), [], candles(UP, last_volume=2000)), (prepared(), ["TINNARUBR"], candles(UP, last_volume=2000)), (prepared(), [], candles(UP))):
         assert daily.run(store, only("TINNARUBR", bars), held)["ready"] == [] and not store.alerts()
 
 
@@ -401,15 +440,26 @@ def client():
     app.dependency_overrides.clear()
 
 
-def test_the_list_starts_with_his_ten_and_needs_the_hand_checks(client, monkeypatch):
+def test_the_review_runs_once_and_respects_his_choices(client):
+    c, store = client
+    for s, stage in (("EMMVEE", "found"), ("HBLENGINE", "found"), ("LATER", "found"), ("TINNARUBR", "dropped")):
+        book.add(store, s, by="screen", stage=stage)
+    got = {r["symbol"]: r["stage"] for r in book.listed(store)}
+    assert got == {"EMMVEE": "watching", "HBLENGINE": "dropped", "LATER": "found", "TINNARUBR": "dropped"} and "EMMVEE" in store.extras()
+    book.change(store, "HBLENGINE", stage="found")
+    assert book.get(store, "HBLENGINE")["stage"] == "found" and {r["symbol"]: r["stage"] for r in book.listed(store)}["HBLENGINE"] == "found"
+
+
+def test_the_list_starts_with_the_ones_worth_following(client, monkeypatch):
     c, store = client
     out = c.get("/api/multibagger").json()
-    assert len(out["rows"]) == 10 and {r["symbol"] for r in out["rows"] if r["stage"] == "dropped"} == {"SEAMECLTD", "DANISH"}
-    assert "DANISH" not in store.extras() and "SANDUMA" in store.extras()
-    assert c.put("/api/multibagger/SANDUMA", json={"stage": "watching", "hand": ["debt"]}).status_code == 422
+    assert len(out["rows"]) == 10 and {r["symbol"] for r in out["rows"] if r["stage"] == "watching"} == {"SANDUMA", "BHARATSE", "TINNARUBR"}
+    assert "DANISH" not in store.extras() and "SANDUMA" in store.extras() and not any(r["checked"] for r in out["rows"])
     every = [h["key"] for h in out["hand_checks"]]
-    assert c.put("/api/multibagger/SANDUMA", json={"stage": "watching", "hand": every}).status_code == 200
-    assert book.get(store, "SANDUMA")["stage"] == "watching"
+    row = next(r for r in c.put("/api/multibagger/SANDUMA", json={"hand": every}).json()["rows"] if r["symbol"] == "SANDUMA")
+    assert row["checked"] and row["stage"] == "watching"
+    c.put("/api/multibagger/SANDUMA", json={"stage": "dropped"})
+    assert c.post("/api/multibagger", json={"symbol": "SANDUMA"}).status_code == 200 and book.get(store, "SANDUMA")["stage"] == "watching"
     monkeypatch.setattr(news, "companies", lambda: {"NEWCO": {"name": "New Co", "isin": "INE9", "series": "EQ"}, "TTCO": {"name": "T", "isin": "INE8", "series": "BE"}})
     assert c.post("/api/multibagger", json={"symbol": " newco "}).status_code == 200 and store.isin_for("NEWCO") == "INE9"
     assert [c.post("/api/multibagger", json={"symbol": s}).status_code for s in ("NEWCO", "TTCO", "DANISH1")] == [409, 422, 404]

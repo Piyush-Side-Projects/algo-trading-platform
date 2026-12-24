@@ -10,6 +10,7 @@ import { useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
 import { ActionTag, PhaseDot, Readiness } from "./bits";
 import MultibaggerList from "./MultibaggerList";
+import { onList } from "./multibagger";
 import type { List, ScanRow } from "./scanner";
 
 const LISTS: { key: List | "multibagger"; label: string }[] = [
@@ -74,7 +75,7 @@ function SectionHead({ label, open, onToggle, children }: { label: string; open:
 }
 
 export default function ScannerRail({ onPick }: { onPick?: () => void }) {
-  const { scanner, buys, multibagger, scanning, scanError, retryScan, symbol, setSymbol, offline } = useDesk();
+  const { scanner, buys, calls, multibagger, scanning, scanError, retryScan, symbol, setSymbol, offline } = useDesk();
   const [posOpen, togglePos] = useOpen("railPositions");
   const [scanOpen, toggleScan] = useOpen("railScanner");
   const [list, setList] = useState<List | "multibagger">("opportunity");
@@ -83,8 +84,8 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
     radar: scanner.filter((r) => r.list === "radar").length,
     universe: scanner.length,
   }), [scanner]);
-  const growing = multibagger?.rows.filter((r) => r.stage !== "dropped") ?? [];
-  const review = growing.some((r) => r.review > 0), ready = growing.some((r) => r.stage === "watching" && r.price?.ready);
+  const growing = multibagger?.rows.filter((r) => onList(r, calls.some((c) => c.symbol === r.symbol))) ?? [];
+  const review = growing.some((r) => r.review > 0), ready = growing.some((r) => r.checked && r.price?.ready);
   const rows = useMemo(() => (list === "universe" ? scanner : scanner.filter((r) => r.list === list)), [scanner, list]);
 
   return (

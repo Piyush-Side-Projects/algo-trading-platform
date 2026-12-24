@@ -1,5 +1,5 @@
-// Call panel for a stock on the Multibagger list: what to do now, its filings, the checks of its stage (his own checks before
-// it is watched, tonight's price once it is), its results, and how it is sold. Texts and rules come from backend app/growth.
+// Call panel for a stock on the Multibagger list: what to do now, its filings, his own checks until all are ticked, then
+// the last price check, its results, and how it is sold. Texts and rules come from backend app/growth.
 import { useState } from "react";
 import { ChevronRight, ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -54,7 +54,7 @@ export default function MultibaggerPanel({ g, pos }: { g: GrowthRow; pos?: Posit
 
       {g.news.length > 0 && <Filings symbol={g.symbol} items={g.news} />}
 
-      {g.stage === "found" && all.length > 0 && (
+      {g.stage !== "dropped" && !g.checked && all.length > 0 && (
         <div>
           <h3 className="mb-1 flex items-baseline justify-between text-[12px] font-medium text-fg-2">Check these yourself<span className="num font-normal text-fg-3">{ticked} of {all.length}</span></h3>
           <ul>
@@ -74,7 +74,7 @@ export default function MultibaggerPanel({ g, pos }: { g: GrowthRow; pos?: Posit
         </div>
       )}
 
-      {g.stage === "watching" && !pos && g.price && <Checks title={`Price on ${dayOf(g.price.day)}`} items={g.price.checks} />}
+      {g.stage === "watching" && g.checked && !pos && g.price && <Checks title={`Price on ${dayOf(g.price.day)}`} items={g.price.checks} />}
       {g.figures ? <Checks title="Results" items={g.figures.checks} warn={g.figures.stalled ? "Growth was under 10% two quarters in a row." : undefined} />
         : g.stage !== "dropped" && <p className="text-[12px] text-fg-3">Its results have not been read yet.</p>}
 
@@ -89,8 +89,8 @@ export default function MultibaggerPanel({ g, pos }: { g: GrowthRow; pos?: Posit
       <div className="flex flex-col gap-2 border-t border-hairline pt-3">
         {error && <p role="alert" className="text-[12px] leading-snug text-bear">{error}</p>}
         <div className="flex gap-2">
-          {g.stage === "found" && <button type="button" disabled={busy || ticked < all.length} onClick={() => act(api.changeMultibagger(g.symbol, { stage: "watching" }))} className={cn(PRIMARY, "flex-1")}>Watch for a buy</button>}
-          {g.stage === "dropped" ? <button type="button" disabled={busy} onClick={() => act(api.changeMultibagger(g.symbol, { stage: "found" }))} className={cn(PLAIN, "flex-1")}>Put back on the list</button>
+          {g.stage === "found" && <button type="button" disabled={busy} onClick={() => act(api.changeMultibagger(g.symbol, { stage: "watching" }))} className={cn(PRIMARY, "flex-1")}>Add to the list</button>}
+          {g.stage === "dropped" ? <button type="button" disabled={busy} onClick={() => act(api.changeMultibagger(g.symbol, { stage: "watching" }))} className={cn(PLAIN, "flex-1")}>Put back on the list</button>
             : <button type="button" disabled={busy} onClick={() => act(api.changeMultibagger(g.symbol, { stage: "dropped" }))} className={cn(PLAIN, g.stage === "watching" && "flex-1")}>Drop</button>}
         </div>
       </div>

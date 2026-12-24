@@ -230,7 +230,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const market = useMarketStatus();
   const [live, setLive] = useState<Record<string, LiveQuote>>({});
   const watched = useMemo(() => [...new Set([symbol, ...calls.map((c) => c.symbol),
-    ...(multibagger?.rows ?? []).filter((r) => r.stage !== "dropped").map((r) => r.symbol),
+    ...(multibagger?.rows ?? []).filter((r) => r.stage === "watching").map((r) => r.symbol),
     ...scanner.filter((r) => r.list !== "universe").map((r) => r.symbol)].filter(Boolean))].sort().join(","), [symbol, calls, scanner, multibagger]);
   useEffect(() => {
     if (market.phase !== "open" || !watched || offline) return;

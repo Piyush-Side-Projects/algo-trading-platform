@@ -1,4 +1,5 @@
-"""The ten companies Piyush sent on 24 Dec 2026, with the notes from that review."""
+"""The ten companies Piyush sent on 24 Dec 2026, with the notes from that review, and what was decided on each of them and on the
+finds of the first search the same day (REVIEW): only companies that passed a closer look are followed."""
 
 SEED = [
     {"symbol": "SANDUMA", "name": "The Sandur Manganese & Iron Ores Limited",
@@ -20,3 +21,25 @@ SEED = [
     {"symbol": "DANISH", "name": "Danish Power Limited", "stage": "dropped",
      "note": "Dropped. Only 33% of three years' profit came in as cash. It also trades on the SME board, which the app doesn't follow."},
 ]
+
+# Checked against the September 2026 filings and company reports. `hand` = the checks that were confirmed; the others stay open,
+# and there is no buy alert before he has ticked them.
+KEEP = {
+    "SANDUMA": (["debt", "pledge", "one_off"], "September quarter profit rose 88%, debt is small and nothing is pledged. It sells a commodity: a low P/E can mean profits are near their peak."),
+    "BHARATSE": (["debt", "bills", "one_off"], "September quarter sales rose 54% and profit 50%, while debt fell last year. Thin margins, and it relies on Maruti."),
+    "EMMVEE": (["debt", "pledge", "one_off"], "Solar panels. September quarter sales rose 39% and profit 61%. New debt pays for a large new plant. Few customers buy much of it, and panel prices can fall."),
+    "TINNARUBR": (["debt", "pledge", "one_off"], "September quarter profit rose 45% and debt is falling. Look at unpaid bills first: up 64% last year on 6% more sales. Promoters sold 6 points since 2024."),
+}
+DROP = {
+    "ALKYLAMINE": "Yearly sales are lower than three years ago. The profit jump is a recovery, not growth.",
+    "BLS": "September quarter sales rose 32% but profit only 9%, and margins are shrinking.",
+    "EPACKPEB": "Half-year profit rose only 2%, and more cash went out than came in.",
+    "HBLENGINE": "September quarter profit halved and sales fell 29% on a year ago.",
+    "JSLL": "September quarter profit fell 38% on a year ago.",
+    "SUPRIYA": "September quarter profit fell 42% on a year ago.",
+    "NDRAUTO": "Much of the last profit rise came from other income. Same group as Bharat Seats: one is enough.",
+    "CRAMC": "Clean, but profit grew only 7% last year.",
+    "ANTELOPUS": "Profit depends on the oil price.",
+    "NGLFINE": "The profit jump is mostly a rebound to its level of four years ago. Debt is rising.",
+    "ARROWGREEN": "Sales fell 17% last year, then jumped. A promoter-linked firm reportedly supplies most of its raw material.",
+}

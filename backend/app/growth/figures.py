@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 Get = Callable[..., Any]  # get(isin, what, **params), as app.data.upstox.fundamentals
@@ -14,9 +14,10 @@ CASH = 0.7  # operating cash over 3 years against profit
 OTHER_INCOME = 0.2  # of profit before tax
 PROMOTERS, PROMOTER_FALL = 40, 1  # %, points
 MAX_PE, PE_TO_GROWTH = 40, 1.5
+YEAR_OLD, QUARTER_OLD = 460, 200  # days since the period named: older than this, newer results are out somewhere
 CAP_FROM, CAP_TO = 1_000, 20_000  # crore
 STALLED = 10  # % growth: two quarters in a row under it
-NEEDED = ("sales", "profit", "size", "cash")  # these must be known to pass
+NEEDED = ("sales", "profit", "size", "cash", "quarter")  # these must be known to pass
 LENDER = re.compile(r"\bbanks?\b|nbfc|housing finance", re.I)
 
 Series = list[tuple[date, float]]  # oldest first
@@ -59,6 +60,18 @@ def year_ago(s: Series, when: date | None = None) -> float | None:
     return (now / old - 1) * 100 if now is not None and old and old > 0 else None
 
 
+def since_year_end(quarters: Series, years: Series) -> float | None:
+    """% change since the last yearly results against the same months a year before, for when the quarter of a year ago is not given:
+    those months = last year less its later quarters."""
+    last4 = quarters[-4:]
+    if len(last4) < 4 or not years or not 300 < (last4[-1][0] - last4[0][0]).days + 91 < 400:
+        return None
+    end, total = years[-1]
+    new, old = [v for d, v in last4 if d > end], [v for d, v in last4 if d <= end]
+    before = total - sum(old)
+    return (sum(new) / before - 1) * 100 if new and old and before > 0 else None
+
+
 def crore(x: float) -> str:
     return f"₹{x:,.0f} crore"
 
@@ -66,8 +79,9 @@ def crore(x: float) -> str:
 class Company:
     """Reads one company. `strict` stops at the first check that fails, which saves most of the requests of a full screen."""
 
-    def __init__(self, isin: str, price: float, get: Get, strict: bool = False) -> None:
+    def __init__(self, isin: str, price: float, get: Get, strict: bool = False, today: date | None = None) -> None:
         self.isin, self.price, self.get, self.strict = isin, price, get, strict
+        self.today = today or date.today()
         self.checks: list[dict] = []
         self.out: dict[str, Any] = {}
 
@@ -85,15 +99,22 @@ class Company:
                 break
         return {**self.out, "checks": self.checks, "passed": not self.failed}
 
+    def _fresh(self, s: Series, days: int) -> bool:
+        return bool(s) and s[-1][0] >= self.today - timedelta(days=days)
+
     def _income(self, period: str) -> dict:
         return self.get(self.isin, "income-statement", type=self.kind, time_period=period, fs="true") or {}
 
     def _growth(self) -> None:
-        for self.kind in ("consolidated", "standalone"):  # a company without subsidiaries has only the second
+        for self.kind in ("consolidated", "standalone"):  # without subsidiaries only the second is filled, or the first ends years ago
             data = self._income("yearly")
             sales, self.profit = (series(data.get("income_statement"), "category", k) for k in ("revenue", "net_profit"))
-            if sales:
+            if self._fresh(sales, YEAR_OLD):
                 break
+        else:
+            sales, self.profit = [], []
+        self.sales = sales
+        self.out["year"] = sales[-1][0].isoformat() if sales else None
         up, gain = yearly_growth(sales), yearly_growth(self.profit)
         self.gain = gain
         self.out.update(sales_growth=up, profit_growth=gain, year_sales=sales[-1][1] if sales else None)
@@ -125,7 +146,7 @@ class Company:
         data = self.get(self.isin, "cash-flow", type=self.kind, fs="true") or {}
         cash, profit = series(data.get("cash_flow"), "category", "operating")[-3:], dict(self.profit)
         earned = sum(profit.get(d, 0) for d, _ in cash)
-        if len(cash) < 3 or earned <= 0 or any(d not in profit for d, _ in cash):
+        if len(cash) < 3 or not self.profit or cash[-1][0] != self.profit[-1][0] or earned <= 0 or any(d not in profit for d, _ in cash):
             return self.check("cash", None, "Cash against profit is not known")
         share, last = sum(v for _, v in cash) / earned, cash[-1][1]
         text = f"{share:.0%} of 3 years' profit came in as cash ({CASH:.0%} needed)"
@@ -140,15 +161,25 @@ class Company:
         self.check("promoters", now > PROMOTERS and change >= -PROMOTER_FALL, f"Promoters own {now:.0f}%, {moved} in {len(held)} quarters")
 
     def _quarter(self) -> None:
-        rows = self._income("quarterly").get("income_statement")
-        sales, profit = (series(rows, "category", k) for k in ("revenue", "net_profit"))
-        up, gain = year_ago(sales), year_ago(profit)
+        chosen = self.kind
+        for self.kind in (chosen, "standalone" if chosen == "consolidated" else "consolidated"):
+            rows = self._income("quarterly").get("income_statement")
+            sales, profit = (series(rows, "category", k) for k in ("revenue", "net_profit"))
+            if self._fresh(sales, QUARTER_OLD):
+                break
+        else:
+            sales, profit = [], []
+        same, self.kind = self.kind == chosen, chosen
+        up, gain, what = year_ago(sales), year_ago(profit), "on a year ago"
+        if (up is None or gain is None) and same and sales:
+            up, gain, what = since_year_end(sales, self.sales), since_year_end(profit, self.profit), "since the last yearly results, on a year ago"
+        self.out["quarters_given"] = len(sales)
         self.out.update(quarter=sales[-1][0].isoformat() if sales else None, quarter_sales=up, quarter_profit=gain,
                         quarters={d.isoformat(): [year_ago(sales, d), year_ago(profit, d)] for d, _ in sales[-4:]})
         name = f"{sales[-1][0]:%b %Y} quarter" if sales else "Last quarter"
         self.check("quarter", None if up is None or gain is None else up > QUARTER_SALES and gain > QUARTER_PROFIT,
                    f"{name}: growth on a year ago is not known" if up is None or gain is None
-                   else f"{name}: sales {up:+.0f}%, profit {gain:+.0f}% on a year ago ({QUARTER_SALES}% and {QUARTER_PROFIT}% needed)")
+                   else f"{name}: sales {up:+.0f}%, profit {gain:+.0f}% {what} ({QUARTER_SALES}% and {QUARTER_PROFIT}% needed)")
 
     def _business(self) -> None:
         sector = (self.get(self.isin, "profile") or {}).get("sector") or ""

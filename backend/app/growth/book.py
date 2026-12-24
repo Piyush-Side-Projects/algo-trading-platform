@@ -1,13 +1,14 @@
 """The Multibagger list in the state store. Each kind of item has one writer, so jobs and taps never overwrite each other:
 
   pk            sk             written by
-  GROWTH        <SYMBOL>       the list: stage, note, hand checks (the app; the screen adds and drops its own finds)
+  GROWTH        <SYMBOL>       the list: stage, note, hand checks (the app; the screen adds and drops its own finds, which are not on the list yet)
   GROWTHFIG     <SYMBOL>       figures from the results (figures.py)
   GROWTHPRICE   <SYMBOL>       the evening price check (daily.py)
   GROWTHNEWS    <time>#<id>    a filing about a listed or held stock (news.py), or a hard fall (daily.py)
   GROWTHSTATE   SCREEN | NEWS | DUE#<SYMBOL>   how far the screen is, when the feeds were read, results waiting to be read
 
-Stages: found (passed the numbers, needs his own checks) -> watching (he approved it: tell him when to buy) or dropped.
+Stages: found (the search came across it: kept apart, nothing is read or loaded for it) -> watching (on the list: news, results and
+prices are followed) or dropped. A buy alert also needs all hand checks ticked.
 Whether a stock is held is not stored: it comes from the Kite trades.
 """
 from __future__ import annotations
@@ -16,13 +17,13 @@ import time
 from typing import Any, Literal
 
 from app.cloud.store import Store, now_iso, strip_keys
-from app.growth.seed import SEED
+from app.growth.seed import DROP, KEEP, SEED
 
 Stage = Literal["found", "watching", "dropped"]
 LIST, FIGURES, PRICE, NEWS, STATE = "GROWTH", "GROWTHFIG", "GROWTHPRICE", "GROWTHNEWS", "GROWTHSTATE"
 NEWS_TTL_DAYS = 400
 
-# What the figures can't show. All five have to be ticked before a stock can be watched for a buy.
+# What the figures can't show. All five have to be ticked before there is a buy alert.
 HAND_CHECKS = [
     ("debt", "Debt is low, or rising only to pay for new capacity", "Balance sheet"),
     ("pledge", "Promoters have pledged no shares", "Shareholding"),
@@ -33,17 +34,37 @@ HAND_CHECKS = [
 
 
 def listed(store: Store) -> list[dict[str, Any]]:
-    """Every stock on the list, dropped ones too. The first read fills it with the ten companies Piyush sent."""
+    """Every stock, search finds and dropped ones too. The first read fills it with the ten companies Piyush sent."""
     rows = store.query(LIST)
     if not rows:
         for s in SEED:
             add(store, s["symbol"], by="you", **{k: v for k, v in s.items() if k != "symbol"})
         rows = store.query(LIST)
+    if any(r["stage"] == "found" and (r["sk"] in KEEP or r["sk"] in DROP) for r in rows) and store.once("growth#review#2026-12-24", days=3650):
+        _review(store, rows)
+        rows = store.query(LIST)
     return [strip_keys(r) for r in rows]
 
 
+def _review(store: Store, rows: list[dict[str, Any]]) -> None:
+    """Once: the closer look of 24 Dec 2026. What he has dropped or approved himself stays as it is."""
+    for r in rows:
+        if r["stage"] != "found":
+            continue
+        if r["sk"] in KEEP:
+            hand, note = KEEP[r["sk"]]
+            change(store, r["sk"], stage="watching", note=note, hand=sorted({*hand, *(r.get("hand") or [])}))
+        elif r["sk"] in DROP:
+            change(store, r["sk"], stage="dropped", dropped_by="review", note=DROP[r["sk"]])
+
+
+def checked(row: dict[str, Any]) -> bool:
+    """Every hand check is ticked."""
+    return {k for k, _, _ in HAND_CHECKS} <= set(row.get("hand") or [])
+
+
 def followed(store: Store) -> dict[str, dict[str, Any]]:
-    return {r["symbol"]: r for r in listed(store) if r["stage"] != "dropped"}
+    return {r["symbol"]: r for r in listed(store) if r["stage"] == "watching"}
 
 
 def get(store: Store, symbol: str) -> dict[str, Any] | None:
@@ -52,10 +73,10 @@ def get(store: Store, symbol: str) -> dict[str, Any] | None:
 
 
 def add(store: Store, symbol: str, by: str, stage: Stage = "found", name: str = "", note: str = "", hand: list[str] | None = None) -> bool:
-    """False when it is on the list already (it then stays as it is)."""
+    """False when it is known already (it then stays as it is)."""
     new = store.put({"pk": LIST, "sk": symbol, "symbol": symbol, "name": name, "stage": stage, "note": note, "hand": hand or [], "by": by,
                      "added": now_iso()}, only_if_new=True)
-    if new and stage != "dropped":
+    if new and stage == "watching":
         store.add_extra(symbol)  # the evening job loads and updates its daily prices
     return new
 
@@ -63,7 +84,7 @@ def add(store: Store, symbol: str, by: str, stage: Stage = "found", name: str = 
 def change(store: Store, symbol: str, **fields: Any) -> dict[str, Any]:
     row = {**(store.get(LIST, symbol) or {}), **fields, "changed": now_iso()}
     store.put(row)
-    if row["stage"] != "dropped":
+    if row["stage"] == "watching":
         store.add_extra(symbol)
     return strip_keys(row)
 

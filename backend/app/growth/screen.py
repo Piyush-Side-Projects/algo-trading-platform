@@ -22,6 +22,7 @@ SEASONS = ((2, 16), (6, 1), (8, 16), (11, 16))  # the day after the last date fo
 MIN_TURNOVER = 5e7  # ₹5 crore a day, the middle of the last 5 sessions
 REQUESTS = 600  # to Upstox in one run
 IN_A_ROW = 15  # failures: Upstox is down, stop and go on next time
+READING = 2  # raise it when figures.py reads differently: what was read before is read again
 DUE_DAYS = 12  # how long to wait for filed results to show up at Upstox
 EVENING = (18, 20)  # IST hours left to the evening scan
 
@@ -89,24 +90,24 @@ class Screen:
         old = self.store.get(book.FIGURES, symbol) or {}
         figures["quarters"] = dict(sorted({**(old.get("quarters") or {}), **(figures.get("quarters") or {})}.items())[-8:])
         figures["stalled"] = stalled(figures["quarters"])
-        book.save(self.store, book.FIGURES, symbol, {**figures, "read": now_iso()})
+        book.save(self.store, book.FIGURES, symbol, {**figures, "read": now_iso(), "reading": READING})
         return figures
 
     def refresh(self, today_prices: dict | None = None) -> list[str]:
-        """Listed companies without figures yet, and those whose new results were filed. Returns the ones with new results."""
+        """Listed companies without (up-to-date) figures, and those whose new results were filed. Returns the ones with new results."""
         have, out = book.by_symbol(self.store, book.FIGURES), []
         for sym, row in book.followed(self.store).items():
             due = book.state(self.store, f"DUE#{sym}")
             waiting = bool(due.get("since")) and (self.now.date() - date.fromisoformat(due["since"])).days <= DUE_DAYS
-            if sym in have and not waiting:
+            if (have.get(sym) or {}).get("reading") == READING and not waiting:
                 continue
             isin = self.store.isin_for(sym)
-            if not isin or not self.store.once(f"growthread#{sym}#{self.now.date()}", days=2):
+            if not isin or not self.store.once(f"growthread#{READING}#{sym}#{self.now.date()}", days=2):
                 continue
             today_prices = today_prices if today_prices is not None else next(iter(self._recent(1)), {})
             price = today_prices[sym].candle.close if sym in today_prices else 0.0
             try:
-                new = self.save(sym, Company(isin, price, self.get).read())
+                new = self.save(sym, Company(isin, price, self.get, today=self.now.date()).read())
             except upstox.UpstoxError as e:
                 log.warning("figures of %s: %s", sym, e)
                 continue
@@ -131,14 +132,15 @@ class Screen:
     def run(self) -> dict:
         key = season(self.now.date()).isoformat()
         st = book.state(self.store, "SCREEN")
-        if st.get("season") == key and st.get("finished"):
+        fresh = st.get("season") == key and st.get("reading") == READING
+        if fresh and st.get("finished"):
             return {"skipped": f"done for {key}"}
         if EVENING[0] <= self.now.hour < EVENING[1]:
             return {"skipped": "left to the evening scan"}
         try:
-            if st.get("season") != key:
+            if not fresh:
                 queue = self._queue()
-                st = {"season": key, "started": now_iso(), "queue": queue, "total": len(queue), "found": 0, "new": 0, "unread": 0, "finished": None}
+                st = {"season": key, "reading": READING, "started": now_iso(), "queue": queue, "total": len(queue), "found": 0, "new": 0, "unread": 0, "finished": None}
             st["note"] = ""
             while st["queue"]:
                 self._one(st, *st["queue"][0])
@@ -147,13 +149,13 @@ class Screen:
             self._done(st)
         except Stop as e:
             st["note"] = str(e)
-        if st.get("season") == key or st.get("queue"):
+        if st.get("reading") == READING and st.get("season") == key:
             book.save(self.store, book.STATE, "SCREEN", st)
         return {"season": key, "left": len(st.get("queue") or []), **{k: st.get(k) for k in ("total", "found", "new", "unread", "note")}}
 
     def _one(self, st: dict, sym: str, isin: str, price: float) -> None:
         try:
-            f = Company(isin, price, self.get, strict=True).read()
+            f = Company(isin, price, self.get, strict=True, today=self.now.date()).read()
         except upstox.UpstoxError:
             st["unread"] += 1
             return
@@ -170,14 +172,14 @@ class Screen:
         self.save(sym, f)
         if row is None:
             st["new"] += book.add(self.store, sym, by="screen", name=(self.store.instrument(isin) or {}).get("name") or "")
-        elif row["stage"] == "dropped" and row.get("dropped_by") == "screen":
+        elif row["stage"] == "dropped" and row.get("dropped_by") in ("screen", "review") and (row.get("changed") or "")[:10] < st["season"]:
             book.change(self.store, sym, stage="found", dropped_by=None, note="")
 
     def _done(self, st: dict) -> None:
         read = st["total"] - st["unread"]
         if read * 2 < st["total"]:
             self.store.add_alert("data", "The multibagger screen could not read most companies",
-                                 f"Upstox had figures for {read} of {st['total']} companies. The list is not complete.", dedupe=f"growthscreen#{st['season']}")
+                                 f"Upstox had figures for {read} of {st['total']} companies. The list is not complete.", dedupe=f"growthscreen#{READING}#{st['season']}")
             return
         self.store.add_alert("growth_screen", f"Multibagger screen: {st['new']} new {'company' if st['new'] == 1 else 'companies'} to check",
-                             f"{st['found']} of {read} companies passed on their results. Do the five hand checks before you watch one.", dedupe=f"growthscreen#{st['season']}")
+                             f"{st['found']} of {read} companies passed on their results. They are kept apart under the Multibagger list. Add only the ones you want to follow.", dedupe=f"growthscreen#{READING}#{st['season']}")
