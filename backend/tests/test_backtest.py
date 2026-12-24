@@ -15,11 +15,11 @@ from app.analysis.range_liquidity import LiquidityRankParams
 from app.analysis.resample import STEP, weekly
 from app.analysis.seven_stage import StageParams
 from app.analysis.ote import RuleTweaks
-from app.backtest import avoid, footprints, lab, rallies, regimes, report, results, setups, signals, stay, strong, value_test, volume_test
+from app.backtest import avoid, calm, footprints, lab, rallies, regimes, report, results, setups, signals, stay, strong, value_test, volume_test
 from app.backtest.charges import buy_charges, sell_charges
 from app.backtest.rules import BUYS, BY_KEY, CALLED, COMBOS, EXITS, RuleSet, breakout
 from app.backtest.report import months_back, run_test
-from app.backtest.simulate import simulate
+from app.backtest.simulate import Care, simulate
 from app.backtest.store import BundleStore, get_bundle_store
 from app.calls.sizing import buy_order
 from app.cloud.candles import MemoryCandleStore
@@ -497,6 +497,36 @@ def test_volume_profile_next_to_the_live_setup():
     assert len(x.alone) == 2 * len(volume_test.SETUPS) and len(x.money) == 4 * len(volume_test.SETUPS) and len(x.joined) == 2 + len(volume_test.OWN)
     assert [f.key for f in x.filters] == list(volume_test.FILTERS) and all(f.skip_pct is None or f.skipped for f in x.filters) and any(f.skipped for f in x.filters)
     assert all(f.return_pct == x.joined[0].return_pct for f in x.filters if not f.skipped)
+
+
+def test_care_takes_profit_protects_it_and_limits_new_buys():
+    # bought at 100 with the stop at 90; the high of 111 is 1.1R, then it falls back
+    e, days = stock([(100, 101, 99, 100)] * 60 + [(100, 104, 99, 103), (103, 111, 102, 108), (108, 109, 95, 96), (96, 97, 88, 89)] + [(89, 90, 88, 89)] * 12, {59: ["buy", 100.0, 90.0, 120.0, 900.0, "s", 0.5]}, {}, "A")
+    go = lambda care, stocks=[e]: simulate(stocks, days[55:], 100_000, RiskParams(), 0, "goal", care=care)
+    plain = go(None).trades[0]
+    assert [x["reason"] for x in plain.exits] == ["stop"] and go(Care()).trades[0].exits == plain.exits
+    half, whole, even = (go(Care(**k)).trades[0].exits for k in ({"book_r": 1}, {"book_r": 1, "book_part": 1}, {"even_r": 1}))
+    assert [(x["reason"], x["price"]) for x in half] == [("booked", 110.0), ("breakeven", 100.0)] and half[0]["shares"] == plain.shares // 2
+    assert [(x["reason"], x["price"]) for x in whole] == [("booked", 110.0)] and [(x["reason"], x["price"]) for x in even] == [("breakeven", 100.0)]
+    flat, _ = stock([(100, 101, 99, 100)] * 60 + [(100, 101, 95, 97)] * 16, {59: ["buy", 100.0, 90.0, 120.0, 900.0, "s", 0.5]}, {}, "A")
+    assert [x["reason"] for x in go(Care(slow=3), [flat]).trades[0].exits] == ["slow"] and not go(None, [flat]).trades[0].exits
+    many = [stock([(100, 101, 99, 100)] * 60 + [(100, 101, 95, 97)] * 2 + [(97, 98, 85, 86)] * 14, {59 + i: ["buy", 100.0, 90.0, 120.0, 900.0, "s", 0.5]}, {}, name)[0] for i, name in enumerate("ABC")]
+    most = lambda care: len(go(care, many).trades)
+    assert most(None) >= 2 and most(Care(week_buys=1)) == most(Care(unproven=1)) == most(Care(most_open=1)) == 1
+
+
+def test_calmer_ways_next_to_the_live_setup():
+    stocks, nifty = market_of()
+    b = {"stocks": stocks, "indices": {"nifty500": list(stocks)}, "nifty": nifty, "market": strong.enrich(stocks, nifty)}
+    rows, days, _ = report.period(b, 6, "nifty500")
+    x = calm.run(rows, days, lab.AMOUNT, RiskParams(), b["market"], nifty, BY_KEY[settings.live_rule], 2)
+    live = run_test(b, 6, "nifty500", lab.AMOUNT)
+    assert [w.way for w in x.ways] == list(calm.WAYS) and x.ways[0].return_pct == round(live.return_pct, 1) and x.ways[0].better_pct == x.ways[0].calmer_pct == 0
+    assert len(x.months) == len(x.live) == len(x.nifty) and x.ways[0].worst_month_pct == min(x.live) == min(m.change_pct for m in x.bad)
+    grown = 1.0
+    for m in x.live:
+        grown *= 1 + m / 100
+    assert (grown - 1) * 100 == pytest.approx(live.return_pct, abs=0.5)
 
 
 def test_the_rule_from_many_start_dates(monkeypatch):

@@ -40,6 +40,20 @@ TRAIL_BUFFER_PCT = 0.05  # ManagementRules.trail_buffer_pct
 TARGET_R, TRAIL_ATR = 3, 3  # the ways to sell "three" and "atr3"
 
 
+@dataclass(frozen=True)
+class Care:
+    """Ways to make the ride calmer (calm.py). None or 0 = not used. R = what the trade risked, from its buy price to its first stop."""
+    book_r: float = 0  # at this profit sell `book_part` and move the stop to the buy price from the next candle
+    book_part: float = 0.5
+    even_r: float = 0  # at this profit only move the stop to the buy price
+    slow: int = 0  # sell a trade that is under its buy price after this many sessions
+    week_buys: int = 0  # new buys in any 5 sessions
+    unproven: int = 0  # open trades that aren't 1R in profit yet, at most
+    pause: int = 0  # no new buys while this many trades were closed at a loss in the last 10 sessions
+    month_pct: float = 0  # no new buys for the rest of a month in which the account is down this much
+    most_open: int = 0
+
+
 @dataclass
 class Order:
     symbol: str
@@ -119,14 +133,14 @@ def highest_buy(stop: float, final: float, min_rr: float) -> float:
 def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams | None = None,
              min_rr: float = MIN_RR, exit: str = "today", slippage_pct: float = 0.0,
              slots: int | None = None, extra: tuple[float, dict[str, bool]] | None = None,
-             scale: tuple[dict[str, float], dict[str, float], set[str]] | None = None) -> Result:
+             scale: tuple[dict[str, float], dict[str, float], set[str]] | None = None, care: Care | None = None) -> Result:
     """`stocks`: entries from signals.py. `days`: the sessions to trade, oldest first; calls from the evening before the
     first one are used too, if stored. `min_rr`, `exit`, `slots`: see rules.py. With
     `slots` the account rules (new trades a day, weekly limit, half risk) don't apply: every part is bought at once.
     `extra`: (money, {evening: put it in / take it out}). It is taken out of free cash only, so it can take a while to be back;
     `Result.flows` has every payment, so that it is never read as profit.
     `scale`: (evening -> share of the usual risk, evening -> share of the usual largest position, evenings after which everything
-    is sold at the next open), see regimes.py."""
+    is sold at the next open), see regimes.py. `care`: see Care."""
     p = p or RiskParams()
     risk_pct = risk_pct_of(p)
     by = {s["symbol"]: s for s in stocks}
@@ -150,6 +164,11 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
     flows: dict[str, float] = {}
     traded: dict[str, float] = {}
     added = 0.0  # extra money still in the account
+    today = 0  # sessions so far
+    bought: list[int] = []  # the session of every buy
+    lost: list[int] = []  # the session of every trade closed at a loss
+    since: dict[str, int] = {}  # the session a held stock was bought in
+    month, month_start = "", amount
 
     def note(key: tuple[str, str], what: str) -> None:
         if state.get(key) != "filled":
@@ -172,6 +191,8 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
         if t.left == 0:
             t.closed, t.reason = d, reason
             streak = streak + 1 if t.gross(0) - t.charges.total < 0 else 0
+            if streak:
+                lost.append(today)
             held.pop(t.symbol)
 
     def session(t: Trade, d: str, bar: tuple[float, float, float, float], stop_only: bool = False) -> None:
@@ -190,6 +211,22 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             t.stop = max(t.stop, t.entry)
         if h >= t.final:
             sell(t, d, t.left, max(t.final, o), "target")
+            return
+        if care and not t.t1_hit:
+            goal = t.entry + (care.book_r or care.even_r or math.inf) * (t.entry - t.stop0)
+            if h >= goal:
+                t.t1_hit = True
+                t.stop = max(t.stop, t.entry)
+                if care.book_r and (n := math.floor(t.shares * care.book_part)):
+                    sell(t, d, n, max(goal, o), "booked")
+
+    def room_for() -> float:
+        """How many new buys `care` allows on this evening."""
+        if care.month_pct and equity() <= month_start * (1 - care.month_pct / 100) or care.pause and sum(x > today - 10 for x in lost) >= care.pause:
+            return 0
+        new = sum(marks[t.symbol] < 2 * t.entry - t.stop0 and not t.t1_hit for t in held.values())
+        limits = [(care.week_buys, sum(x > today - 4 for x in bought)), (care.unproven, new), (care.most_open, len(held))]
+        return max(0, min((most - have for most, have in limits if most), default=math.inf))
 
     def follow(t: Trade, d: str) -> None:
         """The evening of an open trade under one of the other ways to sell."""
@@ -230,6 +267,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             leaving = [t for t in held.values() if t.exit_next_open]
             free += 0.99 * sum(t.left * marks[t.symbol] for t in leaving)
             room = slots - len(held) + len(leaving)
+        allowed = room_for() if care else math.inf
         factor = 0.5 if p.halve_after_losses and streak >= p.halve_after_losses else 1.0
         out = []
         ranked = sorted(calls_on.get(d, []), key=lambda x: (-(x[1][6] if len(x[1]) > 6 else (x[1][4] - x[1][1]) / (x[1][1] - x[1][2])), x[0]))
@@ -237,7 +275,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             key = (sym, setup)
             if sym in held or state.get(key) == "filled":
                 continue
-            if slots and len(out) >= room:
+            if slots and len(out) >= room or len(out) >= allowed:
                 break
             note(key, "unfilled")
             if slots:
@@ -262,6 +300,9 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
 
     want = False
     for d in days:
+        today += 1
+        if d[:7] != month:
+            month, month_start = d[:7], equity()
         # sales first, then the day's buys
         for t in list(held.values()):
             b = bar_of(t.symbol, d)
@@ -312,6 +353,8 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             trades.append(t)
             state[key] = "filled"
             opened += 1
+            bought.append(today)
+            since[od.symbol] = today
             session(t, d, b, stop_only=not at_open)
         # the evening
         for t in held.values():
@@ -324,6 +367,8 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
                 continue
             if exit != "today":
                 follow(t, d)
+                if care and care.slow and today - since[t.symbol] >= care.slow and b[3] < t.entry and not t.t1_hit and not t.exit_next_open:
+                    t.exit_next_open, t.why = True, "slow"
                 continue
             ev = by[t.symbol]["events"].get(d)
             if not ev or t.opened == d:  # the plan is managed from the candle after the entry (calls/manage.py)

@@ -290,6 +290,13 @@ def _headline(bundles: BundleStore) -> dict:
     out["key return half1 half2 fall trades xirr"] = {name: text(x["compared"], "key return_pct first_half_pct second_half_pct max_drawdown_pct trades xirr_pct") for name, x in found.items()}
     out["why: label, 1st half, 2nd half"] = {name: text(x["why"], "label first second") for name, x in found.items() if name.endswith(":24") or name == "nifty500:12"}
     for name, x in found.items():
+        if (l := x.get("calmer")) and l["ways"]:
+            out[f"calmer {name}: way return half1 half2 fall trades won streak losing_months worst_month charges without5 [random: return losing worst won] better calmer"] = text(
+                l["ways"], "way return_pct first_half_pct second_half_pct fall_pct trades won_pct streak losing_months worst_month_pct charges without5_pct random better_pct calmer_pct")
+            if name == "nifty500:24":
+                out["months: live nifty"] = [f"{m} {a} {b}" for m, a, b in zip(l["months"], l["live"], l["nifty"])]
+                out["bad months: change nifty buys lost young lost_money busiest"] = text(l["bad"], "month change_pct nifty_pct buys lost young lost_money busiest")
+    for name, x in found.items():
         if (l := x.get("value")) and l["covered"]:
             money = "key trades won_pct return_pct first_half_pct second_half_pct max_drawdown_pct"
             out[f"value {name}: {l['covered']} with results"] = {
