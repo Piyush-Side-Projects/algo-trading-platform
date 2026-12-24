@@ -228,6 +228,16 @@ def test_a_day_without_news_is_said():
     assert [a["title"] for a in store.alerts()] == ["Company news is not being read"]
 
 
+def test_an_empty_file_on_a_trading_day_is_a_problem():
+    store = MemoryStore()
+    out = news.read(store, [], NOW, feeds(), dict)
+    assert out["feeds"]["announcements"] != "ok" and out["items"]["announcements"] == 0 and not book.state(store, "NEWS").get("checked")
+    assert news.read(store, [], datetime(2026, 12, 27, 12, tzinfo=IST), feeds(), dict)["feeds"]["announcements"] == "ok"  # a Sunday
+    quiet = feeds(announcements=[("Bharat Seats Limited", "https://x/1.pdf", "Trading window closed|SUBJECT: Trading Window")])
+    out = news.read(store, [], NOW, quiet, dict)
+    assert (out["matched"], out["new"]) == (1, 0) and out["feeds"]["announcements"] == "ok"
+
+
 # ---------- evening price check ----------
 
 def candles(closes, end=date(2026, 12, 24), volume=1000, last_volume=None):
