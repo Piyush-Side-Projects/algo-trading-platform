@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from app.backtest.charges import Charges, buy_charges, sell_charges
+from app.backtest.strong import MOM_KEEP
 from app.calls.sizing import MIN_RR
 from app.risk.rules import RiskParams
 
@@ -104,9 +105,11 @@ def fit(cash: float, price: float) -> int:
 
 
 def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams | None = None,
-             min_rr: float = MIN_RR, exit: str = "today", slippage_pct: float = 0.0) -> Result:
+             min_rr: float = MIN_RR, exit: str = "today", slippage_pct: float = 0.0,
+             slots: int | None = None) -> Result:
     """`stocks`: entries from signals.py. `days`: the sessions to trade, oldest first; calls from the evening before the
-    first one are used too, if stored. `min_rr`, `exit`: see rules.py."""
+    first one are used too, if stored. `min_rr`, `exit`, `slots`: see rules.py. With
+    `slots` the account rules (new trades a day, weekly limit, half risk) don't apply: every part is bought at once."""
     p = p or RiskParams()
     risk_pct = risk_pct_of(p)
     by = {s["symbol"]: s for s in stocks}
@@ -181,6 +184,9 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             # a fallen stock is bought under its average: that counts only once it has closed above
             t.exit_next_open = under and t.above
             t.above = t.above or not under
+        elif exit == "rank":
+            place = s["rank"].get(d)  # only on the evenings of a ranking
+            t.exit_next_open = place is not None and not 0 < place <= MOM_KEEP
         elif exit == "atr3":
             a = max(0, i - 13)
             ranges = [max(s["h"][j], s["c"][j - 1]) - min(s["l"][j], s["c"][j - 1]) if j else s["h"][j] - s["l"][j] for j in range(a, i + 1)]
@@ -198,6 +204,10 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
     def place(d: str) -> list[Order]:
         """Orders for the next session from the evening of `d`."""
         eq, free = equity(), cash
+        if slots:  # what is sold at the next open pays for the new buys
+            leaving = [t for t in held.values() if t.exit_next_open]
+            free += 0.99 * sum(t.left * marks[t.symbol] for t in leaving)
+            room = slots - len(held) + len(leaving)
         factor = 0.5 if p.halve_after_losses and streak >= p.halve_after_losses else 1.0
         out = []
         ranked = sorted(calls_on.get(d, []), key=lambda x: (-(x[1][6] if len(x[1]) > 6 else (x[1][4] - x[1][1]) / (x[1][1] - x[1][2])), x[0]))
@@ -205,9 +215,15 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             key = (sym, setup)
             if sym in held or state.get(key) == "filled":
                 continue
+            if slots and len(out) >= room:
+                break
             note(key, "unfilled")
-            risk_money = eq * risk_pct / 100 * factor
-            n = min(math.floor(risk_money / (price - stop)), math.floor(eq * p.max_position_pct / 100 / price))
+            if slots:
+                n = math.floor(eq / slots / price)
+                risk_money = n * (price - stop) * 1.05  # a slightly higher open doesn't cost a share
+            else:
+                risk_money = eq * risk_pct / 100 * factor
+                n = min(math.floor(risk_money / (price - stop)), math.floor(eq * p.max_position_pct / 100 / price))
             full, n = n, min(n, fit(free, price))
             if n <= 0 or n * 2 < full:
                 note(key, "no_money")
@@ -228,7 +244,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             if b is None:
                 continue
             if t.exit_next_open:
-                sell(t, d, t.left, b[0] * (1 - worse), "choch" if exit == "today" else "average")
+                sell(t, d, t.left, b[0] * (1 - worse), {"today": "choch", "rank": "rank"}.get(exit, "average"))
             else:
                 session(t, d, b)
         opened = 0
@@ -246,7 +262,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
                 price = o * (1 + worse)
             if od.action == "buy" and (od.final - price) / (price - od.stop) < min_rr:
                 continue
-            if (p.max_new_trades_day and opened >= p.max_new_trades_day) or week_r.get(week(d), 0.0) <= -p.weekly_limit_r:
+            if not slots and (p.max_new_trades_day and opened >= p.max_new_trades_day) or not slots and week_r.get(week(d), 0.0) <= -p.weekly_limit_r:
                 note(key, "blocked")
                 continue
             # a buy at the open is sized on the open; a limit order keeps the count it was placed with

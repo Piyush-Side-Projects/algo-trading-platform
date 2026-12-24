@@ -38,6 +38,7 @@ INDICES = {
 REFRESH_DAYS = 7
 FIRST_PASS_DAYS = 380  # a year of evenings and a few before it, so a 1 year test starts with its orders in place
 SAVE_RESERVE_S = 45
+SAME_PRICE, GIVE_UP = 0.01, 3  # LongHistory: a difference that means a split; failures after which a share stops asking
 PARTS = 20
 MERGE_RESERVE_S = 60  # kept free after the shares for putting them together
 MIN_LAB_S = 400  # trying the combinations is left to the next run with less time than this
@@ -63,11 +64,51 @@ def load_indices(store: Store, today: date, fetch: Callable[[str], list[dict]], 
     return out
 
 
+class LongHistory:
+    """Daily candles over signals.HISTORY_YEARS for the test only, stored apart from the live ones, which stay as they are.
+    Upstox is asked once per stock (split-adjusted); after that each evening's new live candle is added. When a price no
+    longer matches the live one, a split changed the past, and it is asked again."""
+
+    def __init__(self, candles: CandleStore, today: date, fetch: Callable[[str, date, date], list] | None) -> None:
+        self.candles, self.today, self.fetch = candles, today, fetch
+        self.name = f"1d-{signals.HISTORY_YEARS}y"
+        self.failed: list[str] = []
+
+    def load(self, key: str) -> list:
+        live = self.candles.load(key, "1d")
+        if not live or self.fetch is None:
+            return live
+        old = self.candles.load(key, self.name)
+        closes = {signals.ist_day(c): c.close for c in live}
+        both = [c for c in old if signals.ist_day(c) in closes]
+        if not both or abs(both[-1].close / closes[signals.ist_day(both[-1])] - 1) > SAME_PRICE:
+            if len(self.failed) >= GIVE_UP:
+                return live
+            try:
+                old = self.fetch(key, self.today - timedelta(days=signals.HISTORY_YEARS * 366), self.today - timedelta(days=1))
+            except Exception as e:  # the stock is tested on the live history; the next run asks again
+                log.warning("long history of %s failed: %s", key, e)
+                self.failed.append(str(e)[:120])
+                return live
+            if not old:
+                return live
+            self.candles.save(key, self.name, old, replace=True)
+        last = signals.ist_day(old[-1])
+        new = [c for c in live if signals.ist_day(c) > last]
+        return self.candles.save(key, self.name, [*old, *new], replace=True) if new else old
+
+
+def upstox_history(key: str, start: date, end: date) -> list:
+    from app.data import upstox
+
+    return upstox.fetch_range(upstox.INDEX_KEYS.get(key) or upstox.stock_key(key), "1d", start, end, retries=4)
+
+
 def part_of(isin: str) -> int:
     return zlib.crc32(isin.encode()) % PARTS
 
 
-def _pass(stocks: dict[str, dict], members: dict[str, str], candles: CandleStore, since: date, new_bars: bool,
+def _pass(stocks: dict[str, dict], members: dict[str, str], history: LongHistory, since: date, new_bars: bool,
           stop: Callable[[], bool], notes: dict[str, str]) -> bool:
     """Work out every missing day from `since` on, for every stock. False when time ran out."""
     for isin, sym in members.items():
@@ -76,7 +117,7 @@ def _pass(stocks: dict[str, dict], members: dict[str, str], candles: CandleStore
         e = stocks.get(isin)
         if not new_bars and (e is None or not signals.missing(e, since)):
             continue
-        daily = candles.load(isin, "1d")
+        daily = history.load(isin)
         if not daily:
             continue
         try:
@@ -90,21 +131,25 @@ def _pass(stocks: dict[str, dict], members: dict[str, str], candles: CandleStore
     return True
 
 
-def run_part(event: dict, candles: CandleStore, bundles: BundleStore, deadline: float | None = None) -> dict:
+def run_part(event: dict, candles: CandleStore, bundles: BundleStore, deadline: float | None = None,
+             long_history: Callable[[str, date, date], list] | None = None) -> dict:
     """One share of the stocks. event: part, members {isin: symbol}, today."""
     name, members, today = f"part-{event['part']:02d}", event["members"], date.fromisoformat(event["today"])
     stop = (lambda: time.monotonic() > deadline - SAVE_RESERVE_S) if deadline else (lambda: False)
     notes: dict[str, str] = {}
+    history = LongHistory(candles, today, long_history)
     old = (bundles.load(name, fresh=True) or {}).get("stocks", {})
     stocks = {i: old[i] for i in members if i in old}
     first = complete = False
     # One stock's candles at a time: holding all of them would not fit in the Lambda's memory.
     for days_back in (FIRST_PASS_DAYS, signals.KEEP_DAYS):
-        complete = _pass(stocks, members, candles, today - timedelta(days=days_back), days_back == FIRST_PASS_DAYS, stop, notes)
+        complete = _pass(stocks, members, history, today - timedelta(days=days_back), days_back == FIRST_PASS_DAYS, stop, notes)
         first = first or complete
         if not complete:
             break
     bundles.save(name, {"stocks": stocks})
+    if history.failed:
+        notes[f"long history, part {event['part']}"] = f"{len(history.failed)} failed: {history.failed[0]}"
     year = today - timedelta(days=FIRST_PASS_DAYS)
     current = signals.version()
     return {"part": event["part"], "first": first, "complete": complete, "notes": notes, "stored": len(stocks),
@@ -122,13 +167,16 @@ def run_lab(event: dict, bundles: BundleStore) -> dict:
     return out
 
 
-def _lab(stocks: dict, indices: dict, nifty: dict, bundles: BundleStore, invoke: Callable[[dict], dict] | None, deadline: float | None, notes: dict) -> bool:
-    """Try the combinations again when prices, calls or their code changed. True when they were."""
+def _lab(stocks: dict, indices: dict, nifty: dict, bundles: BundleStore, invoke: Callable[[dict], dict] | None, deadline: float | None, notes: dict) -> bool | None:
+    """Try the combinations again when prices, calls or their code changed. True when they were, None when there was no
+    time left for it."""
     code = hashlib.sha1(b"".join(f.read_bytes() for f in sorted(Path(lab.__file__).parent.glob("*.py")))).hexdigest()[:10]
     stamp = [code, max(nifty, default=""), sum(len(e["done"]) for e in stocks.values()), sum(len(k["signals"]) for e in stocks.values() for k in e["rules"].values())]
     old = bundles.load("lab", fresh=True) or {}
-    if old.get("stamp") == stamp or (deadline and deadline - time.monotonic() < MIN_LAB_S):
+    if old.get("stamp") == stamp:
         return False
+    if deadline and deadline - time.monotonic() < MIN_LAB_S:
+        return None
     call = invoke or (lambda event: run_lab(event, bundles))
     results: dict = {}
     try:
@@ -152,15 +200,16 @@ def _headline(bundles: BundleStore) -> dict:
             out[f"{months}m"] = {
                 "passed": f"{x['passed']}/{x['tried']}",
                 "picked": x["picked"] and [x["picked"][k] for k in ("key", "first_half_pct", "second_half_pct")],
-                "key trades win needs half1 half2 drawdown": [" ".join(str(r[k]) for k in (
-                    "key", "trades", "win_rate_pct", "needed_win_pct", "first_half_pct", "second_half_pct", "max_drawdown_pct")) for r in x["ideas"]],
+                "key trades win needs half1 half2 drawdown fullrisk": [" ".join(str(r[k]) for k in (
+                    "key", "trades", "win_rate_pct", "needed_win_pct", "first_half_pct", "second_half_pct", "max_drawdown_pct", "full_risk_pct")) for r in x["ideas"]],
                 "dip cases turned half1 half2": [" ".join(str(r[k]) for k in ("dip", "cases", "turned_pct", "first_half_pct", "second_half_pct")) for r in x["dips"]]}
     return out
 
 
 def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | None = None, deadline: float | None = None,
-        fetch: Callable[[str], list[dict]] = nse_eod.fetch_index_list, invoke: Callable[[dict], dict] | None = None, parallel: int = 1) -> dict:
-    """deadline: time.monotonic() value at which the function would be cut off. invoke: runs one part somewhere else
+        fetch: Callable[[str], list[dict]] = nse_eod.fetch_index_list, invoke: Callable[[dict], dict] | None = None, parallel: int = 1,
+        long_history: Callable[[str, date, date], list] | None = None) -> dict:
+    """long_history: fetches a stock's candles between two days (LongHistory). deadline: time.monotonic() value at which the function would be cut off. invoke: runs one part somewhere else
     (a Lambda of its own), `parallel` at a time; without it the parts run here, one after the other."""
     started = time.monotonic()
     today = today or datetime.now(IST).date()
@@ -180,7 +229,7 @@ def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | 
             return {"part": n, "first": False, "complete": False, "ready": 0, "stored": 0, "notes": {}}
         event = {"part": n, "members": parts[n], "today": today.isoformat()}
         if invoke is None:
-            return run_part(event, candles, bundles, deadline)
+            return run_part(event, candles, bundles, deadline, long_history)
         try:
             return invoke({**event, "seconds": left - MERGE_RESERVE_S if left is not None else None})
         except Exception as e:  # its work so far is saved; the next run goes on
@@ -196,12 +245,12 @@ def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | 
     first, complete = (all(r[k] for r in done.values()) for k in ("first", "complete"))
     ready = sum(r["ready"] for r in done.values())
     calls: dict[str, int] = {}
-    tried = False
+    tried, later = False, False
     if first and any(r["stored"] for r in done.values()):
         stocks: dict[str, dict] = {}
         for n in parts:
             stocks.update((bundles.load(f"part-{n:02d}", fresh=True) or {}).get("stocks", {}))
-        nifty = {signals.ist_day(c).isoformat(): c.close for c in candles.load(NIFTY, "1d")}
+        nifty = {signals.ist_day(c).isoformat(): c.close for c in LongHistory(candles, today, long_history).load(NIFTY)}
         market = strong.enrich(stocks, nifty)
         bundles.save("ready", {"stocks": stocks, "market": market, "indices": {k: [m["isin"] for m in v] for k, v in indices.items()}, "as_of": today.isoformat(),
                                "stocks_ready": ready, "stocks_total": len(members),
@@ -210,6 +259,7 @@ def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | 
         calls = {r.key: sum(len({s[5] for s in e["rules"][r.key]["signals"].values()}) for e in stocks.values()) for r in CALLED}
         if complete:
             tried = _lab(stocks, indices, nifty, bundles, invoke, deadline, notes)
-    return {"as_of": today.isoformat(), "partial": not complete, "stocks_ready": ready, "stocks_total": len(members),
+            later = tried is None
+    return {"as_of": today.isoformat(), "partial": not complete or later, "stocks_ready": ready, "stocks_total": len(members),
             "no_candles": len(members) - sum(r["stored"] for r in done.values()), "setups_with_a_call": calls.get("now", 0),
-            "calls_by_rules": calls, "combinations_updated": tried, "seconds": round(time.monotonic() - started), "parallel": parallel, "notes": notes, "results": _headline(bundles)}
+            "calls_by_rules": calls, "combinations_updated": bool(tried), "seconds": round(time.monotonic() - started), "parallel": parallel, "notes": notes, "results": _headline(bundles)}

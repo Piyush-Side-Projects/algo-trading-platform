@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from app.backtest import rallies
 from app.backtest.report import Count, RuleRow, period, rule_row
-from app.backtest.rules import BUYS, COMBOS
+from app.backtest.rules import BUYS, BY_KEY, COMBOS
 from app.backtest.setups import FALLEN, dips
 from app.backtest.strong import KNOWN, SIGNS, ahead
 from app.risk.rules import RiskParams
@@ -92,8 +92,16 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
     out.combos = sorted(enough or rows, key=lambda r: -weaker(r))[:ROWS]
     of = {b: [r for r in rows if r.key.startswith(f"{b}.")] for b in BUYS}
     out.ideas = sorted((max(x, key=lambda r: (r.trades >= MIN_TRADES, r.trades > 0, weaker(r))) for x in of.values() if x), key=lambda r: -weaker(r))
+    _full_risk(out, stocks, days, p, bundle["market"])
     out.picked = max((r for r in rows if r.first_half_trades * 2 >= MIN_TRADES), key=lambda r: r.first_half_pct, default=None)
     return out
+
+
+def _full_risk(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: dict[str, int]) -> None:
+    p = p.model_copy(update={"halve_after_losses": 0})
+    for r in out.ideas:
+        same = rule_row(BY_KEY[r.key], stocks, days, AMOUNT, p, [], market)
+        r.full_risk_pct = same.return_pct if same else None
 
 
 def _dips(out: Lab, stocks: list[dict], days: list[str]) -> None:

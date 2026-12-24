@@ -465,9 +465,9 @@ def market_of(n: int = 40, bars: int = 300) -> tuple[dict, dict[str, float]]:
 
 
 def test_strong_signs_and_buys_never_use_later_prices():
-    full, nifty = market_of()
-    cut, _ = market_of()
-    keep = 240
+    full, nifty = market_of(bars=330)
+    cut, _ = market_of(bars=330)
+    keep = 305
     for e in cut.values():
         for x in ("days", "o", "h", "l", "c", "v", "done"):
             e[x] = e[x][:keep]
@@ -477,12 +477,13 @@ def test_strong_signs_and_buys_never_use_later_prices():
     assert cut_market == {d: v for d, v in all_market.items() if d <= last}
     bought = 0
     for k, e in cut.items():
-        assert e["signs"] == full[k]["signs"][:keep]
+        assert e["signs"] == full[k]["signs"][:keep] and e["rank"] == {d: n for d, n in full[k]["rank"].items() if d <= last}
         for name, buys in e["strong"].items():
             assert buys == {d: s for d, s in full[k]["strong"][name].items() if d <= last}
             bought += len(buys)
             for d, (action, price, stop, t1, final, *_) in buys.items():
                 assert action == "buy" and stop < price < (t1 or final) <= final and price == e["c"][e["days"].index(d)]
+    assert any(e["strong"]["mom"] for e in cut.values())
     assert bought and all(set(e["strong"]["lead"]) <= set(e["strong"]["wide"]) for e in cut.values())
     thin = full["I0"]
     thin["thin"] = thin["days"]
@@ -516,7 +517,7 @@ def test_combinations_and_signs():
     market = strong.enrich(stocks, nifty)
     b = {"stocks": stocks, "indices": {"nifty50": list(stocks)}, "nifty": nifty, "market": market}
     x = lab.build(b, 6, "nifty50")
-    assert x.tried == len(COMBOS) == (len(BUYS) * len(EXITS) + len(GOALS)) * len(MARKETS) and x.today.key == "now.today.all"
+    assert x.tried == len(COMBOS) == ((len(BUYS) - 1) * len(EXITS) + len(GOALS) + 1) * len(MARKETS) and x.today.key == "now.today.all"
     assert len(x.signs) == len(strong.SIGNS) and x.rallies and sum(c.count for c in x.started) >= x.rallies
     weaker = [min(r.first_half_pct, r.second_half_pct) for r in x.combos]
     assert weaker == sorted(weaker, reverse=True) and all(r.rallies_traded <= x.rallies * 2 for r in x.combos)
@@ -608,3 +609,57 @@ def test_a_fallen_stock_is_not_sold_for_being_under_its_average():
     assert t.reason == "average" and t.closed > days[88]
     g = simulate([e], days[50:], 100_000, FLAT, exit="goal").trades[0]
     assert g.final == 160.0
+
+
+def test_momentum_ranking_buys_the_steadiest_risers_and_holds_them_until_they_drop():
+    days, stocks, rnd = [d.isoformat() for d in weekdays(330)], {}, random.Random(3)
+    for k in range(30):  # the higher k, the faster the rise; the swings are alike
+        p, e = 100.0, signals.blank(f"S{k:02d}")
+        for i, _ in enumerate(days):
+            p *= 1 + 0.0002 * k * (-1 if k == 29 and i > 290 else 1) + rnd.gauss(0, 0.004)
+            for x, y in zip("ohlcv", (p, p * 1.002, p * 0.998, p, 1000.0)):
+                e[x].append(y)
+        e.update(first=days[0], days=days, done=days)
+        stocks[f"I{k}"] = e
+    strong.enrich(stocks, {d: 1000.0 + i for i, d in enumerate(days)})
+    first = min(d for e in stocks.values() for d in e["strong"]["mom"])
+    bought = {e["symbol"] for e in stocks.values() if first in e["strong"]["mom"]}
+    assert len(bought) == strong.MOM_BUY and "S28" in bought and "S02" not in bought and days.index(first) >= strong.YEAR
+    rule = BY_KEY["mom.rank.all"]
+    views = report.views_of(list(stocks.values()), rule, days[0], {})
+    r = simulate(views, days[days.index(first) - 1:], 100_000, exit=rule.exit, slots=rule.slots)
+    start = [t for t in r.trades if t.opened == days[days.index(first) + 1]]
+    assert len(start) == 10 and all(8_500 < t.shares * t.entry <= 10_100 for t in start)  # equal parts, on one day
+    assert {t.reason for t in r.trades} <= {None, "rank"}
+    for t in r.trades:
+        if t.reason == "rank":
+            assert not 0 < next(e for e in stocks.values() if e["symbol"] == t.symbol)["rank"][days[days.index(t.closed) - 1]] <= strong.MOM_KEEP
+
+
+def test_long_history_is_fetched_once_and_again_after_a_split():
+    cs, asked, today = MemoryCandleStore(), [], date(2026, 12, 23)
+    full = walk(1, 700)
+    past = lambda f=1.0: [c.model_copy(update={k: getattr(c, k) * f for k in ("open", "high", "low", "close")}) for c in full]
+    factor = [1.0]
+
+    def fetch(key, start, end):
+        asked.append((key, start, end))
+        return [c for c in past(factor[0]) if start <= signals.ist_day(c) <= end]
+
+    cs.save("I", "1d", full[-300:-1])
+    h = job.LongHistory(cs, today, fetch)
+    first = h.load("I")
+    assert len(first) > 600 and asked[0][1] == today - timedelta(days=signals.HISTORY_YEARS * 366) and h.load("I") == first and len(asked) == 1
+    cs.save("I", "1d", [full[-1]])  # the next evening's candle comes from the live data
+    assert h.load("I")[-1] == full[-1] and len(asked) == 1
+    factor[0] = 0.5
+    cs.save("I", "1d", past(0.5)[-300:], replace=True)
+    assert h.load("I")[0].close == pytest.approx(first[0].close / 2) and len(asked) == 2
+    assert len(cs.load("I", "1d")) == 300  # the live candles are left alone
+
+    def down(*a):
+        raise RuntimeError("no answer")
+
+    cs.save("J", "1d", full[-300:])
+    broken = job.LongHistory(cs, today, down)
+    assert broken.load("J") == cs.load("J", "1d") and broken.failed

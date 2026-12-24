@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from app.analysis.liquidity import LiquidityParams
 from app.analysis.ote import OteParams, RuleTweaks
 from app.analysis.seven_stage import StageParams
+from app.backtest.strong import MOM_BUY
 from app.calls.sizing import MIN_RR
 from app.core.models import Candle
 
@@ -40,6 +41,7 @@ class RuleSet:
     # The calls of another rule set, or one of the other entries (strong.py, setups.py), are used.
     calls_from: str | None = None
     exit: str = "today"  # how trades are sold: see EXITS
+    slots: int | None = None  # this many equal parts of the account, instead of a size from the risk per trade
     market: str = "all"  # evenings on which buys are allowed: see MARKETS
 
     @property
@@ -70,6 +72,7 @@ BUYS = {
     "turn": ("Early turn", "A stock that did better than half of the others this month closes back above its 20-day average on more volume than usual."),
     "any": ("Any strong stock buy", "Strong stock breakout, small dip or early turn."),
     "wide": ("Any new high", "Any stock that closes above its last 20 days' high, strong or not."),
+    "mom": ("Momentum ranking", "On the first session of each month, the 10 stocks with the best 6 and 12 month rise for how much they swing, a tenth of the money each."),
     "dip3": ("Fallen stock, 3rd dip", "A stock 20% or more below its last high turns up 5% from its 3rd lower low."),
     "dip4": ("Fallen stock, 4th dip", "A stock 20% or more below its last high turns up 5% from its 4th lower low."),
     "dip5": ("Fallen stock, 5th dip", "A stock 20% or more below its last high turns up 5% from its 5th lower low."),
@@ -80,6 +83,7 @@ BUYS = {
 # what the "goal" way to sell waits for
 GOALS = {**dict.fromkeys(("dip3", "dip4", "dip5"), ("back to the last high", "Sold only at the stop-loss or back at its last high.")),
          **dict.fromkeys(("va_low", "poc"), ("top of the value area", "Sold only at the stop-loss or at the top of that range."))}
+RANKED = ("out of the top 20", "Sold when a later ranking puts it below 20th place.")
 EXITS = {
     "today": ("today's selling", "Half is sold at target 1, the rest by the trailed stop or when the trend turns."),
     "three": ("3x target", "Sold only at the stop-loss or at 3x the risk."),
@@ -95,11 +99,12 @@ MARKETS = {
 
 
 def _combo(b: str, x: str, m: str) -> RuleSet:
-    how, sells = GOALS[b] if x == "goal" else EXITS[x]
-    return RuleSet(f"{b}.{x}.{m}", f"{BUYS[b][0]}, {how}, {MARKETS[m][0]}", f"{BUYS[b][1]} {sells} {MARKETS[m][1]}", calls_from=b, exit=x, market=m)
+    how, sells = GOALS[b] if x == "goal" else RANKED if x == "rank" else EXITS[x]
+    return RuleSet(f"{b}.{x}.{m}", f"{BUYS[b][0]}, {how}, {MARKETS[m][0]}", f"{BUYS[b][1]} {sells} {MARKETS[m][1]}", calls_from=b, exit=x, market=m,
+                   slots=MOM_BUY if x == "rank" else None)
 
 
-COMBOS = [_combo(b, x, m) for b in BUYS for x in [*EXITS, *(["goal"] if b in GOALS else [])] for m in MARKETS]
+COMBOS = [_combo(b, x, m) for b in BUYS for x in (["rank"] if b == "mom" else [*EXITS, *(["goal"] if b in GOALS else [])]) for m in MARKETS]
 BY_KEY.update({r.key: r for r in COMBOS})
 
 
