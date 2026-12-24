@@ -86,7 +86,7 @@ function Overview({ m, b, period, onPeriod }: { m: MarketOverview; b: NonNullabl
         <Cell wide><Panel title="Indexes">
           {moves.length ? <Chart days={days} series={moves} format={(v) => pct(v)} axis={(v) => pct(v, 0)} zero label={`Change of the main indexes over ${name}`} h={268} /> : <Empty h={300}>Index prices are missing. They are asked for again this evening.</Empty>}
         </Panel></Cell>
-        <Cell narrow><Panel title={`Sectors, ${name}`}><Sectors rows={sectors} period={period} /></Panel></Cell>
+        <Cell narrow><Panel title="Sectors"><Sectors rows={sectors} period={period} /></Panel></Cell>
         <Cell><Panel title="Stocks above their average">
           <Chart days={days} series={above} format={share} axis={share} guide={50} range={[0, 100]} label="Share of stocks above their 50-day and 200-day average" />
         </Panel></Cell>
