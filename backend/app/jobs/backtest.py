@@ -202,7 +202,8 @@ def _headline(bundles: BundleStore) -> dict:
                 "picked": x["picked"] and [x["picked"][k] for k in ("key", "first_half_pct", "second_half_pct")],
                 "key trades win needs half1 half2 drawdown fullrisk": [" ".join(str(r[k]) for k in (
                     "key", "trades", "win_rate_pct", "needed_win_pct", "first_half_pct", "second_half_pct", "max_drawdown_pct", "full_risk_pct")) for r in x["ideas"]],
-                "dip cases turned half1 half2": [" ".join(str(r[k]) for k in ("dip", "cases", "turned_pct", "first_half_pct", "second_half_pct")) for r in x["dips"]]}
+                "dip cases turned half1 half2": [" ".join(str(r[k]) for k in ("dip", "cases", "turned_pct", "first_half_pct", "second_half_pct")) for r in x["dips"]],
+                "luck": [f"{r['key']} {r['return_pct']} order {list(r['order'].values())} missed {list(r['missed'].values())}" for r in x["luck"]]}
     return out
 
 

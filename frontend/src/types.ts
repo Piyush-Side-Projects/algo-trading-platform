@@ -392,9 +392,11 @@ export interface TestRuleRow {
 export interface TestSign { label: string; rallies_pct: number; all_pct: number; up_pct: number | null; first_half_pct: number | null; second_half_pct: number | null }
 export interface TestTradeSign { label: string; winners_pct: number; losers_pct: number }
 export interface TestDip { dip: number; cases: number; fallen_pct: number; turned_pct: number | null; first_half_pct: number | null; second_half_pct: number | null; share_pct: number | null }
+export interface TestSpread { low: number; middle: number; high: number; won_pct: number }
+export interface TestLuck { key: string; label: string; return_pct: number; order: TestSpread; missed: TestSpread }
 export interface TestLab {
   amount: number; rallies: number; up_pct: number | null; signs: TestSign[]; groups: TestSign[]; started: { label: string; count: number }[];
-  tried: number; passed: number; combos: TestRuleRow[]; ideas: TestRuleRow[]; dips: TestDip[]; average_dips: number | null; today: TestRuleRow | null; widest: TestRuleRow | null; picked: TestRuleRow | null;
+  tried: number; passed: number; combos: TestRuleRow[]; ideas: TestRuleRow[]; dips: TestDip[]; average_dips: number | null; today: TestRuleRow | null; widest: TestRuleRow | null; picked: TestRuleRow | null; luck: TestLuck[];
 }
 export interface TestRally { symbol: string; low_day: string; high_day: string; rise_pct: number; running: boolean; bought: string | null; late_pct: number | null; why: string }
 export interface TestRallies { rise_pct: number; fall_pct: number; total: number; bought: number; late_pct: number | null; missed: { label: string; count: number }[]; rows: TestRally[] }

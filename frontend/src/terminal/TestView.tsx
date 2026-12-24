@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { SutraLoader } from "../brand/SutraMark";
 import { useTheme } from "../theme";
-import type { ExitReason, TestDip, TestLab, TestRally, TestRallies, TestResult, TestRuleRow, TestSign, TestTrade, TestTradeSign } from "../types";
+import type { ExitReason, TestDip, TestLab, TestLuck, TestRally, TestRallies, TestResult, TestRuleRow, TestSign, TestTrade, TestTradeSign } from "../types";
 import { Empty, KV, Metric, Panel, ZeroChart } from "./ReportView";
 
 const TIMES: [number, string][] = [[3, "3 months"], [6, "6 months"], [12, "1 year"], [24, "2 years"]];
@@ -156,6 +156,7 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
         </Panel>
       </div>
       {r.lab && <div className="mb-4"><Panel title="Best combinations"><Combos x={r.lab} r={r} onRules={onRules} /></Panel></div>}
+      {r.lab && r.lab.luck.length > 0 && <div className="mb-4"><Panel title="How much of it was luck"><Luck x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.dips.length > 0 && <div className="mb-4"><Panel title="How many dips before a fallen stock turned"><Dips x={r.lab} halves={halvesOf(r)} /></Panel></div>}
       {r.lab && <Common x={r.lab} halves={halvesOf(r)} />}
       {r.rallies && <RallyPanels x={r.rallies} />}
@@ -376,6 +377,35 @@ function SignTable({ rows, header, any, halves }: { rows: TestSign[]; header: st
   return <DataTable className="min-w-[720px]" data={rows} columns={cols} rowKey={(x) => x.label} />;
 }
 
+// lab.py: there are far more calls than money, so the same setup is replayed with other picks from the same calls.
+function Luck({ x, picked, onRules }: { x: TestLab; picked: string; onRules: (rules: string) => void }) {
+  const range = (key: "order" | "missed", name: string) => [
+    lc.accessor((r) => r[key].low, { id: `${key}-range`, header: name, enableSorting: false, meta: { numeric: true }, cell: (c) => {
+      const s = c.row.original[key];
+      return <><span className={toneOf(s.low)}>{pc(s.low)}</span> to <span className={toneOf(s.high)}>{pc(s.high)}</span></>;
+    } }),
+    lc.accessor((r) => r[key].middle, { id: `${key}-middle`, header: "Middle", meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{pc(c.getValue())}</span> }),
+    lc.accessor((r) => r[key].won_pct, { id: `${key}-won`, header: "Made money", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+  ];
+  const cols = [
+    lc.accessor("label", { header: "Setup", enableSorting: false, meta: { wrap: true, width: 250 }, cell: (c) => (
+      <button type="button" aria-pressed={c.row.original.key === picked} className={cn("py-1 text-left font-medium", c.row.original.key === picked ? "text-fg" : "text-cta")}>{c.getValue()}</button>
+    ) }),
+    lc.accessor("return_pct", { header: "As tested", meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{pc(c.getValue())}</span> }),
+    ...range("order", "Random picks"), ...range("missed", "1 in 5 calls missed"),
+  ];
+  return (
+    <>
+      <DataTable className="min-w-[980px]" data={x.luck} columns={cols} rowKey={(r) => r.key} selectedKey={picked} onRowClick={(r) => onRules(r.key)} />
+      <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
+        A setup gives far more calls than your money can buy. As tested, the stock that rose most over 3 months is bought first (for today's rules, fallen stocks and volume profile: the best reward for its risk).
+        Random picks: the same calls bought in a random order, 50 times. 1 in 5 calls missed: the usual order, with some calls left out at random, 50 times.
+        The range leaves out the best and the worst tenth. Trust a setup when both ranges stay above zero.
+      </p>
+    </>
+  );
+}
+
 // lab.py: what waiting for one more dip costs, and what buying too early costs.
 function Dips({ x, halves }: { x: TestLab; halves: Halves }) {
   const cols = [
@@ -504,6 +534,7 @@ const REASON: Record<ExitReason, string> = {
 const rc = columnHelper<TestRuleRow>();
 const sc = columnHelper<TestSign>();
 const dc = columnHelper<TestDip>();
+const lc = columnHelper<TestLuck>();
 const tc = columnHelper<TestTradeSign>();
 const yc = columnHelper<TestRally>();
 const rallyColumns = [
