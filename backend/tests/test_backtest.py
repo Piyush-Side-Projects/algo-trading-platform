@@ -380,6 +380,29 @@ def test_levers_by_the_state_of_the_market():
     assert sum(k.evenings for k in halves) == len(days)
 
 
+def test_gauges_never_use_later_prices():
+    stocks, nifty = market_of()
+    r, value = random.Random(4), 20_000.0
+    for i, d in enumerate(sorted(nifty)):  # calm and jumpy spells of 40 sessions
+        value *= 1 + r.gauss(0.001, 0.004 if i // 40 % 2 else 0.012)
+        nifty[d] = value
+    b = {"stocks": stocks, "indices": {"nifty500": list(stocks)}, "nifty": nifty, "market": strong.enrich(stocks, nifty)}
+    rows, days, _ = report.period(b, 6, "nifty500")
+    full = regimes.gauges(rows, days, b["market"], nifty)
+    assert set(full["quiet"].values()) == {True, False} and len(full["working"]) > 60
+    cut = days[len(days) // 2]
+    early = {k: {**s, **{x: s[x][:sum(d <= cut for d in s["days"])] for x in ("days", "o", "h", "l", "c")}} for k, s in stocks.items()}
+    past = regimes.gauges(report.period({**b, "stocks": early}, 6, "nifty500")[0], days, b["market"], {d: x for d, x in nifty.items() if d <= cut})
+    for g in regimes.GAUGES:
+        assert past[g] and all(past[g][d] == full[g][d] for d in past[g] if d <= cut)
+
+    got = {r.key: r for r in regimes.gauged(rows, days, lab.AMOUNT, RiskParams(), b["market"], nifty, 0)}
+    live = run_test(b, 6, "nifty500", lab.AMOUNT, rules=regimes.GAUGED[0])
+    assert (got[live.rules].return_pct, got[live.rules].trades) == (round(live.return_pct, 1), live.trades) and len(got) == 2 * (1 + 2 * len(regimes.PLANS))
+    seen = regimes.gauge_rows(rows, days, b["market"], nifty)
+    assert sum(r.calls for r in seen if r.gauge == "stock") == sum(k.calls for k in regimes.followed(rows, days, b["market"], nifty)) > 0
+
+
 def test_a_price_jump_while_owned_is_listed():
     e, days = stock([(100, 101, 99, 100)] * 70 + [(130, 131, 129, 130)] * 30, {60: ["buy", 100.0, 90.0, 120.0, 900.0, "s", 0.5]}, {}, "A")
     e["rules"], e["strong"], e["signs"] = {}, {"lead": e["signals"]}, [0] * 100
