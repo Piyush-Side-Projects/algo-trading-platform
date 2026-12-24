@@ -1,15 +1,15 @@
-// Left rail, Multibagger: the companies followed for the long run, the ones that need something first. Below them the box to
-// add one, and when the news and the companies were last looked through.
+// Left rail, Multibagger: the companies followed for the long run, the ones that need something first. What the search found
+// and what was dropped stay behind one line. Below them the box to add one, and when the news and the companies were last looked through.
 import { useMemo, useState, type FormEvent } from "react";
 import DataTable, { columnHelper } from "@/components/DataTable";
 import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { SutraLoader } from "../brand/SutraMark";
 import { useDesk } from "./desk";
-import { NEED, ORDER, needOf, type Need } from "./multibagger";
+import { NEED, ORDER, needOf, onList, type Need } from "./multibagger";
 import { dayOf } from "./call";
 
-interface Row { symbol: string; need: Need; ltp: number | null; changePct: number | null }
+interface Row { symbol: string; need: Need; on: boolean; ltp: number | null; changePct: number | null }
 const col = columnHelper<Row>();
 const columns = [
   col.accessor("symbol", { header: "Symbol", meta: { truncate: true }, cell: (c) => <span className="block truncate font-medium text-fg" title={c.getValue()}>{c.getValue()}</span> }),
@@ -34,15 +34,15 @@ const clock = (iso: string) => {
 
 export default function MultibaggerList({ onPick }: { onPick?: () => void }) {
   const { multibagger: m, multibaggerFailed, setMultibagger, refreshAccount, calls, live, symbol, setSymbol, offline } = useDesk();
-  const [dropped, setDropped] = useState(false);
+  const [others, setOthers] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const rows = useMemo<Row[]>(() => (m?.rows ?? []).map((g) => {
     const held = calls.some((c) => c.symbol === g.symbol), q = live[g.symbol];
-    return { symbol: g.symbol, need: needOf(g, held), ltp: q?.ltp ?? g.price?.close ?? null, changePct: q?.change_pct ?? g.price?.change ?? null };
+    return { symbol: g.symbol, need: needOf(g, held), on: onList(g, held), ltp: q?.ltp ?? g.price?.close ?? null, changePct: q?.change_pct ?? g.price?.change ?? null };
   }).sort((a, b) => a.symbol.localeCompare(b.symbol)), [m, calls, live]);
-  const out = rows.filter((r) => r.need === "dropped").length;
+  const out = rows.filter((r) => !r.on).length, fresh = rows.filter((r) => r.need === "found").length;
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
@@ -66,11 +66,11 @@ export default function MultibaggerList({ onPick }: { onPick?: () => void }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-auto">
-        <DataTable className="table-fixed" dense scroll={false} data={dropped ? rows : rows.filter((r) => r.need !== "dropped")} columns={columns} rowKey={(r) => r.symbol}
+        <DataTable className="table-fixed" dense scroll={false} data={others ? rows : rows.filter((r) => r.on)} columns={columns} rowKey={(r) => r.symbol}
           selectedKey={symbol} initialSort={[{ id: "need", desc: false }]} onRowClick={(r) => { setSymbol(r.symbol); onPick?.(); }} empty="No companies followed yet." />
         {out > 0 && (
-          <button type="button" onClick={() => setDropped((d) => !d)} aria-expanded={dropped}
-            className="h-8 w-full px-3 text-left text-[12px] text-fg-2 transition-colors hover:bg-elevated hover:text-fg">{dropped ? "Hide" : "Show"} {out} dropped</button>
+          <button type="button" onClick={() => setOthers((d) => !d)} aria-expanded={others}
+            className="h-8 w-full px-3 text-left text-[12px] text-fg-2 transition-colors hover:bg-elevated hover:text-fg">{others ? "Hide" : "Show"} {out} not followed{fresh > 0 && `, ${fresh} new`}</button>
         )}
       </div>
       <div className="shrink-0 border-t border-hairline p-3">

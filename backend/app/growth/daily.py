@@ -62,7 +62,7 @@ def run(store: Store, history: Callable[[str], list[Candle]], held: list[str]) -
         if sym not in rows:
             continue
         book.save(store, book.PRICE, sym, p)
-        if p["ready"] and fresh and rows[sym]["stage"] == "watching" and sym not in held and not book.to_review(news.get(sym, [])):
+        if p["ready"] and fresh and book.checked(rows[sym]) and sym not in held and not book.to_review(news.get(sym, [])):
             out["ready"].append(sym)
             _buy(store, sym, p, hold.full_pct((figures.get(sym) or {}).get("market_cap")))
     return out

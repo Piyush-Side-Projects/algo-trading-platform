@@ -21,7 +21,7 @@ def _row(r: dict, figures: dict, prices: dict, filings: dict) -> dict[str, Any]:
     mine = filings.get(sym, [])
     review = book.to_review(mine)
     shown = review + [n for n in mine if n not in review]
-    return {**{k: r.get(k) for k in ("symbol", "name", "stage", "note", "by")}, "hand": r.get("hand") or [], "figures": f or None, "price": prices.get(sym),
+    return {**{k: r.get(k) for k in ("symbol", "name", "stage", "note", "by")}, "hand": r.get("hand") or [], "checked": book.checked(r), "figures": f or None, "price": prices.get(sym),
             "news": sorted(shown[:max(NEWS_SHOWN, len(review))], key=lambda n: n["at"], reverse=True), "review": len(review), "full_pct": hold.full_pct(f.get("market_cap"))}
 
 
@@ -53,10 +53,10 @@ class Add(BaseModel):
 def add(a: Add, store: Store = Depends(get_store)) -> dict[str, Any]:
     sym = a.symbol.strip().upper()
     row = book.get(store, sym)
-    if row and row["stage"] != "dropped":
+    if row and row["stage"] == "watching":
         raise HTTPException(409, f"{sym} is on the list already.")
     if row:
-        book.change(store, sym, stage="found", dropped_by=None)
+        book.change(store, sym, stage="watching", dropped_by=None)
         return multibagger(store)
     try:
         c = news.companies().get(sym)
@@ -67,7 +67,7 @@ def add(a: Add, store: Store = Depends(get_store)) -> dict[str, Any]:
     if c["series"] != "EQ":
         raise HTTPException(422, f"{sym} trades in series {c['series']}, under trade restrictions. The app follows normal (EQ) stocks only.")
     store.save_instrument(c["isin"], symbol=sym, name=c["name"])
-    book.add(store, sym, by="you", name=c["name"])
+    book.add(store, sym, by="you", stage="watching", name=c["name"])
     return multibagger(store)
 
 
@@ -83,8 +83,6 @@ def change(symbol: str, c: Change, store: Store = Depends(get_store)) -> dict[st
         raise HTTPException(404, f"{symbol} is not on the list.")
     hand = sorted(KEYS & set(c.hand)) if c.hand is not None else row.get("hand") or []
     stage = c.stage or row["stage"]
-    if stage == "watching" and set(hand) != KEYS:
-        raise HTTPException(422, "Tick all five checks first.")
     book.change(store, symbol, stage=stage, hand=hand, dropped_by="you" if stage == "dropped" else None)
     return multibagger(store)
 

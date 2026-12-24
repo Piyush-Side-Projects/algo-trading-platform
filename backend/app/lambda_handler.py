@@ -83,7 +83,7 @@ def growth(event, context):
     from datetime import datetime, timezone
 
     from app.cloud.store import get_store
-    from app.growth import news
+    from app.growth import book, news
     from app.growth.screen import Screen, Stop
 
     now, store = datetime.now(timezone.utc), get_store()
@@ -101,6 +101,9 @@ def growth(event, context):
         result["screen"] = screen.run()
     except Stop as e:
         result["screen"] = {"note": str(e)}
+    figures = book.by_symbol(store, book.FIGURES)
+    result["list"] = [{"symbol": r["symbol"], "stage": r["stage"], **{k: (figures.get(r["symbol"]) or {}).get(k) for k in ("passed", "year", "quarter", "quarters_given", "sales_growth", "quarter_sales", "quarter_profit")}}
+                      for r in book.listed(store) if r["stage"] != "dropped"]
     result["partial"] = bool((result["screen"].get("left") or 0) and not str(result["screen"].get("note")).startswith("Upstox"))
     result["delivered_after"] = _deliver(store)
     logging.info("multibagger: %s", result)
