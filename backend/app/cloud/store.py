@@ -179,6 +179,13 @@ class Store(ABC):
         return strip_keys(item) if item else None
 
 
+def _without_empty(v: Any) -> Any:
+    """Empty (None) fields are not stored, at any depth: DynamoStore does the same, so read them with .get()."""
+    if isinstance(v, dict):
+        return {k: _without_empty(x) for k, x in v.items() if x is not None}
+    return [_without_empty(x) for x in v] if isinstance(v, list) else v
+
+
 class MemoryStore(Store):
     """Dict-backed store for tests and local development (data is lost on restart)."""
 
@@ -189,7 +196,7 @@ class MemoryStore(Store):
         k = (item["pk"], item["sk"])
         if only_if_new and k in self.items:
             return False
-        self.items[k] = {k2: v for k2, v in item.items() if v is not None}
+        self.items[k] = _without_empty(item)
         return True
 
     def get(self, pk: str, sk: str) -> dict[str, Any] | None:
