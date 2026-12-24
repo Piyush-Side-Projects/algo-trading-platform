@@ -433,6 +433,10 @@ def test_filters_against_losing_trades():
     # another order buys the same calls, so the first row is the live setup itself
     assert [o.label for o in r.orders] == ["Live order", *avoid.FIRST] and (r.orders[0].return_pct, r.orders[0].trades) == (r.live.return_pct, r.live.trades)
     assert all(0 <= x <= 100 for o in r.orders for x in o.beats_pct)
+    # a new listing has no weekly RSI yet: its call comes last
+    views = report.views_of(rows, BY_KEY[settings.live_rule], days[0], b["market"])
+    none = {(v["symbol"], d): dict.fromkeys(avoid.LABELS) for v in views for d in v["signals"]}
+    assert len(avoid.orders(views, days, lab.AMOUNT, RiskParams(), BY_KEY[settings.live_rule], none, 1)) == 5
     assert avoid._worst_third([(float(i), 1.0 if i < 40 else -1.0) for i in range(60)]) == (39.0, True)
     assert avoid._worst_third([(float(i), -1.0 if i < 20 else 1.0) for i in range(60)]) == (20.0, False)
 

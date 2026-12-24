@@ -28,9 +28,9 @@ ALONE = 1_000_000  # each call bought by itself with this much, so that whole sh
 DRAWS = 300
 TRIES = 20
 ORDERS = 100  # random orders of the evening's calls that each order is measured against
-FIRST = {  # which of an evening's calls gets the money first when there isn't enough for all: the ones with the highest of these
-    "Closest to the 1-year high first": lambda x: -x["year_high"], "Farthest from the 1-year high first": lambda x: x["year_high"],
-    "Highest MACD first": lambda x: x["macd"], "Highest weekly RSI first": lambda x: x["rsi_week"],
+FIRST = {  # which of an evening's calls gets the money first when there isn't enough for all: the ones with the most of this, or with -1 the least
+    "Closest to the 1-year high first": ("year_high", -1), "Farthest from the 1-year high first": ("year_high", 1),
+    "Highest MACD first": ("macd", 1), "Highest weekly RSI first": ("rsi_week", 1),
 }
 LABELS = {
     "rsi14": "RSI, 14 days", "rsi_week": "RSI, 14 weeks", "stoch": "Stochastic %K, 14 days", "boll": "Place in the Bollinger Bands (0 lower, 1 upper)",
@@ -278,18 +278,16 @@ def orders(views: list[dict], days: list[str], amount: float, p: RiskParams, rul
             fall = min(fall, x / peak - 1)
         return half / amount - 1, curve[-1] / half - 1, curve[-1] / amount - 1, fall, len(r.trades)
 
-    def by(value):
+    def by(key: str, sign: int):
         def first(symbol: str, d: str) -> float:
-            try:
-                return value(read[symbol, d])
-            except (KeyError, TypeError):  # not known for this call: bought last
-                return float("-inf")
+            row = read.get((symbol, d))
+            return float("-inf") if row is None or row[key] is None else sign * row[key]  # not known for this call: bought last
         return first
 
     rnd = random.Random(5)
     chance = [run(lambda *_: rnd.random()) for _ in range(draws)]
     out = []
-    for label, first in {"Live order": None, **{k: by(f) for k, f in FIRST.items()}}.items():
+    for label, first in {"Live order": None, **{k: by(*f) for k, f in FIRST.items()}}.items():
         got = run(first)
         out.append(Order(label=label, first_half_pct=round(got[0] * 100, 1), second_half_pct=round(got[1] * 100, 1), return_pct=round(got[2] * 100, 1), max_drawdown_pct=round(got[3] * 100, 1), trades=got[4],
                          beats_pct=[round(100 * sum(got[i] > c[i] for c in chance) / len(chance)) if chance else 0 for i in range(3)]))
