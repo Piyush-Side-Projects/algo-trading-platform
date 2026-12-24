@@ -65,7 +65,7 @@ backend/app/
   execution/           order book maths and thin-period / spread checks used by the gate
   broker/              read-only BrokerAccount interface + Kite adapter
   calls/               trade desk (Kite sync, check-ins) and management calls
-  backtest/            strategy test: past calls per stock (signals) for each rule set (rules), strong stock buys and signs (strong), missed rallies, combinations (lab), the replay with money (simulate), Zerodha charges, report
+  backtest/            strategy test: past calls per stock (signals) for each rule set (rules), strong stock buys and signs (strong), fallen stock and volume profile buys (setups), missed rallies, combinations (lab), the replay with money (simulate), Zerodha charges, report
   api/                 FastAPI routes: market data and analysis (routes.py), desk (desk_routes.py)
 ```
 

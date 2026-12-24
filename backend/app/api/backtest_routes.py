@@ -4,6 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api import deps
+from app.backtest.lab import Lab
 from app.backtest.rules import BY_KEY
 from app.backtest.report import TestResult, run_test
 from app.backtest.store import BundleStore, get_bundle_store
@@ -30,7 +31,9 @@ def backtest(months: int = 12, universe: Literal["nifty50", "nifty250", "nifty50
                           message="The past year is still being read for each stock. The test opens when that is done.")
     try:
         out = run_test(b, months, universe, amount, g.params, rules)
-        out.lab = (bundles.load("lab") or {}).get("results", {}).get(f"{universe}:{months}")
+        lab = (bundles.load("lab") or {}).get("results", {}).get(f"{universe}:{months}")
+        if lab and lab.keys() == Lab.model_fields.keys():  # not one saved by older code: the next run replaces it
+            out.lab = lab
         if part.get("stocks_ready", 0) < part.get("stocks_total", 0):
             out.updating = f"New results are loading: {part['stocks_ready']} of {part['stocks_total']} stocks ready."
         return out

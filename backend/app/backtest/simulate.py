@@ -18,7 +18,10 @@ In the session (Daily candles, so when one candle touches both the stop and a ta
 Other ways to sell (rules.EXITS) replace the second evening step and both targets.
 
 Account rules as in the app: new trades a day, weekly loss limit in R, half risk after losses in a row.
-Not modelled: slippage, income tax, dividends, and rules that need your input (feelings, notes, cooling-off minutes).
+`slippage_pct` makes every buy at the open and every sale at a stop or at the open that much worse; limit buys and targets
+get their price. A buy that free cash cuts to less than half its size is skipped: charges would eat it.
+
+Not modelled: income tax, dividends, and rules that need your input (feelings, notes, cooling-off minutes).
 """
 from __future__ import annotations
 
@@ -62,6 +65,7 @@ class Trade:
     left: int = 0
     t1_hit: bool = False
     exit_next_open: bool = False
+    above: bool = False  # closed above the average it is sold under
     proceeds: float = 0.0
     charges: Charges = field(default_factory=Charges)
     last_sell_day: str = ""
@@ -100,7 +104,7 @@ def fit(cash: float, price: float) -> int:
 
 
 def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams | None = None,
-             min_rr: float = MIN_RR, exit: str = "today") -> Result:
+             min_rr: float = MIN_RR, exit: str = "today", slippage_pct: float = 0.0) -> Result:
     """`stocks`: entries from signals.py. `days`: the sessions to trade, oldest first; calls from the evening before the
     first one are used too, if stored. `min_rr`, `exit`: see rules.py."""
     p = p or RiskParams()
@@ -112,6 +116,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
         for d, sig in s["signals"].items():
             calls_on.setdefault(d, []).append((sym, sig))
 
+    worse = slippage_pct / 100
     cash = amount
     total = Charges()
     held: dict[str, Trade] = {}
@@ -149,7 +154,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
         o, h, lo, _ = bar
         if lo <= t.stop:
             why = "stop" if t.stop == t.stop0 else "breakeven" if t.stop <= t.entry and t.t1_hit else "trail"
-            sell(t, d, t.left, min(t.stop, o), why)
+            sell(t, d, t.left, min(t.stop, o) * (1 - worse), why)
             return
         if stop_only:
             return
@@ -166,8 +171,16 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
         """The evening of an open trade under one of the other ways to sell."""
         s, i = by[t.symbol], at[t.symbol][d]
         if exit in ("avg20", "avg50"):
-            closes = s["c"][max(0, i + 1 - int(exit[3:])):i + 1]
-            t.exit_next_open = s["c"][i] < sum(closes) / len(closes)
+            def is_under(j: int) -> bool:
+                closes = s["c"][max(0, j + 1 - int(exit[3:])):j + 1]
+                return s["c"][j] < sum(closes) / len(closes)
+
+            under = is_under(i)
+            if t.opened == d:
+                t.above = i > 0 and not is_under(i - 1)
+            # a fallen stock is bought under its average: that counts only once it has closed above
+            t.exit_next_open = under and t.above
+            t.above = t.above or not under
         elif exit == "atr3":
             a = max(0, i - 13)
             ranges = [max(s["h"][j], s["c"][j - 1]) - min(s["l"][j], s["c"][j - 1]) if j else s["h"][j] - s["l"][j] for j in range(a, i + 1)]
@@ -194,8 +207,9 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
                 continue
             note(key, "unfilled")
             risk_money = eq * risk_pct / 100 * factor
-            n = min(math.floor(risk_money / (price - stop)), math.floor(eq * p.max_position_pct / 100 / price), fit(free, price))
-            if n <= 0:
+            n = min(math.floor(risk_money / (price - stop)), math.floor(eq * p.max_position_pct / 100 / price))
+            full, n = n, min(n, fit(free, price))
+            if n <= 0 or n * 2 < full:
                 note(key, "no_money")
                 continue
             free -= n * price + buy_charges(n * price).total
@@ -214,7 +228,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             if b is None:
                 continue
             if t.exit_next_open:
-                sell(t, d, t.left, b[0], "choch" if exit == "today" else "average")
+                sell(t, d, t.left, b[0] * (1 - worse), "choch" if exit == "today" else "average")
             else:
                 session(t, d, b)
         opened = 0
@@ -228,6 +242,8 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             if not at_open and lo > od.price:
                 continue
             price = o if at_open else od.price
+            if od.action == "buy":
+                price = o * (1 + worse)
             if od.action == "buy" and (od.final - price) / (price - od.stop) < min_rr:
                 continue
             if (p.max_new_trades_day and opened >= p.max_new_trades_day) or week_r.get(week(d), 0.0) <= -p.weekly_limit_r:
@@ -235,8 +251,8 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
                 continue
             # a buy at the open is sized on the open; a limit order keeps the count it was placed with
             n = od.shares if od.action == "limit" else min(od.shares, math.floor(od.risk_money / (price - od.stop)))
-            n = min(n, fit(cash, price))
-            if n <= 0:
+            full, n = n, min(n, fit(cash, price))
+            if n <= 0 or n * 2 < full:
                 note(key, "no_money")
                 continue
             ch = buy_charges(n * price)
@@ -244,7 +260,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             total = total + ch
             t1, final = od.t1 if od.t1 and od.t1 > price else None, od.final
             if exit != "today":
-                t1, final = None, price + TARGET_R * (price - od.stop) if exit == "three" else math.inf
+                t1, final = None, {"three": price + TARGET_R * (price - od.stop), "goal": od.final}.get(exit, math.inf)
             t = Trade(od.symbol, d, price, od.stop, t1, final, n, (price - od.stop) * n,
                       stop=od.stop, left=n, charges=ch)
             held[od.symbol] = t
