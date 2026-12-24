@@ -1,6 +1,6 @@
 // What the Call overlay draws: the same call the right panel shows, as price levels, on every chart timeframe.
 // Held stock: its open trade. A buy for the next open: its price and stop-loss. Radar: the price the next close has to beat.
-import type { ChartCall, ChartCallLine } from "../components/StructureChart";
+import type { ChartCall, ChartCallLine } from "../components/PriceChart";
 import type { PositionCall } from "../types";
 import { price as px } from "./call";
 import type { ScanRow } from "./scanner";
