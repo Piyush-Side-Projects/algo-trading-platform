@@ -105,7 +105,8 @@ def poll(store: Store, desk, now: datetime | None = None) -> dict:
         plan = g.plans.get(ci.plan_id or "")
         body = "Open the app for the new-trade check-in (how you feel, and the plan)."
         if plan and ci.phase == "before":
-            body = f"Set the stop-loss (SL or GTT) at {_rs(plan.stop)} on Kite. " + body
+            sell = f" and a sell order at {_rs(plan.targets[-1].price)}" if plan.entry_model == "notice" else ""
+            body = f"Set the stop-loss (SL or GTT) at {_rs(plan.stop)}{sell} on Kite. " + body
         store.add_alert("fill", f"{side} {ci.quantity} {ci.symbol} at {_rs(ci.price)}", body, symbol=ci.symbol, dedupe=f"fill#{ci.id}")
     day = now.astimezone(IST).date().isoformat()
     for sym in res.adopted:
@@ -138,7 +139,7 @@ def management_alerts(store: Store, calls: list) -> int:
         else:  # exit
             title, key = f"{c.symbol}: {c.headline}", f"exit#{c.plan_id}#{c.exit_reason}"
             body = f"{c.detail} Sell on Kite and cancel the open SL or GTT order."
-            if c.exit_reason == "average":  # the headline says "at the next open" only on the evening it is met
+            if c.exit_reason in ("average", "trail", "time_stop", "results"):  # the headline says "at the next open" only on the evening it is met
                 body = f"{c.detail} Sell at the market open on Kite, then cancel the open SL or GTT order."
         if store.add_alert(f"manage_{c.action}", title, body, symbol=c.symbol, dedupe=key):
             mgmt += 1

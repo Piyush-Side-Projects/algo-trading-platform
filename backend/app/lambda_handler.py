@@ -6,10 +6,10 @@ evening  the 6:30 PM IST scan; invoke by hand with {"refresh_universe": true} to
 morning  8:30 AM IST: the Kite login link alert
 market   every 5 minutes, 9:15-15:35 IST: new fills booked (saved in DynamoDB) with a check-in alert, holdings
          from before the app adopted, and alerts when a management call asks to change the stop-loss, book or exit
-growth   every 30 minutes, 8:25 AM to 11:55 PM IST, every day: exchange filings of the Multibagger list and held stocks, their
-         figures after new results, and the search for new companies every Saturday (app/growth)
+growth   every 30 minutes, 8:25 AM to 11:55 PM IST, every day: exchange filings of the Radar, the Multibagger list and held stocks,
+         and the results behind their company checks (app/growth, app/picks/company.py)
 filings  every 5 minutes, 8 AM to midnight IST, every day: keeps the links of the results and shareholding files on NSE, and reads
-         those of the Multibagger stocks (app/growth/filings.py)
+         those of the stocks on the lists (app/growth/filings.py)
 backtest every 20 minutes, 7:00-9:40 PM IST: works out past calls for the Test tab; quits at once when up to date
 The evening, morning, market and growth runs end by sending new alerts to Telegram and web push (app/notify/dispatch.py), once each.
 """
@@ -70,10 +70,12 @@ def _orders(rows: list[dict]) -> list:
     from datetime import datetime, timezone
 
     from app.api.deps import account, fresh_gate
-    from app.calls.breakout import plan_orders
     from app.calls.sizing import read_balance
+    from app.cloud.store import get_store
+    from app.picks import company, orders
 
-    return plan_orders(rows, fresh_gate(), read_balance(account()), datetime.now(timezone.utc))
+    bal = read_balance(account())
+    return orders.plan(rows, fresh_gate(), bal, datetime.now(timezone.utc), company.account(get_store(), bal.equity if bal else None))
 
 
 def _held(unread: list[str] | None = []) -> list[str] | None:
@@ -84,6 +86,35 @@ def _held(unread: list[str] | None = []) -> list[str] | None:
     except Exception:  # the scan goes on without them; the next evening tries again
         logging.exception("open trades could not be read")
         return unread
+
+
+def _radar(store) -> list[str]:
+    """Stocks whose filings are watched because they are bought or about to be."""
+    from app.picks.company import Answers
+    from app.picks.rules import sort_out
+
+    try:
+        return [r["symbol"] for r in sort_out(store.latest_scan()[1], Answers(store)) if r.get("pick") and r["list"] in ("radar", "opportunity")]
+    except Exception:  # the other stocks' news still counts
+        logging.exception("the Radar could not be read")
+        return []
+
+
+def _new_buys(store, now) -> int | str:
+    """A check answered since the evening scan can turn a stock into a buy for the next open."""
+    from app.picks.announce import announce, in_time
+    from app.picks.company import Answers
+    from app.picks.rules import sort_out
+
+    try:
+        head, rows = store.latest_scan()
+        if not head or not in_time(head["as_of"], now):
+            return 0
+        held = _held(unread=None)
+        return len(announce(store, sort_out(rows, Answers(store)), head["as_of"], _orders, set(held or []))["go"])
+    except Exception as e:
+        logging.exception("the buys could not be worked out again")
+        return f"failed: {e}"
 
 
 def _growth_prices(store) -> dict | str:
@@ -117,12 +148,13 @@ def growth(event, context):
     from app.cloud.store import get_store
     from app.growth import book, news
     from app.growth.screen import Screen, Stop
+    from app.picks import company
 
     now, store = datetime.now(timezone.utc), get_store()
     left = context.get_remaining_time_in_millis() / 1000 if context else None
     result = {}
     try:  # the news first: nothing below may hold it up
-        result["news"] = news.read(store, _held(), now)
+        result["news"] = news.read(store, _held(), now, watched=_radar(store))
     except Exception as e:
         logging.exception("company news failed")
         result["news"] = f"failed: {e}"
@@ -130,15 +162,16 @@ def growth(event, context):
     screen = Screen(store, now, deadline=time.monotonic() + left - 60 if left else None)
     try:
         result["results_read"] = screen.refresh(held=_held(unread=None))
-        result["screen"] = screen.run()
+        result["picks"] = company.refresh(store, store.latest_scan()[1], screen.quiet_get, now)
     except Stop as e:
-        result["screen"] = {"note": str(e)}
+        result["picks"] = {"note": str(e), "left": 1}
+    result["new_buys"] = _new_buys(store, now)
     figures = book.by_symbol(store, book.FIGURES)
     result["list"] = [{"symbol": r["symbol"], "stage": r["stage"], **{k: (figures.get(r["symbol"]) or {}).get(k) for k in ("passed", "year", "quarter", "quarters_given", "sales_growth", "quarter_sales", "quarter_profit")}}
                       for r in book.listed(store) if r["stage"] != "dropped"]
-    result["partial"] = bool((result["screen"].get("left") or 0) and not str(result["screen"].get("note")).startswith("Upstox"))
+    result["partial"] = bool(result["picks"].get("left") and result["picks"].get("note", "").startswith("continues"))
     result["delivered_after"] = _deliver(store)
-    logging.info("multibagger: %s", result)
+    logging.info("companies: %s", result)
     return result
 
 
@@ -148,7 +181,7 @@ def _sell_alerts(store) -> int | str:
     from app.kite.watch import management_alerts
 
     try:
-        return management_alerts(store, desk().breakout_calls())
+        return management_alerts(store, desk().evening_calls())
     except Exception as e:  # the market job sends them the next morning
         logging.exception("sell alerts failed")
         return f"failed: {e}"

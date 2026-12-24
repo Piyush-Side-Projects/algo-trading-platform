@@ -11,20 +11,39 @@ from app.api import deps
 from app.cloud.store import Store, get_store
 from app.data import MarketDataProvider, upstox
 from app.data.live import INTERVALS, live_candles
-from app.scan.scanner import LISTS
+from app.picks import company
+from app.picks.announce import in_time, record
+from app.picks.rules import LISTS, sort_out
 
 router = APIRouter(prefix="/api")
 
 
 @router.get("/scan")
 def scan(list_: str | None = None, store: Store = Depends(get_store)) -> dict[str, Any]:
-    """The latest evening scan: Opportunity (in buy zone), Radar (waiting) and Universe rows, best first."""
+    """The latest evening scan on its lists (app/picks/rules.py): Opportunity (a buy for the next open), Radar (the company passes, the
+    price or a check doesn't yet), Universe (the numbers pass) and "own" (held or followed, but not passing)."""
     head, rows = store.latest_scan()
     if list_ and list_ not in LISTS:
         raise HTTPException(400, f"list must be one of {LISTS}")
-    rows = [r for r in rows if not list_ or r.get("list") == list_]
-    rows.sort(key=lambda r: (LISTS.index(r.get("list", "universe")), -(r.get("passed") or 0), r["symbol"]))
+    rows = [r for r in sort_out(rows, company.Answers(store)) if not list_ or r.get("list") == list_]
     return {"as_of": head.get("as_of") if head else None, "summary": head, "rows": rows}
+
+
+class Tick(BaseModel):
+    key: str
+    on: bool
+
+
+@router.put("/scan/{symbol}/check")
+def check(symbol: str, t: Tick, store: Store = Depends(get_store)) -> dict[str, Any]:
+    """He read the filing himself: an open company check counts as passed, until a filing says otherwise. The answer is the new scan."""
+    if t.key not in company.OPEN:
+        raise HTTPException(400, f"key must be one of {tuple(company.OPEN)}")
+    company.tick(store, symbol.strip().upper(), t.key, t.on)
+    out = scan(None, store)
+    if t.on and out["as_of"] and in_time(out["as_of"], datetime.now(timezone.utc)):  # a buy on this tick is a call like the others
+        record(store, [r for r in out["rows"] if r["symbol"] == symbol.strip().upper()], out["as_of"])
+    return out
 
 
 @router.get("/universe")

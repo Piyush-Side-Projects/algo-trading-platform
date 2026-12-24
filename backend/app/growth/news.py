@@ -1,5 +1,5 @@
 """Company filings between results: a big order, an auditor who quits, a new pledge. Read from the RSS files NSE publishes on
-nsearchives.nseindia.com, for every stock on the Multibagger list and every stock held.
+nsearchives.nseindia.com, for every stock on Radar or the Multibagger list and every stock held.
 
 The announcements file holds only the current day, so it is read every 30 minutes. Each filing about a followed stock is stored
 once and gets a level from its words:
@@ -183,9 +183,9 @@ def names_of(store: Store, symbols: list[str], load: Callable[[], dict[str, dict
 
 
 def read(store: Store, held: list[str], now: datetime, get: Callable[[str], list[dict]] = fetch,
-         load: Callable[[], dict[str, dict]] = companies) -> dict:
-    """One round through the feeds."""
-    names = names_of(store, list(dict.fromkeys([*book.followed(store), *held])), load)
+         load: Callable[[], dict[str, dict]] = companies, watched: list[str] | tuple = ()) -> dict:
+    """One round through the feeds. `watched`: the stocks on Radar and Opportunity."""
+    names = names_of(store, list(dict.fromkeys([*book.followed(store), *watched, *held])), load)
     figures = book.by_symbol(store, book.FIGURES)
     notes, items_read, matched, new = {}, {}, 0, 0
     for feed in FEEDS:
@@ -243,8 +243,8 @@ def alert(store: Store, n: dict, held: bool) -> None:
     said = f" {n['text'][:220]}" if n["text"] else ""
     if n["level"] == "serious":
         do = "You hold it. Read the filing today: sell if it breaks your trust in the accounts or the people." if held \
-            else "You don't hold it. Read the filing before you buy: buy alerts for it wait until you mark it as read."
+            else "You don't hold it. Read the filing before you buy: it can't become a buy until you mark it as read."
         store.add_alert("growth_review", f"{n['symbol']}: review now. {n['title']}", do + said, symbol=n["symbol"], dedupe=dedupe, link=n.get("link"))
     elif n["level"] == "good":
-        do = "Good for what you hold. Nothing to do." if held else "Not a buy on its own: you get a buy alert when the price breaks out."
+        do = "Good for what you hold. Nothing to do." if held else "Not a buy on its own: a buy call comes in the evening if its price is strong and every check has passed."
         store.add_alert("growth_news", f"{n['symbol']}: {n['title'][0].lower()}{n['title'][1:]}", do + said, symbol=n["symbol"], dedupe=dedupe, link=n.get("link"))

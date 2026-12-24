@@ -3,7 +3,7 @@ quarter), the auditor's word on the yearly accounts and deals with the promoters
 
 NSE's feeds name only the last 20 files and nothing older can be looked up, so the link of every company's file is kept (`collect`,
 every 5 minutes: on the busiest results days hundreds come in). A stock added later then has its files at once. `read` opens the ones of
-the stocks on the list or found by the search. What a file doesn't say stays a hand check."""
+the stocks on the lists. What a file doesn't say stays a hand check."""
 from __future__ import annotations
 
 import logging
@@ -134,9 +134,12 @@ def download(link: str) -> bytes:
 
 
 def read(store: Store, get: Callable[[str], bytes] = download) -> dict:
-    """Open the files not read yet, oldest first."""
+    """Open the files not read yet, oldest first: of the Multibagger list, and of every stock whose numbers pass (app/picks)."""
     known, left, out = book.by_symbol(store, book.FILED), FILES_A_RUN, {"read": 0, "failed": [], "changed": []}
-    for row in book.listed(store):
+    listed = book.listed(store)
+    picks = [{"symbol": r["symbol"], "name": r.get("name"), "stage": "pick"} for r in store.latest_scan()[1] if r.get("pick")]
+    kept = {r["symbol"] for r in listed if r["stage"] != "dropped"}
+    for row in [*listed, *(p for p in picks if p["symbol"] not in kept)]:
         sym, isin = row["symbol"], store.isin_for(row["symbol"])
         name = row.get("name") or (store.instrument(isin) or {}).get("name") if isin else row.get("name")
         if row["stage"] == "dropped" or not name:
@@ -178,5 +181,5 @@ def _missed(store: Store, sym: str, key: str, fact: dict, link: str) -> None:
     if key in (row.get("hand") or []):
         book.change(store, sym, hand=[k for k in row["hand"] if k != key])
     if row.get("stage") == "watching":
-        store.add_alert("growth_review", f"{sym} misses a check", f"{fact['text']}. Read the filing. Buy alerts for it wait until you tick the check yourself.",
+        store.add_alert("growth_review", f"{sym} misses a check", f"{fact['text']}. Read the filing. It is no longer up for a buy.",
                         symbol=sym, link=link, dedupe=f"growthfiled#{sym}#{key}#{fact['as_of']}")

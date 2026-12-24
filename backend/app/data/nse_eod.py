@@ -38,6 +38,7 @@ FO_BAN_URL = "https://nsearchives.nseindia.com/archives/fo/sec_ban/fo_secban_{d:
 NSE_HOME = "https://www.nseindia.com/"
 SURVEILLANCE_URL = "https://nsearchives.nseindia.com/content/cm/REG1_IND{d:%d%m%y}.csv"
 PR_URL = "https://nsearchives.nseindia.com/archives/equities/bhavcopy/pr/PR{d:%d%m%y}.zip"
+PE_URL = "https://nsearchives.nseindia.com/content/equities/peDetail/PE_{d:%d%m%y}.csv"
 DELIVERY_URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{d:%d%m%Y}.csv"
 
 
@@ -166,6 +167,82 @@ def fetch_share_counts(d: date, timeout: float = 30) -> dict[str, int]:
         raise NseError(f"share counts: {e}")
     if not rows:
         raise NseError(f"share counts of {d} could not be read")
+    return rows
+
+
+@dataclass
+class DayReport:
+    """What the setup reads from NSE's daily report zip."""
+    caps: dict[str, float]  # symbol -> company value in crore
+    news: list[tuple[str, str]]  # (symbol, text) of every announcement since the afternoon before
+
+
+def parse_market_caps(raw_csv: str) -> dict[str, float]:
+    out = {}
+    for row in csv.DictReader(io.StringIO(raw_csv)):
+        row = {k.strip(): (v or "").strip() for k, v in row.items() if k}
+        try:
+            cap = float(next(v for k, v in row.items() if k.startswith("Market Cap"))) / 1e7
+        except (ValueError, StopIteration):
+            continue
+        if cap > 0 and row.get("Series") in ("EQ", "BE") and (row["Series"] == "EQ" or row["Symbol"] not in out):
+            out[row["Symbol"]] = cap
+    return out
+
+
+def parse_announcements(raw: str) -> list[tuple[str, str]]:
+    """Lines of "Company Name SYMBOL : text"."""
+    out = []
+    for line in raw.splitlines()[1:]:
+        who, sep, text = line.partition(" : ")
+        if sep and who.split():
+            out.append((who.split()[-1], " ".join(text.split())))
+    return out
+
+
+def fetch_day_report(d: date, timeout: float = 30) -> DayReport:
+    try:
+        with zipfile.ZipFile(io.BytesIO(_get(PR_URL.format(d=d), timeout=timeout))) as z:
+            read = lambda start: z.read(next(n for n in z.namelist() if re.match(rf"{start}\d", n.lower()))).decode("latin-1")
+            out = DayReport(parse_market_caps(read("mcap")), parse_announcements(read("an")))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise NotPublished(f"No daily report for {d}")
+        raise NseError(f"daily report: {e}")
+    except (urllib.error.URLError, TimeoutError, StopIteration) as e:
+        raise NseError(f"daily report of {d}: {e}")
+    except zipfile.BadZipFile:  # NSE answers a day without a file with a web page
+        raise NotPublished(f"No daily report for {d}")
+    if not out.caps:
+        raise NseError(f"daily report of {d} could not be read")
+    return out
+
+
+def parse_pe(raw_csv: str) -> dict[str, float]:
+    """Symbol -> P/E on the last four quarters. A company with a loss has none."""
+    out = {}
+    for row in csv.DictReader(io.StringIO(raw_csv)):
+        row = {k.strip(): (v or "").strip() for k, v in row.items() if k}
+        try:
+            pe = float(row["SYMBOL P/E"])
+        except (KeyError, ValueError):
+            continue
+        if pe > 0:
+            out[row["SYMBOL"]] = pe
+    return out
+
+
+def fetch_pe(d: date, timeout: float = 30) -> dict[str, float]:
+    try:
+        rows = parse_pe(_get(PE_URL.format(d=d), timeout=timeout).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise NotPublished(f"No P/E file for {d}")
+        raise NseError(f"P/E file: {e}")
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise NseError(f"P/E file: {e}")
+    if len(rows) < 500:
+        raise NotPublished(f"No P/E file for {d}")
     return rows
 
 

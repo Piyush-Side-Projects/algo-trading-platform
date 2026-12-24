@@ -354,29 +354,21 @@ def only(symbol, bars):
 UP = [100 + i * 0.1 for i in range(80)] + [112]
 
 
-def test_buy_alert_only_for_an_approved_stock_that_breaks_out():
+def test_a_breakout_gives_no_buy_alert_any_more():
     store = prepared()
-    out = daily.run(store, only("TINNARUBR", candles(UP, last_volume=2000)), [])
-    a = store.alerts()[0]
-    assert out["ready"] == ["TINNARUBR"] and a["kind"] == "growth_buy" and "₹84.00" in a["body"] and "2.5% of your account" in a["body"]
     daily.run(store, only("TINNARUBR", candles(UP, last_volume=2000)), [])
-    assert len(store.alerts()) == 1
-    for store, held, bars in ((prepared("found"), [], candles(UP, last_volume=2000)), (prepared(hand=EVERY[:4]), [], candles(UP, last_volume=2000)), (prepared(), ["TINNARUBR"], candles(UP, last_volume=2000)), (prepared(), [], candles(UP))):
-        assert daily.run(store, only("TINNARUBR", bars), held)["ready"] == [] and not store.alerts()
+    assert store.get(book.PRICE, "TINNARUBR")["ready"] and not store.alerts()
 
 
-def test_serious_news_holds_the_buy_until_he_has_read_it():
+def test_serious_news_can_be_marked_as_read():
     store = prepared()
     book.add_news(store, {"symbol": "TINNARUBR", "at": "2026-12-23T10:00:00+05:30", "level": "serious", "kind": "auditor", "title": "x", "text": ""}, "k")
-    bars = only("TINNARUBR", candles(UP, last_volume=2000))
-    assert daily.run(store, bars, [])["ready"] == []
     app.dependency_overrides[get_store] = lambda: store
     try:
         r = TestClient(app).post("/api/multibagger/TINNARUBR/reviewed").json()
     finally:
         app.dependency_overrides.clear()
     assert next(x for x in r["rows"] if x["symbol"] == "TINNARUBR")["review"] == 0
-    assert daily.run(store, bars, [])["ready"] == ["TINNARUBR"]
 
 
 def test_a_hard_fall_asks_for_a_look_once():
@@ -442,7 +434,7 @@ def test_a_holding_on_the_list_gets_the_slow_plan():
         assert plan is not None and plan.entry_model == model
     kite, d = desk("watching")
     d.sync()
-    c = d.breakout_calls()[0]
+    c = d.evening_calls()[0]
     assert c.rule == "multibagger" and c.adopted and c.kite_avg_price == 95
 
 
