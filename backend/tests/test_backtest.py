@@ -492,6 +492,22 @@ def test_volume_profile_next_to_the_live_setup():
     assert all(f.return_pct == x.joined[0].return_pct for f in x.filters if not f.skipped)
 
 
+def test_the_rule_from_many_start_dates(monkeypatch):
+    monkeypatch.setattr(regimes, "YEAR", 60)
+    stocks, nifty = market_of()
+    b = {"stocks": stocks, "indices": {"nifty500": list(stocks)}, "nifty": nifty, "market": strong.enrich(stocks, nifty)}
+    rows, days, _ = report.period(b, 6, "nifty500")
+    rule = BY_KEY[settings.live_rule]
+    got = {r.way: r for r in regimes.proof(rows, days, lab.AMOUNT, RiskParams(), b["market"], nifty, rule, 1)}
+    starts = len(range(0, len(days) - 60 + 1, regimes.START_EVERY))
+    assert list(got) == list(regimes.WAYS) and all(r.runs == starts * 2 and len(r.by_start) == starts for r in got.values())
+    assert got["live"].gain_pct == got["live"].better_pct == 0 and got["always 2x"].middle_pct != got["live"].middle_pct
+    monkeypatch.setattr(regimes, "START_EVERY", 1000)  # one start: the live setup is the plain replay of those days
+    one = regimes.proof(rows, days, lab.AMOUNT, RiskParams(), b["market"], nifty, rule, 0)[0]
+    plain = simulate(report.views_of(rows, rule, days[0], b["market"]), days[:60], lab.AMOUNT, RiskParams(), rule.min_rr, rule.exit, report.SLIPPAGE_PCT, rule.slots)
+    assert one.middle_pct == round((plain.curve[-1][1] / lab.AMOUNT - 1) * 100, 1)
+
+
 def test_a_price_jump_while_owned_is_listed():
     e, days = stock([(100, 101, 99, 100)] * 70 + [(130, 131, 129, 130)] * 30, {60: ["buy", 100.0, 90.0, 120.0, 900.0, "s", 0.5]}, {}, "A")
     e["rules"], e["strong"], e["signs"] = {}, {"lead": e["signals"]}, [0] * 100

@@ -296,6 +296,7 @@ def _headline(bundles: BundleStore) -> dict:
                 "alone: key half calls won r other_r luck": text(l["alone"], "key half calls won_pct r other_r luck_pct"), "untouched POC: half cases reached others": text(l["magnets"], "half cases reached_pct other_pct"),
                 "account: key trades return half1 half2 fall random": text(l["money"], row), "with live": text(l["joined"], row),
                 "live filtered: + skipped, as many at random, beats": text(l["filters"], row + " skipped skip_pct beats_pct")}
+    out["proof: way runs middle worst10 fall better gain by_start"] = {name: text(x["proof"], "way runs middle_pct worst_pct fall_pct better_pct gain_pct by_start") for name, x in results.items() if x["proof"]}
     filters = "label skipped losers winners r luck_pct best trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct"
     for name, x in results.items():
         if (l := x["avoided"]) and l["live"]:
