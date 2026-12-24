@@ -31,6 +31,8 @@ from app.risk.rules import RiskParams
 
 AMOUNT = 100_000
 PERIODS = (3, 6, 12, 24)
+# part -> (periods, the fields of Lab it fills)
+EXTRAS = {"avoided": ((24,), ("avoided",)), "market": ((12, 24), ("levers", "kinds", "gauged", "gauges"))}
 STARTED = 1.05  # a rise is looked at on the first evening it closed 5% above its low: before that nobody can tell
 MIN_TRADES = 30
 MOST_DIPS, REBOUND = 6, 1.20
@@ -185,6 +187,24 @@ def _pct(a: int, b: int) -> float | None:
     return round(a / b * 100, 1) if b else None
 
 
+def extra(bundle: dict, months: int, universe: str, part: str) -> dict:
+    """The slow checks of the live setup, each worked out in a run of its own (jobs/backtest.py): fields of Lab. Without the random
+    orders for a narrower index or a shorter period, where they aren't read."""
+    stocks, days, _ = period(bundle, months, universe)
+    p, market, nifty, rule = RiskParams(), bundle["market"], bundle.get("nifty") or {}, BY_KEY[settings.live_rule]
+    tries = lambda n: n if universe == "nifty500" and months == 24 else 0
+    out = Lab()
+    if part == "avoided":
+        out.avoided = avoid.losses(stocks, days, AMOUNT, p, market, nifty, rule, tries(avoid.TRIES))
+    else:
+        out.levers = regimes.levers(stocks, days, AMOUNT, p, market, rule, tries(regimes.TRIES))
+        out.kinds = regimes.followed(stocks, days, market, nifty)
+        if nifty:
+            out.gauged = regimes.gauged(stocks, days, AMOUNT, p, market, nifty, tries(regimes.TRIES))
+            out.gauges = regimes.gauge_rows(stocks, days, market, nifty)
+    return out.model_dump(include=set(EXTRAS[part][1]))
+
+
 def build(bundle: dict, months: int, universe: str, params: RiskParams | None = None) -> Lab:
     p = params or RiskParams()
     stocks, days, _ = period(bundle, months, universe)
@@ -217,14 +237,6 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
     _losses(out, stocks, days, p, bundle["market"])
     _money(out, stocks, days, p, bundle["market"])
     _why(out, stocks, days, p, bundle["market"], bundle.get("nifty") or {}, rows)
-    if months >= 12:
-        out.levers = regimes.levers(stocks, days, AMOUNT, p, bundle["market"], BY_KEY[settings.live_rule], regimes.TRIES if universe == "nifty500" else 0)
-        out.kinds = regimes.followed(stocks, days, bundle["market"], bundle.get("nifty") or {})
-        if bundle.get("nifty"):
-            out.gauged = regimes.gauged(stocks, days, AMOUNT, p, bundle["market"], bundle["nifty"], regimes.TRIES if universe == "nifty500" else 0)
-            out.gauges = regimes.gauge_rows(stocks, days, bundle["market"], bundle["nifty"])
-    if months == 24:
-        out.avoided = avoid.losses(stocks, days, AMOUNT, p, bundle["market"], bundle.get("nifty") or {}, BY_KEY[settings.live_rule], avoid.TRIES if universe == "nifty500" else 0)
     if universe == "nifty500" and months == 24:
         named = lambda k: {bundle["stocks"][i]["symbol"] for i in bundle["indices"].get(k, ()) if i in bundle["stocks"]}
         _large(out, stocks, days, p, bundle["market"], bundle.get("nifty") or {}, named("nifty50"), named("nifty100"))

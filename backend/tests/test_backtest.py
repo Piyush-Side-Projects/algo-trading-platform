@@ -883,6 +883,13 @@ def test_the_job_tries_the_combinations_only_when_something_changed(monkeypatch)
     monkeypatch.setattr(lab, "PERIODS", (3, 12))
     bs.save("lab", {})
     assert set(job.run(st, cs, bs, **kw)["results"]) >= {"nifty500 12m"}
+    assert len(bs.load("lab")["results"]["nifty500:12"]["levers"]) == len(regimes.LEVERS)  # worked out in a run of its own, then merged
+    real = lab.extra
+    monkeypatch.setattr(lab, "extra", lambda *a: 1 / 0)
+    bs.save("lab", {})
+    broken = job.run(st, cs, bs, **kw)
+    assert broken["combinations_updated"] and "market nifty500" in broken["notes"] and set(broken["results"]) >= {"nifty500 12m"}
+    monkeypatch.setattr(lab, "extra", real)
     monkeypatch.setattr(lab, "PERIODS", (3,))
     bs.save("lab", {})
     job.run(st, cs, bs, **kw)
