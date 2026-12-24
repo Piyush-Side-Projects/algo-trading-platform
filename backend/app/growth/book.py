@@ -6,6 +6,7 @@
   GROWTHFILED   <SYMBOL>       checks answered by its filings (filings.py)
   GROWTHPRICE   <SYMBOL>       the evening price check (daily.py)
   GROWTHNEWS    <time>#<id>    a filing about a listed or held stock (news.py), or a hard fall (daily.py)
+  CATALYST      <time>#<id>    a deal, order or approval filed by any scanned stock (catalysts.py)
   GROWTHSTATE   SCREEN | NEWS | DUE#<SYMBOL>   how far the screen is, when the feeds were read, results waiting to be read
 
 Stages: found (the search came across it: kept apart, nothing is read or loaded for it) -> watching (on the list: news, results and

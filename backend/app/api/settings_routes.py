@@ -21,7 +21,7 @@ ALERT_GROUPS: dict[str, tuple[str, ...]] = {
     "fills": ("fill", "adopted", "closed_outside"),
     "multibagger": ("growth_buy", "growth_review", "growth_news", "growth_results", "growth_screen"),
     "kite_login": ("kite_login",),
-    "digest": ("digest", "data"),
+    "digest": ("digest", "data", "catalyst"),
 }
 
 
@@ -31,7 +31,7 @@ class AlertTypes(BaseModel):
     fills: bool = True  # new fills on Kite, holdings taken over
     multibagger: bool = True  # the Multibagger list: time to buy, company news, results
     kite_login: bool = True  # the 8:30 AM login reminder
-    digest: bool = True  # evening scan summary and data warnings
+    digest: bool = True  # evening scan summary, company news before the open, data warnings
 
 
 class AppSettings(BaseModel):

@@ -115,7 +115,7 @@ def growth(event, context):
     from datetime import datetime, timezone
 
     from app.cloud.store import get_store
-    from app.growth import book, news
+    from app.growth import book, catalysts, news
     from app.growth.screen import Screen, Stop
 
     now, store = datetime.now(timezone.utc), get_store()
@@ -126,6 +126,11 @@ def growth(event, context):
     except Exception as e:
         logging.exception("company news failed")
         result["news"] = f"failed: {e}"
+    try:
+        result["catalysts"] = catalysts.read(store, now)
+    except Exception as e:
+        logging.exception("news of the scanned stocks failed")
+        result["catalysts"] = f"failed: {e}"
     result["delivered"] = _deliver(store)
     screen = Screen(store, now, deadline=time.monotonic() + left - 60 if left else None)
     try:

@@ -15,7 +15,7 @@ const ALERTS: { key: keyof AlertTypes; label: string; hint: string }[] = [
   { key: "fills", label: "Fills", hint: "New trades on Kite and holdings taken over" },
   { key: "multibagger", label: "Multibagger", hint: "Time to buy, company news and new results" },
   { key: "kite_login", label: "Kite login reminder", hint: "8:30 AM on trading days" },
-  { key: "digest", label: "Evening summary", hint: "Scan results and data warnings" },
+  { key: "digest", label: "Evening summary", hint: "Scan results, company news before the open, data warnings" },
 ];
 
 const RISK: { key: string; label: string; unit: string; step: number }[] = [
