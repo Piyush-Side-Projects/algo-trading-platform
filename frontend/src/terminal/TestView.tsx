@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { SutraLoader } from "../brand/SutraMark";
 import { useTheme } from "../theme";
-import type { ExitReason, TestBottom, TestDip, TestDipKind, TestExit, TestLab, TestLoss, TestLuck, TestMoney, TestRally, TestRallies, TestResult, TestRuleRow, TestSign, TestTrade, TestTradeSign } from "../types";
+import type { ExitReason, TestBottom, TestDip, TestDipKind, TestExit, TestHold, TestLab, TestLoss, TestLuck, TestMoney, TestRally, TestRallies, TestResult, TestRuleRow, TestSign, TestTrade, TestTradeSign } from "../types";
 import { Empty, KV, Metric, Panel, ZeroChart } from "./ReportView";
 
 const TIMES: [number, string][] = [[3, "3 months"], [6, "6 months"], [12, "1 year"], [24, "2 years"]];
@@ -516,6 +516,19 @@ function Stay({ x, halves, picked, onRules }: { x: TestLab; halves: Halves; pick
     kd.accessor("first_half_pct", { header: halves[0], meta: { numeric: true }, cell: (c) => some(c.getValue(), whole) }),
     kd.accessor("second_half_pct", { header: halves[1], meta: { numeric: true }, cell: (c) => some(c.getValue(), whole) }),
   ];
+  const moved = (v: number | null) => <span className={toneOf(v)}>{some(v, pc)}</span>;
+  const holds = [
+    kh.accessor("label", { header: "Each breakout buy on its own", enableSorting: false, meta: { wrap: true, width: 270 }, cell: (c) => <span className="text-fg">{c.getValue()}</span> }),
+    kh.accessor("average_pct", { header: "Average", meta: { numeric: true }, cell: (c) => moved(c.getValue()) }),
+    kh.accessor("middle_pct", { header: "Middle", meta: { numeric: true }, cell: (c) => moved(c.getValue()) }),
+    kh.accessor("first_half_pct", { header: halves[0], meta: { numeric: true }, cell: (c) => moved(c.getValue()) }),
+    kh.accessor("second_half_pct", { header: halves[1], meta: { numeric: true }, cell: (c) => moved(c.getValue()) }),
+    kh.accessor("won_pct", { header: "Won", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    kh.accessor("worst_pct", { header: "Worst tenth under", meta: { numeric: true }, cell: (c) => pc(c.getValue()) }),
+    kh.accessor("days", { header: "Days held", meta: { numeric: true } }),
+    kh.accessor("buys", { header: "Buys", meta: { numeric: true } }),
+    kh.accessor("open", { header: "Still open", meta: { numeric: true } }),
+  ];
   const exits = [
     ke.accessor("sell", { header: "Way to sell", enableSorting: false, meta: { wrap: true, width: 270 }, cell: (c) => (
       <button type="button" aria-pressed={c.row.original.key === picked} className="py-1 text-left">
@@ -548,6 +561,15 @@ function Stay({ x, halves, picked, onRules }: { x: TestLab; halves: Halves; pick
         Nifty then: what the Nifty 50 did over the days of the largest fall. Costs: all charges and 0.1% slippage each way. Recovered and fell are counted from each sale price.
         Staying: what the sold shares would have gained or lost over the next 60 sessions, so a loss means that selling was right.
       </p>
+      {x.stay_holds.length > 0 && (
+        <>
+          <div className="border-t border-hairline"><DataTable className="min-w-[980px]" data={x.stay_holds} columns={holds} rowKey={(r) => r.key} /></div>
+          <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
+            Is a close under the 50-day average a warning to act on? The same buys, each with the same money and the 25% stop-loss of a multibagger, after costs. The 40-week break is two weekly closes in a row under the 40-week average.
+            {x.early_better_pct != null && <> Of {x.early_breaks} buys that closed under the 50-day average, selling there beat waiting in {whole(x.early_better_pct)}.</>} Buys still open count at the last close.
+          </p>
+        </>
+      )}
     </>
   );
 }
@@ -769,6 +791,7 @@ const bc = columnHelper<TestBottom>();
 const xc = columnHelper<TestLoss>();
 const kd = columnHelper<TestDipKind>();
 const ke = columnHelper<TestExit>();
+const kh = columnHelper<TestHold>();
 const mc = columnHelper<TestMoney>();
 const kc = columnHelper<CheckRow>();
 const tc = columnHelper<TestTradeSign>();

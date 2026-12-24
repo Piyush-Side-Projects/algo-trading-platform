@@ -590,6 +590,7 @@ def test_other_ways_to_sell():
     e, days = stock([(100, 101, 99, 100)] * 60 + up + down, {60: ["buy", 102.0, 92.0, 122.0, 202.0, "s"]}, {70: ["choch"]})
     lags = strong.LAGS_NIFTY | strong.LAGS_SECTOR
     e["against"] = [lags] * len(days)
+    e["weeks"] = {}
     got = {x: simulate([e], days[60:], 100_000, FLAT, exit=x).trades[0] for x in EXITS}
     assert got["today"].reason == "choch" and got["today"].closed == days[71]  # the others don't look at the trend turning
     t = got["three"]
@@ -614,6 +615,39 @@ def test_a_fall_with_the_market_is_held_and_a_weak_stock_is_sold():
     assert run("weak50", 0).stop == sold.stop  # the stop stays
     n, back_up, fell, stayed = stay.after_sales([sold], {"X": e})
     assert (n, back_up, fell) == (1, 1, 0) and stayed > 0
+
+
+def test_weekly_closes_under_the_40_week_average():
+    s, days = stock([(p, p + 1, p - 1, p) for p in [100.0] * 220 + [90.0] * 20], {})
+    got = strong.weeks_under(days, s["c"])
+    assert all(date.fromisoformat(d).weekday() == 4 for d in got) and len(got) <= len(days) // 5 - 38
+    assert [got[d] for d in sorted(got) if d <= days[219]][:-1] and not any(v for d, v in got.items() if d <= days[219])
+    assert all(v for d, v in got.items() if d > days[219])
+    assert strong.weeks_under(days[:-2], s["c"][:-2]).items() <= got.items()  # later days never change a finished week
+
+
+def early_warning(after: list[float]) -> tuple[dict, list[str], int]:
+    """A steady rise, a buy, a dip under the 50-day average, then `after`."""
+    path = [50 + 0.2 * i for i in range(250)] + [99 - 0.6 * i for i in range(20)] + after
+    s, days = stock([(p, p * 1.002, p * 0.998, p) for p in path], {249: ["buy", 99.8, 40.0, None, 9999.0, "s"]})
+    s["weeks"], s["against"] = strong.weeks_under(days, s["c"]), [0] * len(days)
+    return s, days, 250
+
+
+def test_selling_half_early_and_waiting_for_the_40_week_break():
+    s, days, i = early_warning([87 - 0.8 * i for i in range(50)])  # the dip was the start of a fall
+    got = stay._hold(s, i, strong.average(s["c"], 50))
+    assert got["avg50"][0] > got["half50"][0] > got["week40"][0] > -30 and got["avg50"][1] < got["week40"][1] and not got["week40"][2]
+    assert got["weak50"] == got["week40"]  # never weaker than the market here: it waits
+    run = lambda x: simulate([s], days[249:], 100_000, FLAT, exit=x).trades[0]
+    all_out, half, wait = run("avg50"), run("half50"), run("week40")
+    assert all_out.closed < wait.closed == half.closed
+    assert [x["reason"] for x in half.exits] == ["half", "average"] and half.exits[0]["date"] == all_out.closed
+    assert half.exits[0]["shares"] == half.shares // 2 and all_out.gross(0) > half.gross(0) > wait.gross(0)
+
+    s, days, i = early_warning([87 + 1.0 * i for i in range(50)])  # the dip was only a dip
+    got = stay._hold(s, i, strong.average(s["c"], 50))
+    assert got["week40"][0] > got["half50"][0] > got["avg50"][0] and got["week40"][2]
 
 
 def test_a_stock_against_the_market_and_its_sector():
@@ -670,6 +704,7 @@ def test_combinations_and_signs():
     assert {r.key for r in x.stay_exits} == {f"{b}.{w}.{m}" for (b, m), ws in stay.COMPARED.items() for w in ws} and x.stay_dips
     assert all(r.return_pct == pytest.approx(rule_return(b, r.key), abs=0.06) for r in x.stay_exits)
     assert all(0 <= r.back_pct + r.fell_pct <= 100.1 for r in x.stay_dips)
+    assert [r.key for r in x.stay_holds] == [k for k, _ in stay.HOLD_WAYS] and len({r.buys for r in x.stay_holds}) == 1
     for m in x.money:  # the base is the row of the same combination
         assert m.returns[1] == pytest.approx(rule_return(b, m.key), abs=0.06)
 

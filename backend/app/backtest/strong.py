@@ -64,6 +64,7 @@ CASH = {"cash200": OVER200, "cash50": OVER50}  # the way to sell -> what has to 
 BULLISH = OVER200 | OVER50 | BIT["nifty50"]  # all of them: the market in which extra money may go in (lab.py)
 LAGS_NIFTY, LAGS_SECTOR, NIFTY_DOWN = (1 << n for n in range(3))  # `against`; down = under its 50-day average
 AGAINST_DAYS = 20
+WEEKS = 40
 MIN_SECTOR = 3  # stocks a sector needs
 
 MIN_BARS = 64
@@ -160,6 +161,7 @@ def enrich(stocks: dict[str, dict], nifty: dict[str, float], sectors: dict[str, 
         s["prints"] = footprints.read(s, nifty, (daily or {}).get(s["symbol"], {}))
         s["signs"], s["strong"] = _read(k, s, avg20[k], r3, m1, month, market, rising.get((sectors or {}).get(k, ""), set()))
         s["score"] = _scores(s, market)
+        s["weeks"] = weeks_under(s["days"], s["c"])
         s["against"] = against(s, index, moves.get((sectors or {}).get(k, ""), {}))
     return market
 
@@ -182,6 +184,13 @@ def against(s: dict, index: dict[str, tuple[float, bool]], sector: dict[str, flo
         own, group = s["c"][i] / s["c"][i - AGAINST_DAYS], sector.get(s["days"][i], nifty[0])
         out.append((own < nifty[0]) * LAGS_NIFTY | (own < group) * LAGS_SECTOR | nifty[1] * NIFTY_DOWN)
     return out
+
+
+def weeks_under(days: list[str], closes: list[float]) -> dict[str, bool]:
+    """Last session of every finished week -> closed under its 40-week average. Weeks without enough prices before them are left out."""
+    week = [date.fromisoformat(d).isocalendar()[:2] for d in days]
+    ends = [i for i in range(len(days)) if (week[i] != week[i + 1] if i + 1 < len(days) else date.fromisoformat(days[i]).weekday() == 4)]
+    return {days[i]: closes[i] < sum(closes[j] for j in ends[n + 1 - WEEKS:n + 1]) / WEEKS for n, i in enumerate(ends) if n + 1 >= WEEKS}
 
 
 def _sectors(stocks: dict[str, dict], sectors: dict[str, str]) -> tuple[dict[str, set[str]], dict[str, dict[str, float]]]:

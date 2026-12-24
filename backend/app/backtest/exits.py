@@ -6,6 +6,7 @@ from app.backtest.strong import LAGS_NIFTY, LAGS_SECTOR, NIFTY_DOWN
 
 AVERAGE = {"avg20": 20, "avg50": 50, "weak50": 50, "alone50": 50}  # the way to sell -> days of its average
 LAGS = LAGS_NIFTY | LAGS_SECTOR
+IN_A_ROW = 2  # weekly closes under the 40-week average (strong.weeks_under) that end a trade under the slow ways to sell, as for multibaggers (growth/hold.py)
 
 
 def average_at(closes: list[float], i: int, n: int) -> float:

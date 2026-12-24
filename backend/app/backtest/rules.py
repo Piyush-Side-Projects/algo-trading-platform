@@ -97,6 +97,8 @@ RANKED = {
     "cash200": ("cash when the Nifty is weak", "Sold below 20th place. Everything is sold while the Nifty 50 is under its 200-day average, checked once a week."),
     "cash50": ("cash when most stocks are weak", "Sold below 20th place. Everything is sold while half of the stocks or more are under their 50-day average, checked once a week."),
 }
+LONG = ("week40", "half50")  # need strong.py's `weeks`
+SLOW = ("lead", "high10", "surge")  # the buys they are tried with
 AGAINST = ("weak", "weak50", "alone50")  # the ways to sell that need strong.py's `against`
 EXITS = {
     "today": ("the old selling", "Half is sold at target 1, the rest by the trailed stop or when the trend turns."),
@@ -105,6 +107,8 @@ EXITS = {
     "avg50": ("50-day average", "Sold at the stop-loss, or after a close under the 50-day average."),
     "weak50": ("50-day average if weaker than market and sector", "Sold at the stop-loss, or under the 50-day average only while it did worse than the Nifty 50 and its sector over 20 days. A fall with the market is held."),
     "alone50": ("50-day average unless the Nifty is weak", "Sold at the stop-loss, or under the 50-day average only while the Nifty 50 is above its own. A fall of the whole market is held."),
+    "week40": ("40-week average", "Sold at the stop-loss, or after two weekly closes in a row under the 40-week average (about 200 days). A close under the 50-day average is ignored."),
+    "half50": ("half at 50 days and the rest at 40 weeks", "Half is sold after the first close under the 50-day average. The rest is sold at the stop-loss, or after two weekly closes in a row under the 40-week average."),
     "atr3": ("trailing stop", "The stop follows 3 average day-ranges under the highest price. No target."),
 }
 MARKETS = {
@@ -133,10 +137,10 @@ def _tried(b: str) -> tuple:
     if b in GOALS:  # the Nifty's 20-day average is the early one: a fallen stock turns before the slower checks do
         return ("three", "avg20", "avg50", "atr3", "goal"), ("all", "nifty20", "breadth")
     if b in EARLY:
-        return ("three", "avg20", "avg50", "weak50", "alone50", "atr3"), ("all", "nifty20", "breadth")
+        return ("three", "avg20", "avg50", "weak50", *(("week40", "half50") if b in SLOW else ()), "atr3"), ("all", "nifty20", "breadth")
     if b in ("now", "trend"):
-        return tuple(x for x in EXITS if x not in AGAINST), ("all", "nifty50", "breadth", "sector", "checks")
-    return tuple(EXITS), (*(("nifty20",) if b == "wide" else ()), "all", "nifty50", "breadth", "sector", "checks")
+        return tuple(x for x in EXITS if x not in AGAINST and x not in LONG), ("all", "nifty50", "breadth", "sector", "checks")
+    return tuple(x for x in EXITS if b in SLOW or x not in LONG and x != "alone50"), (*(("nifty20",) if b == "wide" else ()), "all", "nifty50", "breadth", "sector", "checks")
 
 
 COMBOS = [_combo(b, x, m) for b in BUYS for x in _tried(b)[0] for m in (("all", "sector") if x in CASH else _tried(b)[1])]

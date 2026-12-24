@@ -447,12 +447,16 @@ export interface TestExit {
   key: string; buy: string; sell: string; trades: number; return_pct: number; first_half_pct: number; second_half_pct: number; fall: TestFall | null;
   cost: number; sold: number; back_pct: number | null; fell_pct: number | null; stayed: number;
 }
+export interface TestHold {
+  key: string; label: string; buys: number; average_pct: number; middle_pct: number; won_pct: number; first_half_pct: number | null; second_half_pct: number | null;
+  worst_pct: number; days: number; open: number;
+}
 export interface TestLab {
   amount: number; rallies: number; up_pct: number | null; signs: TestSign[]; groups: TestSign[]; started: { label: string; count: number }[];
   tried: number; passed: number; combos: TestRuleRow[]; ideas: TestRuleRow[]; dips: TestDip[]; average_dips: number | null; today: TestRuleRow | null; widest: TestRuleRow | null; picked: TestRuleRow | null; luck: TestLuck[];
   bottoms: TestBottom[]; losses: TestLoss[]; money: TestMoney[]; amounts: number[]; extra: number; checks: TestRuleRow[]; early: TestRuleRow[];
   prints: TestSign[]; print_groups: TestSign[]; prints_up_pct: number | null;
-  stay_dips: TestDipKind[]; stay_exits: TestExit[]; swap_pct: number;
+  stay_dips: TestDipKind[]; stay_exits: TestExit[]; stay_holds: TestHold[]; early_better_pct: number | null; early_breaks: number; swap_pct: number;
 }
 export interface TestRally { symbol: string; low_day: string; high_day: string; rise_pct: number; running: boolean; bought: string | null; late_pct: number | null; why: string }
 export interface TestRallies { rise_pct: number; fall_pct: number; total: number; bought: number; late_pct: number | null; missed: { label: string; count: number }[]; rows: TestRally[] }

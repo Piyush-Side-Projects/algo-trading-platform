@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from app.backtest import rallies
 from app.backtest.charges import Charges
-from app.backtest.rules import AGAINST, BY_KEY, NEEDS, RANKINGS, RULES, RuleSet
+from app.backtest.rules import AGAINST, BY_KEY, LONG, NEEDS, RANKINGS, RULES, RuleSet
 from app.backtest.signals import view
 from app.backtest.simulate import Trade, risk_pct_of, simulate
 from app.backtest.strong import BIT, CASH, ENTRIES, SIGNS, ranking
@@ -262,6 +262,8 @@ def period(bundle: dict, months: int, universe: str) -> tuple[list[dict], list[s
 def views_of(stocks: list[dict], rule: RuleSet, since: str, market: dict[str, int]) -> list[dict | None]:
     """Every stock with the calls of one rule set, without those on evenings its market filter doesn't allow."""
     if rule.exit in AGAINST and any("against" not in s for s in stocks):  # saved by older code
+        return [None]
+    if rule.exit in LONG and any("weeks" not in s for s in stocks):
         return [None]
     if rule.calls_from in RANKINGS:
         out = ranking(stocks, market, rule.calls_from == "momw", CASH.get(rule.exit, 0)) if all("score" in s for s in stocks) else [None]
