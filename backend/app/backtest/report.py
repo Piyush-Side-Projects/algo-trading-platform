@@ -8,7 +8,7 @@
 """
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from datetime import date, timedelta
 from typing import Literal
 
@@ -204,7 +204,10 @@ def largest_fall(amount: float, curve: list[tuple[str, float]], nifty: dict[str,
     pct, a, b = worst
     if not pct:
         return None
-    return Fall(pct=round(pct, 1), start=a, end=b, nifty_pct=round((nifty[b] / nifty[a] - 1) * 100, 1) if a in nifty and b in nifty else None)
+    known = sorted(nifty)  # a special session can be missing for the Nifty: its last close before it then
+    at = lambda d: nifty[known[i - 1]] if (i := bisect_right(known, d)) else None
+    was, then = at(a), at(b)
+    return Fall(pct=round(pct, 1), start=a, end=b, nifty_pct=round((then / was - 1) * 100, 1) if was and then else None)
 
 
 def months_back(d: date, n: int) -> date:

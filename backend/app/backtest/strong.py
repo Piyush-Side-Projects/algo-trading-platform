@@ -12,8 +12,8 @@ ENTRIES: those of setups.py, and these, all with the stop 2 average day-ranges (
 - high10, base, surge, back20: EARLY ways into a rise, for any stock: a close above its last 10 days' high; the same out of a
   quiet range (moves of the last 2 weeks under 3/4 of the usual); a rise of 4% or more on 2x volume that closes near the
   day's high; a close back above the 20-day average, and above the day before's high, after 5 days under it.
-- prints3, prints4 (EARLY too): 3 or 4 signs of large buyers (footprints.py) on one of the last 5 evenings, then a close above
-  the last 5 days' high.
+- prints3, held (EARLY too), from the signs of large buyers (footprints.py): 3 of them on one of the last 5 evenings, then a
+  close above the last 5 days' high; heavy delivery on a quiet day in a stock that holds up while the Nifty falls.
 - wide: any stock that closes above its last 20 days' high. The widest net, to see what the filters above are worth.
 
 MOMENTUM (`ranking`) is worked out for the tested index, not here: on the first session of each month or week, the MOM_BUY
@@ -55,13 +55,14 @@ SIGNS = [
 ]
 BIT = {k: 1 << i for i, (k, _) in enumerate(SIGNS)}
 KNOWN = 1 << len(SIGNS)  # enough candles to read the signs, and enough trading to buy
-EARLY = ("high10", "base", "surge", "back20", "prints3", "prints4")
+EARLY = ("high10", "base", "surge", "back20", "prints3", "held")
+HELD = footprints.BIT["bigday"] | footprints.BIT["holds"]
 ENTRIES = ("lead", "top", "wide", *EARLY, *setups.ENTRIES)
 # facts about a session, kept in the market's number only
 WEEK, MONTH, OVER200, OVER50 = (KNOWN << n for n in range(1, 5))
 CASH = {"cash200": OVER200, "cash50": OVER50}  # the way to sell -> what has to hold for the money to stay in stocks
 BULLISH = OVER200 | OVER50 | BIT["nifty50"]  # all of them: the market in which extra money may go in (lab.py)
-LAGS_NIFTY, LAGS_SECTOR, SECTOR_DOWN, NIFTY_DOWN = (1 << n for n in range(4))  # `against`; down = under its 50-day average
+LAGS_NIFTY, LAGS_SECTOR, NIFTY_DOWN = (1 << n for n in range(3))  # `against`; down = under its 50-day average
 AGAINST_DAYS = 20
 MIN_SECTOR = 3  # stocks a sector needs
 
@@ -161,27 +162,27 @@ def enrich(stocks: dict[str, dict], nifty: dict[str, float], sectors: dict[str, 
     return market
 
 
-def _against(s: dict, index: dict[str, tuple[float, bool]], sector: dict[str, tuple[float, bool]]) -> list[int]:
+def _against(s: dict, index: dict[str, tuple[float, bool]], sector: dict[str, float]) -> list[int]:
     out = [0] * min(AGAINST_DAYS, len(s["c"]))
     for i in range(AGAINST_DAYS, len(s["c"])):
         nifty = index.get(s["days"][i])
         if nifty is None:
             out.append(0)
             continue
-        own, group = s["c"][i] / s["c"][i - AGAINST_DAYS], sector.get(s["days"][i], nifty)
-        out.append((own < nifty[0]) * LAGS_NIFTY | (own < group[0]) * LAGS_SECTOR | group[1] * SECTOR_DOWN | nifty[1] * NIFTY_DOWN)
+        own, group = s["c"][i] / s["c"][i - AGAINST_DAYS], sector.get(s["days"][i], nifty[0])
+        out.append((own < nifty[0]) * LAGS_NIFTY | (own < group) * LAGS_SECTOR | nifty[1] * NIFTY_DOWN)
     return out
 
 
-def _sectors(stocks: dict[str, dict], sectors: dict[str, str]) -> tuple[dict[str, set[str]], dict[str, dict[str, tuple[float, bool]]]]:
-    """sector -> the days it was rising, and sector -> day -> (change over AGAINST_DAYS, under its 50-day average)."""
+def _sectors(stocks: dict[str, dict], sectors: dict[str, str]) -> tuple[dict[str, set[str]], dict[str, dict[str, float]]]:
+    """sector -> the days it was rising, and sector -> day -> change over AGAINST_DAYS."""
     moves: dict[str, dict[str, list[float]]] = {}
     for k, s in stocks.items():
         if sectors.get(k):
             for i in range(1, len(s["c"])):
                 moves.setdefault(sectors[k], {}).setdefault(s["days"][i], []).append(s["c"][i] / s["c"][i - 1] - 1)
     above: dict[str, set[str]] = {}
-    changes: dict[str, dict[str, tuple[float, bool]]] = {}
+    changes: dict[str, dict[str, float]] = {}
     m3: dict[str, dict[str, float]] = {}
     for name, by_day in moves.items():
         days = sorted(d for d, x in by_day.items() if len(x) >= MIN_SECTOR)
@@ -191,7 +192,7 @@ def _sectors(stocks: dict[str, dict], sectors: dict[str, str]) -> tuple[dict[str
             level.append(v)
         a50 = average(level, 50)
         above[name] = {d for i, d in enumerate(days) if a50[i] is not None and level[i] > a50[i]}
-        changes[name] = {d: (level[i] / level[i - AGAINST_DAYS], level[i] < a50[i]) for i, d in enumerate(days) if a50[i] is not None}
+        changes[name] = {days[i]: level[i] / level[i - AGAINST_DAYS] for i in range(AGAINST_DAYS, len(days))}
         for i in range(63, len(days)):
             m3.setdefault(days[i], {})[name] = level[i] / level[i - 63]
     out: dict[str, set[str]] = {name: set() for name in moves}
@@ -290,8 +291,10 @@ def _read(k: str, s: dict, a20: list, r3: dict, m1: dict, month: dict[str, float
         if c[i] > max(a20[i], h[i - 1]) and all(c[j] < a20[j] for j in range(i - 5, i)):
             found.append("back20")
         if c[i] > max(h[i - 5:i]):
-            most = max(footprints.count(x) for x in s["prints"][i - 4:i + 1])
-            found += [name for name, n in (("prints3", 3), ("prints4", 4)) if most >= n]
+            if max(footprints.count(x) for x in s["prints"][i - 4:i + 1]) >= 3:
+                found.append("prints3")
+        if s["prints"][i] & HELD == HELD and not any(x & HELD == HELD for x in s["prints"][i - 5:i]):
+            found.append("held")
         if found:
             # the last value ranks the day's buys when there isn't money for all of them
             sig = ["buy", c[i], round(c[i] - risk, 2), round(c[i] + T1_R * risk, 2), round(c[i] + FINAL_R * risk, 2), d, round(rs, 3)]

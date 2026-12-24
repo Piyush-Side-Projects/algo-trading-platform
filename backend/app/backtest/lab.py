@@ -36,7 +36,7 @@ MOST_DIPS, REBOUND = 6, 1.20
 MIN_DAYS = 200  # evenings in each half a set of signs needs to be judged
 ROWS, GROUPS = 12, 8
 TRIES, MISSED, LUCK_ROWS = 50, 0.2, 3
-WATCHED = ("lead.avg50.nifty50", "top.avg50.checks", "mom.rank.all", "mom.cash200.all", "momw.cash200.all")  # the setups being considered: always in the luck check
+WATCHED = ("lead.avg50.nifty50", "lead.weak50.nifty50", "lead.alone50.nifty50", "mom.rank.all", "mom.cash200.all", "momw.cash200.all")  # the setups being considered: always in the luck check
 # side by side: each of these buys with every market check and cash rule, always with the same way to sell
 CHECKED = {**dict.fromkeys(("lead", "top", "wide"), "avg50"), **dict.fromkeys(RANKINGS, "rank")}
 AMOUNTS, EXTRA = (50_000, 100_000, 150_000, 200_000), 100_000
