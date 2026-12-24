@@ -11,6 +11,7 @@ export type MarketPhase = "open" | "pre_open" | "closed";
 export interface MarketStatus {
   phase: MarketPhase;
   label: string; // "Market open", "Pre-open", "Market closed"
+  traded: boolean; // today's session has started: it is open, or it closed earlier today
   reason: string; // "Closes 15:30", "Christmas", "Weekend", "Opens 9:15"...
   next: string | null; // "Mon 21 Dec, 9:15" when closed
   calendarKnown: boolean; // false: no holiday list for this year yet, so holidays are not known
@@ -19,6 +20,7 @@ export interface MarketStatus {
 
 // An IST wall-clock view of an instant: a Date whose UTC fields read as IST.
 const ist = (ms: number) => new Date(ms + IST_MS);
+export const istDay = (ms: number) => key(ist(ms));
 const key = (d: Date) => d.toISOString().slice(0, 10);
 const holidayOn = (d: Date) => YEARS[String(d.getUTCFullYear())]?.[key(d)] ?? null;
 const tradingDay = (d: Date) => d.getUTCDay() !== 0 && d.getUTCDay() !== 6 && !holidayOn(d);
@@ -39,15 +41,15 @@ export function marketStatus(nowMs: number): MarketStatus {
   const d = ist(nowMs);
   const minute = d.getUTCHours() * 60 + d.getUTCMinutes();
   const calendarKnown = String(d.getUTCFullYear()) in YEARS;
-  const closed = (reason: string, nd: Date): MarketStatus => ({
-    phase: "closed", label: "Market closed", reason, next: `${dayLabel(nd)}, 9:15`, calendarKnown,
+  const closed = (reason: string, nd: Date, traded = false): MarketStatus => ({
+    phase: "closed", traded, label: "Market closed", reason, next: `${dayLabel(nd)}, 9:15`, calendarKnown,
     changesAt: key(nd) === key(d) ? at(d, PRE_OPEN) : at(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)), 0),
   });
   if (!tradingDay(d)) return closed(holidayOn(d) ?? "Weekend", nextOpenDay(d));
   if (minute < PRE_OPEN) return closed("Opens 9:15", d);
-  if (minute < OPEN) return { phase: "pre_open", label: "Market pre-open", reason: "Opens 9:15", next: null, calendarKnown, changesAt: at(d, OPEN) };
-  if (minute < CLOSE) return { phase: "open", label: "Market open", reason: "Closes 15:30", next: null, calendarKnown, changesAt: at(d, CLOSE) };
-  return closed("Closed for the day", nextOpenDay(d));
+  if (minute < OPEN) return { phase: "pre_open", traded: false, label: "Market pre-open", reason: "Opens 9:15", next: null, calendarKnown, changesAt: at(d, OPEN) };
+  if (minute < CLOSE) return { phase: "open", traded: true, label: "Market open", reason: "Closes 15:30", next: null, calendarKnown, changesAt: at(d, CLOSE) };
+  return closed("Closed for the day", nextOpenDay(d), true);
 }
 
 // Re-reads only at the next phase change (or when the tab comes back), never on an interval.

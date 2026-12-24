@@ -61,6 +61,7 @@ export const api = {
   reviewedMultibagger: (symbol: string) => req<Multibagger>(`/multibagger/${encodeURIComponent(symbol)}/reviewed`, { method: "POST" }),
   scan: () => req<StoredScan>("/scan"),
   quotes: (symbols: string[]) => req<{ quotes: LiveQuote[] }>(`/quotes?symbols=${encodeURIComponent(symbols.join(","))}`),
+  live: (symbol: string, interval: string) => req<LiveCandles>(`/live/${encodeURIComponent(symbol)}?interval=${interval}`),
 };
 
 // The evening job's scan (AWS): every universe stock sorted into Opportunity / Radar / Universe ("basing" on scans saved before that list was removed).
@@ -72,7 +73,11 @@ export interface StoredScanRow {
   average?: number; beat?: number; // its 50-day average, and the price the next close has to be above
   phase?: MarketPhase; phase_confidence?: "clear" | "early"; phase_reason?: string; phase_higher?: MarketPhase; aggression?: "buyers" | "sellers" | "none";
 }
-export interface StoredScan { as_of: string | null; rows: StoredScanRow[] }
+export interface StoredScan {
+  as_of: string | null; rows: StoredScanRow[];
+  summary?: { left_out?: Record<string, string> } | null; // Multibagger stocks kept out of the Universe, and why
+}
 
-// Live last price (Upstox), refreshed while the market is open and the app is on screen.
+// Last price of today (Upstox), and today's candle for the open chart. Read by the chart and the lists, never by a call.
 export interface LiveQuote { symbol: string; ltp: number; change_pct: number | null }
+export interface LiveCandles { symbol: string; interval: string; candles: Candle[] }

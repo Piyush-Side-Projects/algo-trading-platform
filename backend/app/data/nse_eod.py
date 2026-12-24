@@ -36,6 +36,7 @@ INDEX_LIST_URLS = {
 INDEX_CLOSE_URL = "https://nsearchives.nseindia.com/content/indices/ind_close_all_{d:%d%m%Y}.csv"
 FO_BAN_URL = "https://nsearchives.nseindia.com/archives/fo/sec_ban/fo_secban_{d:%d%m%Y}.csv"
 NSE_HOME = "https://www.nseindia.com/"
+SURVEILLANCE_URL = "https://nsearchives.nseindia.com/content/cm/REG1_IND{d:%d%m%y}.csv"
 DELIVERY_URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{d:%d%m%Y}.csv"
 
 
@@ -182,9 +183,46 @@ def _symbols(payload: object) -> set[str]:
     return out
 
 
-def fetch_surveillance() -> set[str]:
-    """Stocks under ASM (long + short term) or GSM."""
-    return _symbols(nse_api("reportASM")) | _symbols(nse_api("reportGSM"))
+def parse_surveillance(raw_csv: str) -> set[str]:
+    """Symbols under GSM, long-term or short-term ASM from NSE's daily surveillance indicator file (REG1_IND). 100 or blank
+    = not under it; every other value is a stage, 0 included."""
+    rows = csv.reader(io.StringIO(raw_csv))
+    head = [h.strip().lower().replace("_", " ") for h in next(rows, [])]
+    try:
+        sym = head.index("symbol")
+        cols = [next(i for i, h in enumerate(head) if h.startswith(name)) for name in ("gsm", "long term additional surv", "short term additional surv")]
+    except (ValueError, StopIteration):  # never read a changed file as "nothing is under surveillance"
+        raise NseError("surveillance file: its columns have changed")
+    out, seen = set(), 0
+    for r in rows:
+        if len(r) <= max(cols) or not r[sym].strip():
+            continue
+        seen += 1
+        if any(r[i].strip() not in ("", "100", "NA") for i in cols):
+            out.add(r[sym].strip())
+    if seen < 1000 or len(out) > seen // 2:
+        raise NseError(f"surveillance file looks wrong ({len(out)} of {seen} stocks flagged)")
+    return out
+
+
+def fetch_surveillance(today: date | None = None) -> set[str]:
+    """Stocks under ASM (long + short term) or GSM: the newest daily file of the past week. The website's own lists refuse
+    cloud servers (403), so they are only the fallback."""
+    today, why = today or datetime.now(IST).date(), "none published in the past week"
+    for back in range(7):
+        try:
+            return parse_surveillance(_get(SURVEILLANCE_URL.format(d=today - timedelta(days=back))).decode("utf-8", "replace"))
+        except urllib.error.HTTPError as e:
+            why = str(e)
+            if e.code != 404:
+                break
+        except (urllib.error.URLError, TimeoutError, NseError) as e:
+            why = str(e)
+            break
+    try:
+        return _symbols(nse_api("reportASM")) | _symbols(nse_api("reportGSM"))
+    except NseError as e:
+        raise NseError(f"surveillance file: {why}; {e}")
 
 
 BOARD_MEETINGS_RSS = "https://nsearchives.nseindia.com/content/RSS/Board_Meetings.xml"
