@@ -23,6 +23,7 @@ from app.backtest.rules import RuleSet
 from app.backtest.setups import rsi
 from app.backtest.simulate import RiskParams, simulate
 from app.backtest.strong import average, true_ranges
+from app.backtest.volume_test import RECENT, Profile
 
 ALONE = 1_000_000  # each call bought by itself with this much, so that whole shares don't matter
 DRAWS = 300
@@ -38,7 +39,8 @@ LABELS = {
     "dma20": "% above the 20 DMA", "dma50": "% above the 50 DMA", "dma200": "% above the 200 DMA", "wma20": "% above the 20-day WMA", "wma50": "% above the 50-day WMA",
     "slope50": "50 DMA, % change in 20 days", "range": "Average day's range, 14 days, % of price", "volume": "Volume against 20 days", "day": "Rise on the day, %",
     "close": "Close in the day's range (0 low, 1 high)", "run20": "Rise over 20 days, %", "run63": "Rise over 3 months, %", "low20": "% above the 20-day low",
-    "year_high": "% under the 1-year high", "stop": "Distance to the stop-loss, %", "nifty50": "Nifty 50, % above its 50 DMA", "nifty20": "Nifty 50, rise over 20 days, %", "nifty_rsi": "Nifty 50, RSI 14 days",
+    "year_high": "% under the 1-year high", "year_place": "Place in the 1-year range (0 low, 100 high; over 50 = premium)", "busiest": "% above the busiest price of 120 days (volume profile)",
+    "stop": "Distance to the stop-loss, %", "nifty50": "Nifty 50, % above its 50 DMA", "nifty20": "Nifty 50, rise over 20 days, %", "nifty_rsi": "Nifty 50, RSI 14 days",
 }
 USUAL = {
     "RSI over 70": ("rsi14", 70.0, True), "RSI over 80": ("rsi14", 80.0, True), "Weekly RSI over 70": ("rsi_week", 70.0, True), "Stochastic over 80": ("stoch", 80.0, True),
@@ -156,7 +158,7 @@ def indicators(s: dict, wanted: dict[str, list], nifty: dict[str, float]) -> dic
         past = [width(j) for j in range(max(19, i - 119), i + 1)]
         k = bisect_left(known, d)
         k = k if k < len(known) and known[k] == d else None
-        year = max(h[max(0, i - 249):i + 1])
+        year, bottom = max(h[max(0, i - 249):i + 1]), min(lo[max(0, i - 249):i + 1])
         out[d] = {
             "rsi14": r14[i], "rsi_week": _weekly_rsi(s["days"], c, i), "stoch": 100 * (c[i] - low14) / (high14 - low14) if high14 > low14 else None,
             "boll": (c[i] - a20[i]) / (a20[i] * w / 100) + 0.5 if w else None, "boll_width": w, "squeeze": sum(x < w for x in past) / len(past),
@@ -164,7 +166,9 @@ def indicators(s: dict, wanted: dict[str, list], nifty: dict[str, float]) -> dic
             "wma20": over(c[i], wma(c, i, 20)), "wma50": over(c[i], wma(c, i, 50)), "slope50": over(a50[i], a50[i - 20]) if a50[i - 20] else None,
             "range": fmean(tr[i - 13:i + 1]) / c[i] * 100, "volume": v[i] / v20[i] if v20[i] else None, "day": over(c[i], c[i - 1]),
             "close": (c[i] - lo[i]) / (h[i] - lo[i]) if h[i] > lo[i] else None, "run20": over(c[i], c[i - 20]), "run63": over(c[i], c[i - 63]) if i >= 63 else None,
-            "low20": over(c[i], min(lo[i - 19:i + 1])), "year_high": (1 - c[i] / year) * 100, "stop": (1 - call[2] / call[1]) * 100,
+            "low20": over(c[i], min(lo[i - 19:i + 1])), "year_high": (1 - c[i] / year) * 100,
+            "year_place": 100 * (c[i] - bottom) / (year - bottom) if year > bottom else None, "busiest": over(c[i], Profile(h, lo, v, max(0, i - RECENT + 1), i).poc),
+            "stop": (1 - call[2] / call[1]) * 100,
             "nifty50": over(nc[k], n50[k]) if k is not None else None, "nifty20": over(nc[k], nc[k - 20]) if k is not None and k >= 20 else None, "nifty_rsi": nr[k] if k is not None else None,
         }
     return out

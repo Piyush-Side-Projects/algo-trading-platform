@@ -13,11 +13,12 @@ import { chartCall } from "./chartCall";
 import { TAG_TONE, readCall } from "./call";
 import { NEED, needOf, sayOf } from "./multibagger";
 
-// Only what a rule reads today. `on`: where it exists. The call's lines, volume, averages and the 20-day high start on.
-type Key = "call" | "volume" | "average50" | "average40w" | "high" | "nifty";
+// What a rule reads today, and premium / discount, which he asked for as a guide. `on`: where it exists. The call's lines, volume, averages and the 20-day high start on.
+type Key = "call" | "fair" | "volume" | "average50" | "average40w" | "high" | "nifty";
 const INDICATORS: { key: Key; label: string; title: string; on: string[]; swatch?: string }[] = [
   { key: "call", label: "Call", title: "Price lines of the call: bought or breakout price, stop-loss, or the price to beat", on: ["1w", "1d", "4h"] },
   { key: "volume", label: "Volume", title: "Full colour = at least 1.5x the usual volume, which a breakout needs. The line is the average of the 20 candles before", on: ["1w", "1d", "4h"] },
+  { key: "fair", label: "Premium / discount", title: "The 1-year range. Above its middle (the fair price, Fibonacci 50%) the stock is at a premium, under it at a discount. A guide, not a buy rule", on: ["1w", "1d", "4h"] },
   { key: "average50", label: "50-day average", title: "A buy has to be above it; a breakout trade is sold under it when it is also weaker than the Nifty 50 and its sector", on: ["1d"], swatch: "var(--series-7)" },
   { key: "high", label: "20-day high", title: "The highest price of the 20 days before: a breakout closes above it", on: ["1d"], swatch: "var(--warn-mark)" },
   { key: "nifty", label: "vs Nifty 50", title: "The Nifty 50 over the last 3 months, started at this stock's price. The stock above the line has beaten it", on: ["1d"], swatch: "var(--series-3)" },
@@ -49,10 +50,11 @@ export default function ChartWorkspace() {
     api.history("NIFTY50", "1d", 100).then((c) => { if (on) setNifty(c); }).catch(() => {});
     return () => { on = false; };
   }, [wantNifty, nifty, symbol]);
-  const volumeOn = has("volume"), highOn = has("high"), averageOf = has("average50") ? 50 : has("average40w") ? 40 : null;
-  const shown = useMemo<Shown>(() => ({ volume: volumeOn, high: highOn, average: averageOf, nifty: wantNifty ? nifty : null }), [volumeOn, highOn, averageOf, wantNifty, nifty]);
   // The strip only describes the open stock: while another stock's chart is still drawn (faded, loading), it stays empty.
   const data = analysis && analysis.symbol === symbol ? analysis : null;
+  const range = has("fair") ? row?.reading?.range ?? null : null;
+  const volumeOn = has("volume"), highOn = has("high"), averageOf = has("average50") ? 50 : has("average40w") ? 40 : null;
+  const shown = useMemo<Shown>(() => ({ volume: volumeOn, high: highOn, average: averageOf, nifty: wantNifty ? nifty : null, range: data ? range : null }), [volumeOn, highOn, averageOf, wantNifty, nifty, data, range]);
   const today = data && data.interval === interval ? liveCandles : NONE;
   const candles = useMemo(() => (data ? withToday(data.candles, today) : []), [data, today]);
   const i = hover ?? pinned ?? candles.length - 1;

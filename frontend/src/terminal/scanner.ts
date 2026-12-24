@@ -2,7 +2,8 @@
 // Opportunity = broke out, a buy for the next open, Radar = one step away, Universe = everything watched. Score = checks
 // passed, 0-7. The fourth list, Multibagger, is not from this scan (multibagger.ts).
 import type { StoredScanRow } from "../api";
-import type { AnalysisResult, BookRead, MarketPhase, PhaseResult, ZoneRead } from "../types";
+import type { AnalysisResult, MarketPhase, PhaseResult } from "../types";
+import { readingOf, type Reading } from "./plan";
 
 export type List = "opportunity" | "radar" | "universe";
 export const CHECKS = 7;
@@ -21,11 +22,10 @@ export interface ScanRow {
   phaseEarly: boolean;
   // the open stock's chart reading, from its own Daily analysis: context, never part of the call
   phaseDetail: PhaseResult | null;
-  zoneDetail: ZoneRead | null;
-  bookDetail: BookRead | null;
+  reading: Reading | null; // its 1-year range, stop distance and the levels around the price
 }
 
-const EMPTY = { checks: [], buy: null, average: null, beat: null, phase: null, phaseEarly: false, phaseDetail: null, zoneDetail: null, bookDetail: null };
+const EMPTY = { checks: [], buy: null, average: null, beat: null, phase: null, phaseEarly: false, phaseDetail: null, reading: null };
 
 export function fromStored(r: StoredScanRow): ScanRow {
   const old = !r.checks; // saved before the live rules: its lists meant something else
@@ -42,4 +42,4 @@ export const unscanned = (symbol: string, ltp: number, changePct: number, reason
   ({ ...EMPTY, symbol, ltp, changePct, score: 0, list: "universe", reason });
 
 export const withDetail = (row: ScanRow, d: AnalysisResult): ScanRow =>
-  ({ ...row, phaseDetail: d.phase ?? null, zoneDetail: d.zone_read ?? null, bookDetail: d.book ?? null });
+  ({ ...row, phaseDetail: d.phase ?? null, reading: readingOf(d) });

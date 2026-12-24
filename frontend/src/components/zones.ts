@@ -12,6 +12,8 @@ export interface Zone {
   from: Time; to: Time; top: number; bottom: number; fill: string; border: string; label?: string;
   extend?: boolean; width?: number; bold?: boolean; sub?: string;
   fit?: boolean; dash?: boolean;
+  plain?: boolean; // shading alone, no border
+  at?: "bottom"; // an in-chart label at the foot of the zone instead of its top; it stays on screen when the zone starts left of it
 }
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
@@ -68,6 +70,16 @@ export class ZonesPrimitive implements ISeriesPrimitive<Time> {
         if (!edgePass) {
           ctx.fillStyle = z.fill;
           ctx.fillRect(x, y, w, h);
+        }
+        if (z.plain) { // its label sits above the grid, on a chip
+          if (!edgePass || !z.label) continue;
+          ctx.font = "10px 'JetBrains Mono', ui-monospace, monospace";
+          const tx = Math.max(x, 0) + 6, ty = z.at === "bottom" ? y + h - 5 : y + 12;
+          ctx.fillStyle = this.labelBg;
+          ctx.fillRect(tx - 3, ty - 9, ctx.measureText(z.label).width + 6, 12);
+          ctx.fillStyle = z.border;
+          ctx.fillText(z.label, tx, ty);
+          continue;
         }
         if (edgePass !== !!z.extend) continue;
         ctx.strokeStyle = z.border;

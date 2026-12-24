@@ -414,6 +414,8 @@ def test_indicators_of_a_call():
     sd = (sum((x - sum(c) / 20) ** 2 for x in c) / 20) ** 0.5
     assert row["boll"] == pytest.approx((c[-1] - (sum(c) / 20 - 2 * sd)) / (4 * sd))
     assert row["wma20"] == pytest.approx((c[-1] / (sum((i + 1) * x for i, x in enumerate(c)) / 210) - 1) * 100)
+    top, low = max(s["h"][51:301]), min(s["l"][51:301])
+    assert row["year_place"] == pytest.approx(100 * (c[-1] - low) / (top - low)) and row["busiest"] == pytest.approx((c[-1] / volume_test.Profile(s["h"], s["l"], s["v"], 181, 300).poc - 1) * 100)
     assert 0 <= row["stoch"] <= 100 and 0 <= row["adx"] <= 100 and 0 <= row["rsi_week"] <= 100
     cut = {**s, **{k: s[k][:301] for k in ("days", *"ohlcv")}}  # nothing after that evening is used
     assert avoid.indicators(cut, call, {k: x for k, x in nifty.items() if k <= d})[d] == row
