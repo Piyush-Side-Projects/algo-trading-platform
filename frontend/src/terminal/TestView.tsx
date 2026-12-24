@@ -10,11 +10,11 @@ import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { SutraLoader } from "../brand/SutraMark";
 import { useTheme } from "../theme";
-import type { ExitReason, TestDip, TestLab, TestLuck, TestRally, TestRallies, TestResult, TestRuleRow, TestSign, TestTrade, TestTradeSign } from "../types";
+import type { ExitReason, TestDip, TestLab, TestLoss, TestLuck, TestMoney, TestRally, TestRallies, TestResult, TestRuleRow, TestSign, TestTrade, TestTradeSign } from "../types";
 import { Empty, KV, Metric, Panel, ZeroChart } from "./ReportView";
 
 const TIMES: [number, string][] = [[3, "3 months"], [6, "6 months"], [12, "1 year"], [24, "2 years"]];
-const STOCKS: [string, string][] = [["nifty50", "Nifty 50"], ["nifty250", "Nifty 250"], ["nifty500", "Nifty 500"]];
+const STOCKS: [string, string][] = [["nifty50", "Nifty 50"], ["nifty100", "Nifty 100"], ["nifty250", "Nifty 250"], ["nifty500", "Nifty 500"]];
 const MIN = 1_000, MAX = 1_000_000_000;
 
 const sign = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "");
@@ -156,6 +156,9 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
         </Panel>
       </div>
       {r.lab && <div className="mb-4"><Panel title="Best combinations"><Combos x={r.lab} r={r} onRules={onRules} /></Panel></div>}
+      {r.lab && r.lab.checks.length > 0 && <div className="mb-4"><Panel title="What each check adds"><Checks x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
+      {r.lab && r.lab.money.length > 0 && <div className="mb-4"><Panel title="With more or less money"><Money x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
+      {r.lab && r.lab.losses.length > 0 && <div className="mb-4"><Panel title="Where the losing trades went wrong"><Losses x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.luck.length > 0 && <div className="mb-4"><Panel title="How much of it was luck"><Luck x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.dips.length > 0 && <div className="mb-4"><Panel title="How many dips before a fallen stock turned"><Dips x={r.lab} halves={halvesOf(r)} /></Panel></div>}
       {r.lab && <Common x={r.lab} halves={halvesOf(r)} />}
@@ -298,6 +301,8 @@ function RuleTable({ rows, header, total, halves, picked, onRules, fullRisk, emp
         <span className="mt-0.5 block leading-snug text-fg-2">{c.row.original.about}</span>
       </span>
     ) }),
+    rc.accessor("calls", { header: "Calls", meta: { numeric: true } }),
+    rc.accessor("no_money", { header: "No money", meta: { numeric: true } }),
     rc.accessor("trades", { header: "Trades", meta: { numeric: true } }),
     rc.accessor("rallies_bought", { header: "Rises caught", meta: { numeric: true }, cell: (c) => whole(share(c.getValue(), total)) }),
     rc.accessor("late_pct", { header: "Already risen", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
@@ -314,7 +319,7 @@ function RuleTable({ rows, header, total, halves, picked, onRules, fullRisk, emp
     rc.accessor("max_drawdown_pct", { header: "Drawdown", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : pc(c.getValue()!)) }),
     ...(fullRisk ? [rc.accessor("full_risk_pct", { header: "Full risk", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : <span className={toneOf(c.getValue())}>{pc(c.getValue()!)}</span>) })] : []),
   ];
-  return <DataTable className="min-w-[1420px]" data={rows} columns={cols} rowKey={(x) => x.key} selectedKey={picked} onRowClick={(x) => onRules(x.key)} empty={empty} />;
+  return <DataTable className="min-w-[1560px]" data={rows} columns={cols} rowKey={(x) => x.key} selectedKey={picked} onRowClick={(x) => onRules(x.key)} empty={empty} />;
 }
 
 function Compare({ r, onRules }: { r: TestResult; onRules: (rules: string) => void }) {
@@ -322,7 +327,7 @@ function Compare({ r, onRules }: { r: TestResult; onRules: (rules: string) => vo
     <>
       <RuleTable rows={r.compare} header="Rules" total={r.rallies?.total ?? 0} halves={halvesOf(r)} picked={r.rules} onRules={onRules} />
       <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
-        Rises caught: a buy order would have filled during the rise. Already risen: how much of the rise was over at that buy. Bought: with your money and limits. Needs: the win rate at which the average win pays for the average loss, on closed trades. Still open: the part of the profit in trades not sold yet.
+        No money: calls that came while all your money was in other stocks. Rises caught: a buy order would have filled during the rise. Already risen: how much of the rise was over at that buy. Bought: with your money and limits. Needs: the win rate at which the average win pays for the average loss, on closed trades. Still open: the part of the profit in trades not sold yet.
         Pick a row to see its full result. Your live calls keep today's rules.
       </p>
     </>
@@ -377,6 +382,97 @@ function SignTable({ rows, header, any, halves }: { rows: TestSign[]; header: st
   return <DataTable className="min-w-[720px]" data={rows} columns={cols} rowKey={(x) => x.label} />;
 }
 
+// lab.py: the same buy and the same way to sell, with one market check or cash rule at a time.
+interface CheckRow { buy: string; label: string; cells: Record<string, TestRuleRow> }
+const CHECKS: [string, string][] = [["all", "No check"], ["nifty50", "Nifty rising"], ["breadth", "Most stocks rising"], ["sector", "Sector rising"], ["checks", "All three"]];
+const CASH: [string, string][] = [["rank", "Never in cash"], ["cash200", "Nifty under its 200-day average"], ["cash50", "Most stocks under their 50-day average"]];
+function Checks({ x, picked, onRules }: { x: TestLab; picked: string; onRules: (rules: string) => void }) {
+  const rows = (of: (buy: string, exit: string, market: string) => string | null): CheckRow[] => {
+    const out = new Map<string, CheckRow>();
+    for (const r of x.checks) {
+      const [buy, exit, market] = r.key.split(".");
+      const cell = of(buy, exit, market);
+      if (!cell) continue;
+      const row = out.get(buy) ?? { buy, label: r.label.split(",").slice(0, buy.startsWith("mom") ? 2 : 1).join(","), cells: {} };
+      row.cells[cell] = r;
+      out.set(buy, row);
+    }
+    return [...out.values()];
+  };
+  const table = (header: string, data: CheckRow[], names: [string, string][]) => (
+    <DataTable className="min-w-[860px]" data={data} rowKey={(c) => c.buy} columns={[
+      kc.accessor("label", { header, enableSorting: false, meta: { wrap: true, width: 190 }, cell: (c) => <span className="text-fg">{c.getValue()}</span> }),
+      ...names.map(([key, name]) => kc.display({ id: key, header: name, meta: { numeric: true }, cell: (c) => {
+        const r = c.row.original.cells[key];
+        return !r ? "–" : (
+          <button type="button" aria-pressed={r.key === picked} onClick={() => onRules(r.key)} className={cn("whitespace-nowrap rounded-sm px-1 py-1 text-right hover:bg-elevated", r.key === picked && "bg-cta-tint")}>
+            <span className={cn("block font-medium", toneOf(r.return_pct))}>{pc(r.return_pct)}</span>
+            <span className="mt-0.5 block text-fg-2">{r.trades} of {r.calls} calls</span>
+            <span className="block text-fg-2">fell {r.max_drawdown_pct == null ? "–" : pc(r.max_drawdown_pct)}</span>
+          </button>
+        );
+      } })),
+    ]} />
+  );
+  return (
+    <>
+      {table("Setup", rows((_, exit, market) => (["avg50", "rank"].includes(exit) ? market : null)), CHECKS)}
+      <div className="border-t border-hairline">{table("Move to cash", rows((buy, exit, market) => (buy.startsWith("mom") && market === "all" ? exit : null)), CASH)}</div>
+      <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
+        Each cell: the return, the calls bought out of all calls, and the largest fall from a peak. Breakouts and new highs are sold under the 50-day average, momentum below 20th place.
+        Sector rising: above its 50-day average and stronger than half of the sectors. The cash rules are checked once a week: everything is sold, and the ranking is bought again when the market recovers.
+      </p>
+    </>
+  );
+}
+
+// lab.py: is the result the same with another amount, and what does money added only in a bullish market earn.
+function Money({ x, picked, onRules }: { x: TestLab; picked: string; onRules: (rules: string) => void }) {
+  const cols = [
+    mc.accessor("label", { header: "Setup", enableSorting: false, meta: { wrap: true, width: 230 }, cell: (c) => (
+      <button type="button" aria-pressed={c.row.original.key === picked} className={cn("py-1 text-left font-medium", c.row.original.key === picked ? "text-fg" : "text-cta")}>{c.getValue()}</button>
+    ) }),
+    ...x.amounts.map((a, i) => mc.accessor((r) => r.returns[i], { id: `amount-${a}`, header: inr(a), meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{pc(c.getValue())}</span> })),
+    mc.accessor("base_year_pct", { header: "Base, a year", meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{pc(c.getValue())}</span> }),
+    mc.accessor("in_pct", { header: "Extra money in", meta: { numeric: true }, cell: (c) => `${whole(c.getValue())} of days` }),
+    mc.accessor("extra_profit", { header: "Extra profit", meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{inr(c.getValue(), true)}</span> }),
+    mc.accessor("extra_year_pct", { header: "Extra, a year", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : <span className={toneOf(c.getValue())}>{pc(c.getValue()!)}</span>) }),
+    mc.accessor("drawdown_pct", { header: "Drawdown", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : pc(c.getValue()!)) }),
+  ];
+  return (
+    <>
+      <DataTable className="min-w-[1080px]" data={x.money} columns={cols} rowKey={(r) => r.key} selectedKey={picked} onRowClick={(r) => onRules(r.key)} />
+      <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
+        First the return when you start with each amount. Then {inr(x.amount)} as the base, and {inr(x.extra)} more only while the Nifty 50 is above its 50 and 200-day averages and most stocks are above their 50-day average, checked once a week.
+        It comes out again as cash gets free. Added money is never counted as profit. Adding makes sense only when the extra money earns more a year than the base.
+      </p>
+    </>
+  );
+}
+
+// lab.py: too early, too late, or the wrong stock.
+function Losses({ x, picked, onRules }: { x: TestLab; picked: string; onRules: (rules: string) => void }) {
+  const cols = [
+    xc.accessor("label", { header: "Setup", enableSorting: false, meta: { wrap: true, width: 270 }, cell: (c) => (
+      <button type="button" aria-pressed={c.row.original.key === picked} className={cn("py-1 text-left font-medium", c.row.original.key === picked ? "text-fg" : "text-cta")}>{c.getValue()}</button>
+    ) }),
+    xc.accessor("losers", { header: "Losing trades", meta: { numeric: true } }),
+    xc.accessor("was_up_pct", { header: "Sold too late", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    xc.accessor("rose_later_pct", { header: "Bought too early", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    xc.accessor("fell_pct", { header: "Wrong stock", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    xc.accessor("stop_pct", { header: "Stop below buy", meta: { numeric: true }, cell: (c) => `${c.getValue().toFixed(1)}%` }),
+    xc.accessor("lost_pct", { header: "Average loss", meta: { numeric: true }, cell: (c) => `${c.getValue().toFixed(1)}%` }),
+  ];
+  return (
+    <>
+      <DataTable className="min-w-[860px]" data={x.losses} columns={cols} rowKey={(r) => r.key} selectedKey={picked} onRowClick={(r) => onRules(r.key)} />
+      <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
+        Sold too late: the trade was up by as much as it risked, then turned into a loss. Bought too early: it never got that far, but the stock rose 10% above the buy within 60 sessions of the sale. Wrong stock: neither happened.
+      </p>
+    </>
+  );
+}
+
 // lab.py: there are far more calls than money, so the same setup is replayed with other picks from the same calls.
 function Luck({ x, picked, onRules }: { x: TestLab; picked: string; onRules: (rules: string) => void }) {
   const range = (key: "order" | "missed", name: string) => [
@@ -398,7 +494,7 @@ function Luck({ x, picked, onRules }: { x: TestLab; picked: string; onRules: (ru
     <>
       <DataTable className="min-w-[980px]" data={x.luck} columns={cols} rowKey={(r) => r.key} selectedKey={picked} onRowClick={(r) => onRules(r.key)} />
       <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
-        A setup gives far more calls than your money can buy. As tested, the stock that rose most over 3 months is bought first (for today's rules, fallen stocks and volume profile: the best reward for its risk).
+        A setup gives far more calls than your money can buy. As tested, the stock that rose most over 3 months is bought first (for today's rules and fallen stocks: the best reward for its risk).
         Random picks: the same calls bought in a random order, 50 times. 1 in 5 calls missed: the usual order, with some calls left out at random, 50 times.
         The range leaves out the best and the worst tenth. Trust a setup when both ranges stay above zero.
       </p>
@@ -529,12 +625,15 @@ function Months({ r }: { r: TestResult }) {
 }
 
 const REASON: Record<ExitReason, string> = {
-  stop: "Stop-loss", breakeven: "Stop at buy price", trail: "Trailed stop", target: "Final target", choch: "Trend turned", average: "Closed under its average", rank: "Dropped in the ranking", open: "Still open",
+  stop: "Stop-loss", breakeven: "Stop at buy price", trail: "Trailed stop", target: "Final target", choch: "Trend turned", average: "Closed under its average", rank: "Dropped in the ranking", cash: "Moved to cash", open: "Still open",
 };
 const rc = columnHelper<TestRuleRow>();
 const sc = columnHelper<TestSign>();
 const dc = columnHelper<TestDip>();
 const lc = columnHelper<TestLuck>();
+const xc = columnHelper<TestLoss>();
+const mc = columnHelper<TestMoney>();
+const kc = columnHelper<CheckRow>();
 const tc = columnHelper<TestTradeSign>();
 const yc = columnHelper<TestRally>();
 const rallyColumns = [

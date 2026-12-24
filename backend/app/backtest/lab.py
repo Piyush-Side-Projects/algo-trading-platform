@@ -12,6 +12,7 @@ setups with the calls of each evening picked in random order, and again with som
 from __future__ import annotations
 
 import random
+from bisect import bisect_left
 from collections import Counter
 from itertools import combinations
 from statistics import quantiles
@@ -20,10 +21,11 @@ from pydantic import BaseModel
 
 from app.backtest import rallies
 from app.backtest.report import SLIPPAGE_PCT, Count, RuleRow, period, rule_row, views_of
-from app.backtest.rules import BUYS, BY_KEY, COMBOS
+from app.backtest.rules import BUYS, BY_KEY, COMBOS, RANKED, RANKINGS
 from app.backtest.setups import FALLEN, dips
 from app.backtest.simulate import simulate
-from app.backtest.strong import KNOWN, SIGNS, ahead
+from app.backtest.strong import BULLISH, KNOWN, SIGNS, WEEK, ahead
+from app.report.report import max_drawdown_pct
 from app.risk.rules import RiskParams
 
 AMOUNT = 100_000
@@ -34,7 +36,11 @@ MOST_DIPS, REBOUND = 6, 1.20
 MIN_DAYS = 200  # evenings in each half a set of signs needs to be judged
 ROWS, GROUPS = 12, 8
 TRIES, MISSED, LUCK_ROWS = 50, 0.2, 3
-WATCHED = ("wide.avg50.breadth", "lead.avg50.nifty50", "mom.rank.all")  # the setups being considered: always in the luck check
+WATCHED = ("lead.avg50.nifty50", "top.avg50.checks", "mom.rank.all", "mom.cash200.all", "momw.cash200.all")  # the setups being considered: always in the luck check
+# side by side: each of these buys with every market check and cash rule, always with the same way to sell
+CHECKED = {**dict.fromkeys(("lead", "top", "wide"), "avg50"), **dict.fromkeys(RANKINGS, "rank")}
+AMOUNTS, EXTRA = (50_000, 100_000, 150_000, 200_000), 100_000
+AFTER = 60  # sessions a losing trade is followed after its sale
 
 
 class SignRow(BaseModel):
@@ -73,6 +79,33 @@ class LuckRow(BaseModel):
     missed: Spread  # own order, but MISSED of the calls never bought
 
 
+class LossRow(BaseModel):
+    """What became of the losing trades of a setup. The three shares add up to 100."""
+    key: str
+    label: str
+    losers: int
+    was_up_pct: float  # was up by what it risked before it turned into a loss: sold too late
+    rose_later_pct: float  # not that, but rose 10% above the buy within AFTER sessions of the sale: bought too early, or stopped too tightly
+    fell_pct: float  # neither: the wrong stock
+    stop_pct: float  # how far under the buy the first stop was, on average
+    lost_pct: float  # the average loss of the price paid
+
+
+class MoneyRow(BaseModel):
+    """A setup with other amounts, and with EXTRA put in only while the market is BULLISH (looked at once a week)."""
+    key: str
+    label: str
+    returns: list[float]  # % for each of AMOUNTS
+    base_profit: float  # rupees on AMOUNT
+    base_year_pct: float  # the same a year, in % of the money in
+    base_drawdown_pct: float | None
+    times: int  # the extra money went in
+    in_pct: float  # of the sessions, how many it was in
+    extra_profit: float  # what it added to the profit
+    extra_year_pct: float | None  # the same a year, in % of the extra money for as long as it was in
+    drawdown_pct: float | None  # with the extra money; payments in and out are not a rise or a fall
+
+
 class Lab(BaseModel):
     amount: float = AMOUNT
     rallies: int = 0  # rises that could be looked at as they started
@@ -90,6 +123,11 @@ class Lab(BaseModel):
     widest: RuleRow | None = None  # of those that passed, the one with buys in the most rises
     picked: RuleRow | None = None  # best of the first half, with MIN_TRADES / 2 trades or more
     luck: list[LuckRow] = []
+    losses: list[LossRow] = []
+    money: list[MoneyRow] = []
+    amounts: tuple[float, ...] = AMOUNTS
+    extra: float = EXTRA
+    checks: list[RuleRow] = []  # CHECKED with every market check and cash rule
 
 
 def _pct(a: int, b: int) -> float | None:
@@ -120,6 +158,9 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
     _full_risk(out, stocks, days, p, bundle["market"])
     out.picked = max((r for r in rows if r.first_half_trades * 2 >= MIN_TRADES), key=lambda r: r.first_half_pct, default=None)
     _luck(out, stocks, days, p, bundle["market"], rows)
+    _losses(out, stocks, days, p, bundle["market"])
+    _money(out, stocks, days, p, bundle["market"])
+    out.checks = [r for r in rows for b, x, _ in [r.key.split(".")] if x == CHECKED.get(b) or b in RANKINGS and x in RANKED]
     return out
 
 
@@ -143,6 +184,53 @@ def _luck(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: 
         out.luck.append(LuckRow(key=r.key, label=r.label, return_pct=r.return_pct,
                                 order=_spread([replay(lambda x: [*x[:6], rnd.random()]) for _ in range(TRIES)]),
                                 missed=_spread([replay(lambda x: x if rnd.random() >= MISSED else None) for _ in range(TRIES)])))
+
+
+def _money(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: dict[str, int]) -> None:
+    bullish = {d: m & BULLISH == BULLISH for d, m in market.items() if m & WEEK}
+    for key in WATCHED:
+        rule = BY_KEY[key]
+        views = views_of(stocks, rule, days[0], market)
+        run = lambda amount, extra=None: simulate(views, days, amount, p, rule.min_rr, rule.exit, SLIPPAGE_PCT, rule.slots, extra)
+        by_amount = {a: run(a) for a in AMOUNTS}
+        base, more = by_amount[AMOUNT], run(AMOUNT, (EXTRA, bullish))
+        year = len(days) / 250
+        profit, before, value, unit, units, added, held, times = base.curve[-1][1] - AMOUNT, AMOUNT, 0.0, 1.0, [1.0], 0.0, 0.0, 0
+        for d, value in more.curve:
+            held += added
+            unit *= value / before  # the day's rise or fall, whatever was paid in before
+            units.append(unit)
+            pay = more.flows.get(d, 0.0)
+            times += pay > 0 and added == 0
+            added, before = added + pay, value + pay
+        extra = value - AMOUNT - (sum(more.flows.values()) - more.flows.get(days[-1], 0.0)) - profit
+        out.money.append(MoneyRow(
+            key=key, label=rule.label, returns=[round((r.curve[-1][1] / a - 1) * 100, 1) for a, r in by_amount.items()],
+            base_profit=round(profit), base_year_pct=round(profit / AMOUNT / year * 100, 1), base_drawdown_pct=max_drawdown_pct([AMOUNT, *(v for _, v in base.curve)]),
+            times=times, in_pct=round(held / EXTRA / len(days) * 100, 0), extra_profit=round(extra),
+            extra_year_pct=round(extra / (held / 250) * 100, 1) if held else None, drawdown_pct=max_drawdown_pct(units)))
+
+
+def _losses(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: dict[str, int]) -> None:
+    by = {s["symbol"]: s for s in stocks}
+    for r in out.ideas:
+        rule = BY_KEY[r.key]
+        res = simulate(views_of(stocks, rule, days[0], market), days, AMOUNT, p, rule.min_rr, rule.exit, SLIPPAGE_PCT, rule.slots)
+        lost = [t for t in res.trades if t.closed and t.gross(0) - t.charges.total <= 0]
+        if not lost:
+            continue
+        up = later = 0
+        for t in lost:
+            s = by[t.symbol]
+            a, b = bisect_left(s["days"], t.opened), bisect_left(s["days"], t.closed)
+            if max(s["h"][a:b], default=0.0) >= 2 * t.entry - t.stop0:
+                up += 1
+            elif max(s["h"][b + 1:b + 1 + AFTER], default=0.0) >= 1.1 * t.entry:
+                later += 1
+        n, mean = len(lost), lambda xs: round(sum(xs) / len(xs), 1)
+        out.losses.append(LossRow(key=r.key, label=r.label, losers=n, was_up_pct=round(up / n * 100, 0), rose_later_pct=round(later / n * 100, 0),
+                                  fell_pct=round((n - up - later) / n * 100, 0), stop_pct=mean([(1 - t.stop0 / t.entry) * 100 for t in lost]),
+                                  lost_pct=mean([(t.charges.total - t.gross(0)) / (t.shares * t.entry) * 100 for t in lost])))
 
 
 def _full_risk(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: dict[str, int]) -> None:

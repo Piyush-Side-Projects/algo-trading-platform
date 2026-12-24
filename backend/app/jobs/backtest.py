@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
 INDICES = {
     "nifty50": "https://nsearchives.nseindia.com/content/indices/ind_nifty50list.csv",
+    "nifty100": "https://nsearchives.nseindia.com/content/indices/ind_nifty100list.csv",
     "nifty250": "https://nsearchives.nseindia.com/content/indices/ind_niftylargemidcap250list.csv",  # Nifty LargeMidcap 250
     "nifty500": nse_eod.INDEX_LIST_URLS["nifty500"],
 }
@@ -50,11 +51,11 @@ def load_indices(store: Store, today: date, fetch: Callable[[str], list[dict]], 
     out = {}
     for name, url in INDICES.items():
         old = store.get("INDEX", name)
-        if old and (today - date.fromisoformat(old["refreshed"])).days < REFRESH_DAYS:
+        if old and "sector" in old["members"][0] and (today - date.fromisoformat(old["refreshed"])).days < REFRESH_DAYS:
             out[name] = old["members"]
             continue
         try:
-            rows = [{"symbol": r["symbol"], "isin": r["isin"]} for r in fetch(url)]
+            rows = [{"symbol": r["symbol"], "isin": r["isin"], "sector": r.get("sector", "")} for r in fetch(url)]
             store.put({"pk": "INDEX", "sk": name, "refreshed": today.isoformat(), "members": rows})
             out[name] = rows
         except (nse_eod.NseError, OSError) as e:
@@ -192,18 +193,22 @@ def _lab(stocks: dict, indices: dict, nifty: dict, bundles: BundleStore, invoke:
 
 
 def _headline(bundles: BundleStore) -> dict:
-    """The Test tab's main numbers for the Nifty 500, short enough for the job's log."""
+    """The Test tab's main numbers, short enough for the job's log."""
     out = {}
-    for months in (12, 24):
-        x = (bundles.load("lab", fresh=True) or {}).get("results", {}).get(f"nifty500:{months}")
-        if x:
-            out[f"{months}m"] = {
-                "passed": f"{x['passed']}/{x['tried']}",
-                "picked": x["picked"] and [x["picked"][k] for k in ("key", "first_half_pct", "second_half_pct")],
-                "key trades win needs half1 half2 drawdown fullrisk": [" ".join(str(r[k]) for k in (
-                    "key", "trades", "win_rate_pct", "needed_win_pct", "first_half_pct", "second_half_pct", "max_drawdown_pct", "full_risk_pct")) for r in x["ideas"]],
-                "dip cases turned half1 half2": [" ".join(str(r[k]) for k in ("dip", "cases", "turned_pct", "first_half_pct", "second_half_pct")) for r in x["dips"]],
-                "luck": [f"{r['key']} {r['return_pct']} order {list(r['order'].values())} missed {list(r['missed'].values())}" for r in x["luck"]]}
+    text = lambda rows, keys: [" ".join(str(r[k]) for k in keys.split()) for r in rows]
+    for name, x in ((bundles.load("lab", fresh=True) or {}).get("results", {})).items():
+        universe, months = name.split(":")
+        if months not in ("12", "24") or universe != "nifty500" and months == "12":
+            continue
+        row = "key calls no_money trades first_half_pct second_half_pct max_drawdown_pct"
+        out[f"{universe} {months}m"] = {
+            "passed": f"{x['passed']}/{x['tried']}", "checks " + row: text(x["checks"], row)}
+        if universe == "nifty500":
+            out[f"{universe} {months}m"] |= {
+                "ideas " + row + " win needs fullrisk": text(x["ideas"], row + " win_rate_pct needed_win_pct full_risk_pct"),
+                "luck": [f"{r['key']} {r['return_pct']} order {list(r['order'].values())} missed {list(r['missed'].values())}" for r in x["luck"]],
+                "losses key losers wasup roselater fell stop lost": text(x["losses"], "key losers was_up_pct rose_later_pct fell_pct stop_pct lost_pct"),
+                "money (amounts, then extra)": text(x["money"], "key returns base_profit base_year_pct base_drawdown_pct times in_pct extra_profit extra_year_pct drawdown_pct")}
     return out
 
 
@@ -252,7 +257,7 @@ def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | 
         for n in parts:
             stocks.update((bundles.load(f"part-{n:02d}", fresh=True) or {}).get("stocks", {}))
         nifty = {signals.ist_day(c).isoformat(): c.close for c in LongHistory(candles, today, long_history).load(NIFTY)}
-        market = strong.enrich(stocks, nifty)
+        market = strong.enrich(stocks, nifty, {m["isin"]: m.get("sector", "") for rows in indices.values() for m in rows})
         bundles.save("ready", {"stocks": stocks, "market": market, "indices": {k: [m["isin"] for m in v] for k, v in indices.items()}, "as_of": today.isoformat(),
                                "stocks_ready": ready, "stocks_total": len(members),
                                "nifty": nifty})

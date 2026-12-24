@@ -15,7 +15,7 @@ for run in $(seq 1 "${MAX_RUNS:-3}"); do
   echo "Run $run: invoking $fn with $payload (can take up to 15 minutes)"
   meta=$(aws lambda invoke --function-name "$fn" --payload "$payload" --cli-binary-format raw-in-base64-out \
     --cli-read-timeout 960 --log-type None --query FunctionError --output text "$out")
-  body=$(head -c 3500 "$out" | tr '\n' ' ')
+  body=$(head -c 16000 "$out" | tr '\n' ' ')
   echo "$body"
   if [ "$meta" != "None" ] && [ -n "$meta" ]; then
     echo "::error title=$fn failed::$body"
