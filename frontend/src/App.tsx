@@ -1,6 +1,6 @@
 // Trading cockpit: 44px top bar, positions + scanner rail (260px), center workspace, call panel (320px). See DESIGN.md.
 import { useEffect, useState } from "react";
-import { CandlestickChart, ChartNoAxesCombined, FlaskConical, LayoutDashboard, ListChecks, NotebookPen, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Settings, Wallet } from "lucide-react";
+import { CandlestickChart, ChartNoAxesCombined, FlaskConical, LayoutDashboard, NotebookPen, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Settings, Wallet } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { DeskProvider, useDesk } from "./terminal/desk";
@@ -13,19 +13,17 @@ import KiteView from "./terminal/KiteView";
 import JournalView from "./terminal/JournalView";
 import ReportView from "./terminal/ReportView";
 import TestView from "./terminal/TestView";
-import RulesView from "./terminal/RulesView";
 import CheckInDialog from "./terminal/CheckInDialog";
 import SettingsView from "./settings/SettingsPanel";
 import { loadSettings } from "./settings/store";
 
-type View = "dashboard" | "chart" | "kite" | "journal" | "report" | "rules" | "test" | "settings";
+type View = "dashboard" | "chart" | "kite" | "journal" | "report" | "test" | "settings";
 const VIEWS: { key: View; label: string; icon: typeof CandlestickChart }[] = [
   { key: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { key: "chart", label: "Chart", icon: CandlestickChart },
   { key: "kite", label: "Portfolio", icon: Wallet },
   { key: "journal", label: "Journal", icon: NotebookPen },
   { key: "report", label: "Report", icon: ChartNoAxesCombined },
-  { key: "rules", label: "Rules", icon: ListChecks },
   { key: "test", label: "Test", icon: FlaskConical },
   { key: "settings", label: "Settings", icon: Settings },
 ];
@@ -131,7 +129,7 @@ function Cockpit() {
 
         <main className="flex min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1">
-            {view === "dashboard" ? <DashboardView /> : view === "chart" ? <ChartWorkspace /> : view === "kite" ? <KiteView /> : view === "journal" ? <JournalView /> : view === "report" ? <ReportView /> : view === "rules" ? <RulesView /> : view === "test" ? <TestView /> : <SettingsView />}
+            {view === "dashboard" ? <DashboardView /> : view === "chart" ? <ChartWorkspace /> : view === "kite" ? <KiteView /> : view === "journal" ? <JournalView /> : view === "report" ? <ReportView /> : view === "test" ? <TestView /> : <SettingsView />}
           </div>
         </main>
 

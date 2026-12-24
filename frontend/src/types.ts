@@ -371,12 +371,6 @@ export interface BuyOrder {
   shares: number | null; amount: number | null; risk: number | null; risk_pct: number | null; risk_money: number | null; cut: string;
 }
 export interface Buys { as_of: string | null; market: MarketCheck | null; note: string; orders: BuyOrder[] }
-export interface RuleGroup { title: string; rules: string[] }
-export interface Strategy {
-  rule: string; base: RuleGroup; on_top: RuleGroup[];
-  evidence: { trades: number; return_pct: number; first_year_pct: number; second_year_pct: number; fall_pct: number | null;
-    random_low: number | null; random_middle: number | null; random_high: number | null; tried: number } | null;
-}
 export type Phase = "before" | "during" | "after";
 export interface CheckIn { id: string; plan_id: string | null; symbol: string; phase: Phase; side: Side; quantity: number; price: number; ts: string | null; message: string }
 export interface SyncResult {

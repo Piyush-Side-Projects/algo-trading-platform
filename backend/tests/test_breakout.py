@@ -303,13 +303,7 @@ def test_the_evening_job_calls_alerts_and_keeps_what_the_sell_rule_needs(world, 
     assert any("Log in to Kite" in a["body"] for a in store2.alerts() if a["kind"] == "opportunity")
 
 
-def test_the_rules_in_words_use_the_numbers_of_the_code(monkeypatch):
-    p = RiskParams()
-    text = str(breakout.describe(p))
-    for x in ("80%", "last 20 days", "1.5x", "top 30%", "0.5%", "both the Nifty 50 and its sector", "It never moves"):
-        assert x in text
-    monkeypatch.setattr(settings, "live_rule", "lead.alone50.nifty50")
-    assert "only while the Nifty 50 is above its own" in str(breakout.describe(p))
+def test_only_the_tested_ways_to_sell_can_be_live(monkeypatch):
     for bad in ("wide.weak50.nifty50", "lead.atr3.nifty50", "nonsense"):
         monkeypatch.setattr(settings, "live_rule", bad)
         with pytest.raises(ValueError):
