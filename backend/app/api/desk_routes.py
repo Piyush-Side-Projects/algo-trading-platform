@@ -8,9 +8,10 @@ from pydantic import BaseModel
 from app.api import deps
 from app.api.cloud_routes import quotes
 from app.api.routes import _specs
+from app.backtest.store import BundleStore, get_bundle_store
 from app.broker import BrokerAccount, BrokerNotConnected
 from app.broker.base import AccountFunds, AccountStatus, BrokerOrder, BrokerPosition, Fill, Holding, account_value
-from app.calls.breakout import BuyOrder, plan_orders
+from app.calls.breakout import BuyOrder, describe, plan_orders
 from app.calls.desk import CheckIn, CheckInAnswer, SyncResult, TradeDesk
 from app.calls.manage import PositionCall
 from app.calls.sizing import read_balance
@@ -121,7 +122,7 @@ def answer_check_in(check_in_id: str, a: CheckInAnswer, d: TradeDesk = Depends(d
     return d.answer(check_in_id, a)
 
 
-# ---------- tonight's buys ----------
+# ---------- tonight's buys and the live rules ----------
 
 class Buys(BaseModel):
     as_of: str | None = None  # the evening of the scan
@@ -145,6 +146,39 @@ def buys(g: RiskGate = Depends(deps.fresh_gate), a: BrokerAccount = Depends(deps
             live = {}
     orders = plan_orders(rows, g, read_balance(a) if called else None, now, live)
     return Buys(as_of=head["as_of"], market=head["market"], note=(head.get("sources") or {}).get("live_rules", ""), orders=orders)
+
+
+class Evidence(BaseModel):
+    """What the Test tab measured for the live rules: Nifty 500, 2 years, ₹1 lakh (backtest/lab.py)."""
+    trades: int
+    return_pct: float
+    first_year_pct: float
+    second_year_pct: float
+    fall_pct: float | None = None
+    random_low: float | None = None  # the same calls bought in random order: 1 in 10 did worse, the middle, 1 in 10 did better
+    random_middle: float | None = None
+    random_high: float | None = None
+    tried: int  # how many setups were compared: the best of many always looks better than it is
+
+
+class Strategy(BaseModel):
+    rule: str
+    base: dict
+    on_top: list[dict]
+    evidence: Evidence | None = None
+
+
+@router.get("/strategy", response_model=Strategy)
+def strategy(g: RiskGate = Depends(deps.fresh_gate), bundles: BundleStore = Depends(get_bundle_store)):
+    """The live rules in words, with the numbers the code uses, and what the test measured for them."""
+    out = Strategy(**describe(g.params))
+    lab = ((bundles.load("lab") or {}).get("results") or {}).get("nifty500:24") or {}
+    row = next((x for x in lab.get("stay_exits", []) if x["key"] == out.rule), None)
+    if row:
+        luck = next((x["order"] for x in lab.get("luck", []) if x["key"] == out.rule), {})
+        out.evidence = Evidence(trades=row["trades"], return_pct=row["return_pct"], first_year_pct=row["first_half_pct"], second_year_pct=row["second_half_pct"],
+                                fall_pct=(row.get("fall") or {}).get("pct"), random_low=luck.get("low"), random_middle=luck.get("middle"), random_high=luck.get("high"), tried=lab["tried"])
+    return out
 
 
 # ---------- management calls ----------

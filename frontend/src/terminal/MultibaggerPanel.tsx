@@ -25,7 +25,7 @@ export default function MultibaggerPanel({ g, pos }: { g: GrowthRow; pos?: Posit
     setBusy(true); setError("");
     try { setMultibagger(await call); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
-  const all = m?.hand_checks ?? [], ticked = g.hand.length;
+  const all = m?.hand_checks ?? [], byFiling = (k: string) => g.filed[k]?.ok === true, ticked = all.filter((h) => byFiling(h.key) || g.hand.includes(h.key)).length;
   const toggle = (k: string) => act(api.changeMultibagger(g.symbol, { hand: g.hand.includes(k) ? g.hand.filter((x) => x !== k) : [...g.hand, k] }));
   const last = live[g.symbol]?.ltp ?? g.price?.close;
   const first = kite?.account_value ? (kite.account_value * g.full_pct) / 200 : null;
@@ -56,16 +56,29 @@ export default function MultibaggerPanel({ g, pos }: { g: GrowthRow; pos?: Posit
 
       {g.stage !== "dropped" && !g.checked && all.length > 0 && (
         <div>
-          <h3 className="mb-1 flex items-baseline justify-between text-[12px] font-medium text-fg-2">Check these yourself<span className="num font-normal text-fg-3">{ticked} of {all.length}</span></h3>
+          <h3 className="mb-1 flex items-baseline justify-between text-[12px] font-medium text-fg-2">Checks before you buy<span className="num font-normal text-fg-3">{ticked} of {all.length}</span></h3>
           <ul>
-            {all.map((h) => (
-              <li key={h.key}>
-                <label className="flex cursor-pointer items-start gap-2 rounded-sm py-1.5 hover:bg-elevated">
-                  <input type="checkbox" checked={g.hand.includes(h.key)} disabled={busy} onChange={() => toggle(h.key)} className="mt-0.5 size-3.5 shrink-0 accent-[var(--accent-cta)]" />
-                  <span className="text-[12px] leading-snug text-fg">{h.text}<span className="block text-[11px] text-fg-3">{h.where}</span></span>
-                </label>
-              </li>
-            ))}
+            {all.map((h) => {
+              const said = g.filed[h.key];
+              return (
+                <li key={h.key}>
+                  {byFiling(h.key) ? (
+                    <div className="flex gap-2 py-1.5">
+                      <StatusIcon s="ok" />
+                      <span className="text-[12px] leading-snug text-fg">{said.text}<span className="block text-[11px]"><Out href={said.link}>Filing</Out></span></span>
+                    </div>
+                  ) : (
+                    <div className="py-1.5">
+                      <label className="flex cursor-pointer items-start gap-2 rounded-sm hover:bg-elevated">
+                        <input type="checkbox" checked={g.hand.includes(h.key)} disabled={busy} onChange={() => toggle(h.key)} className="mt-0.5 size-3.5 shrink-0 accent-[var(--accent-cta)]" />
+                        <span className="text-[12px] leading-snug text-fg">{h.text}{!said && <span className="block text-[11px] text-fg-3">{h.where}</span>}</span>
+                      </label>
+                      {said && <p className={cn("mt-0.5 pl-[22px] text-[12px] leading-snug", said.ok === false ? "text-bear" : "text-fg-2")}>{said.text}. <Out href={said.link}>Filing</Out></p>}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
           <div className="mt-1 flex gap-4 text-[12px]">
             <Out href={`https://www.screener.in/company/${encodeURIComponent(g.symbol)}/`}>Screener page</Out>
@@ -84,7 +97,6 @@ export default function MultibaggerPanel({ g, pos }: { g: GrowthRow; pos?: Posit
           <ChevronRight size={12} strokeWidth={1.5} className="transition-transform group-open:rotate-90" />When to sell it
         </summary>
         <ul className="mt-2 flex list-disc flex-col gap-1 pl-4 text-[12px] leading-snug text-fg">{m?.sell.map((s) => <li key={s}>{s}</li>)}</ul>
-        <p className="mt-2 text-[11px] leading-snug text-fg-3">These rules are judgement. They have not been tested on past prices.</p>
       </details>
 
       <div className="flex flex-col gap-2 border-t border-hairline pt-3">

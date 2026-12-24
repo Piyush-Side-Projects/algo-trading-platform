@@ -16,16 +16,35 @@ import tempfile
 import time
 from abc import ABC, abstractmethod
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import datetime, time as clock, timedelta, timezone
 from functools import lru_cache
 
 from app.core.models import Candle
 
+IST = timezone(timedelta(hours=5, minutes=30))
 CACHE_SECONDS = 600
 # Series kept in memory per warm Lambda. Unbounded, the evening job held every stock's 1h + 1d bars at once
 # (~1M Candle objects for 376 stocks) and ran out of its 1 GB once Upstox 1h data started to load.
 CACHE_MAX_SERIES = 64
 COLUMNS = "{'ts': 'BIGINT', 'open': 'DOUBLE', 'high': 'DOUBLE', 'low': 'DOUBLE', 'close': 'DOUBLE', 'volume': 'BIGINT'}"
+
+
+def one_a_day(candles: list[Candle]) -> list[Candle]:
+    """Daily bars start at 9:15 IST. Files saved before 24 Dec 2026 also hold Upstox's own midnight stamps, which stood beside
+    NSE's bar of the same day and doubled it. The midnight bar wins: Upstox adjusts for splits and bonuses, NSE's files don't."""
+    midnight = {}
+    for c in candles:
+        at = c.ts.astimezone(IST)
+        if at.hour == at.minute == 0:
+            midnight[at.replace(hour=9, minute=15).astimezone(timezone.utc)] = c
+    if not midnight:
+        return candles
+    rest = [c for c in candles if c.ts not in midnight and c.ts.astimezone(IST).time() != clock(0, 0)]
+    return sorted([*rest, *(c.model_copy(update={"ts": ts}) for ts, c in midnight.items())], key=lambda c: c.ts)
+
+
+def is_daily(interval: str) -> bool:
+    return interval.split("-")[0] == "1d"  # also the longer history of the Test tab, "1d-3y"
 
 
 def merge_candles(old: list[Candle], new: list[Candle]) -> list[Candle]:
@@ -69,6 +88,7 @@ class CandleStore(ABC):
 
     def save(self, key: str, interval: str, candles: list[Candle], replace: bool = False) -> list[Candle]:
         """Merge new bars into the stored series (or replace it, e.g. after a split refetch). Returns the result."""
+        candles = one_a_day(candles) if is_daily(interval) else candles
         merged = sorted(candles, key=lambda c: c.ts) if replace else merge_candles(self.load(key, interval), candles)
         self._write(key, interval, merged)
         return merged
@@ -79,7 +99,8 @@ class MemoryCandleStore(CandleStore):
         self.data: dict[tuple[str, str], list[Candle]] = {}
 
     def load(self, key: str, interval: str) -> list[Candle]:
-        return list(self.data.get((key, interval), []))
+        out = self.data.get((key, interval), [])
+        return list(one_a_day(out) if is_daily(interval) else out)
 
     def _write(self, key: str, interval: str, candles: list[Candle]) -> None:
         self.data[(key, interval)] = list(candles)
@@ -117,6 +138,7 @@ class S3CandleStore(CandleStore):
                     return []
                 raise
             out = from_parquet(path)
+        out = one_a_day(out) if is_daily(interval) else out
         self._remember((key, interval), out)
         return list(out)
 

@@ -8,6 +8,8 @@ market   every 5 minutes, 9:15-15:35 IST: new fills booked (saved in DynamoDB) w
          from before the app adopted, and alerts when a management call asks to change the stop-loss, book or exit
 growth   every 30 minutes, 8:25 AM to 11:55 PM IST, every day: exchange filings of the Multibagger list and held stocks, their
          figures after new results, and the search for new companies every Saturday (app/growth)
+filings  every 5 minutes, 8 AM to midnight IST, every day: keeps the links of the results and shareholding files on NSE, and reads
+         those of the Multibagger stocks (app/growth/filings.py)
 backtest every 20 minutes, 7:00-9:40 PM IST: works out past calls for the Test tab; quits at once when up to date
 The evening, morning, market and growth runs end by sending new alerts to Telegram and web push (app/notify/dispatch.py), once each.
 """
@@ -94,6 +96,18 @@ def _growth_prices(store) -> dict | str:
     except Exception as e:  # never in the way of the scan's own alerts
         logging.exception("multibagger price check failed")
         return f"failed: {e}"
+
+
+def filings(event, context):
+    from app.cloud.store import get_store
+    from app.growth import filings
+
+    store = get_store()
+    result = {"collected": filings.collect(store), **filings.read(store)}
+    if result["changed"]:
+        result["delivered"] = _deliver(store)
+    logging.info("filings: %s", result)
+    return result
 
 
 def growth(event, context):

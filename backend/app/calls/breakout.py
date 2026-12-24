@@ -313,3 +313,41 @@ def manage(plan: TradePlan, candles: Sequence[Candle], opened: date, held: int, 
     else:
         detail = f"Under its {n}-day average of {line:,.2f}, {HOLD_WHY[exit]}."
     return PositionCall(**base, action="hold", headline=f"Hold. Stop {stop:,.2f}", detail=detail)
+
+
+# ---------- the rules in words ----------
+
+def describe(p) -> dict:
+    """The base and every rule on top of it, for the Rules tab. The numbers are the ones the code above uses."""
+    rule, f = live_rule(), filter_rules()
+    sells = {
+        "weak50": "Sell at the next open after a close under its 50-day average, but only if it also did worse than both the Nifty 50 and its sector over 20 days.",
+        "alone50": "Sell at the next open after a close under its 50-day average, but only while the Nifty 50 is above its own 50-day average.",
+        "avg50": "Sell at the next open after a close under its 50-day average.",
+    }
+    holds = {"weak50": "A stock that only falls along with the market or its sector is held.", "alone50": "While the whole market is weak, it is held.", "avg50": ""}
+    return {
+        "rule": rule.key,
+        "base": {"title": "The base: a strong stock breaks out", "rules": [
+            f"It rose more than {strong.LEAD_RS:.0%} of all stocks over the last 3 months.",
+            "It closes above its 50-day average.",
+            f"It closes above its highest price of the last {strong.HIGH_DAYS} days.",
+            f"The day's volume is {strong.LEAD_VOLUME:g}x its usual or more.",
+            f"It closes in the top {1 - strong.LEAD_CLOSE:.0%} of the day's range."]},
+        "on_top": [
+            {"title": "When to buy", "rules": [
+                "Only while the Nifty 50 closes above its 50-day average. Under it, no new buys.",
+                f"Only stocks at ₹{f.min_price:g} or more that trade ₹{f.min_turnover_cr:g} crore a day, and not under ASM / GSM surveillance.",
+                "Buy at the next day's open. That one day only: a missed buy is not chased.",
+                f"At most {p.max_new_trades_day} new trades a day, strongest stock first." if p.max_new_trades_day else "Strongest stock first."]},
+            {"title": "How much", "rules": [
+                f"Lose at most {risk_pct_of(p):g}% of your real Kite account if the stop-loss is hit.",
+                f"At most {p.max_position_pct:g}% of the account in one stock, and only with free cash.",
+                *([f"Half the risk after {p.halve_after_losses} losses in a row, until a win."] if p.halve_after_losses else []),
+                f"No new buys for the rest of the week after losing {p.weekly_limit_r:g}R (1R is the money risked on one trade)."]},
+            {"title": "When to sell", "rules": [
+                f"Stop-loss {strong.STOP_ATR:g} average day-ranges under the breakout close, {strong.MAX_RISK:.0%} at most. It never moves.",
+                " ".join(x for x in (sells[rule.exit], holds[rule.exit]) if x),
+                "No target: a rising stock is kept."]},
+        ],
+    }

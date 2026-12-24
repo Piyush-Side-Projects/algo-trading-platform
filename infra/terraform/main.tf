@@ -57,6 +57,15 @@ locals {
       retries     = 0
       writes_s3   = false
     }
+    filings = {
+      handler     = "app.lambda_handler.filings"
+      description = "Results and shareholding files on NSE: auditor, related-party deals and pledges of the Multibagger stocks."
+      memory      = 512
+      timeout     = 240
+      schedule    = "cron(*/5 8-23 ? * * *)" # the feeds name only the last 20 files
+      retries     = 0
+      writes_s3   = false
+    }
     backtest = {
       handler     = "app.lambda_handler.backtest"
       description = "Past calls of every Nifty 500 stock for the Test tab; calls itself for shares of the stocks, several at a time."

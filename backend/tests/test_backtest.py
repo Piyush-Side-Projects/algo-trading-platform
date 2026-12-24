@@ -15,7 +15,7 @@ from app.analysis.range_liquidity import LiquidityRankParams
 from app.analysis.resample import STEP, weekly
 from app.analysis.seven_stage import StageParams
 from app.analysis.ote import RuleTweaks
-from app.backtest import footprints, lab, rallies, regimes, report, setups, signals, stay, strong
+from app.backtest import avoid, footprints, lab, rallies, regimes, report, setups, signals, stay, strong, volume_test
 from app.backtest.charges import buy_charges, sell_charges
 from app.backtest.rules import BUYS, BY_KEY, CALLED, COMBOS, EXITS, RuleSet, breakout
 from app.backtest.report import months_back, run_test
@@ -401,6 +401,118 @@ def test_gauges_never_use_later_prices():
     assert (got[live.rules].return_pct, got[live.rules].trades) == (round(live.return_pct, 1), live.trades) and len(got) == 2 * (1 + 2 * len(regimes.PLANS))
     seen = regimes.gauge_rows(rows, days, b["market"], nifty)
     assert sum(r.calls for r in seen if r.gauge == "stock") == sum(k.calls for k in regimes.followed(rows, days, b["market"], nifty)) > 0
+
+
+def test_indicators_of_a_call():
+    s, nifty = market_of(1, 330)
+    s = s["I0"]
+    d = s["days"][300]
+    call = {d: ["buy", 100.0, 92.0, 0, 0, "s", 0.5]}
+    row = avoid.indicators(s, call, nifty)[d]
+    assert set(row) == set(avoid.LABELS) and row["stop"] == pytest.approx(8.0) and None not in row.values()
+    c = s["c"][281:301]
+    sd = (sum((x - sum(c) / 20) ** 2 for x in c) / 20) ** 0.5
+    assert row["boll"] == pytest.approx((c[-1] - (sum(c) / 20 - 2 * sd)) / (4 * sd))
+    assert row["wma20"] == pytest.approx((c[-1] / (sum((i + 1) * x for i, x in enumerate(c)) / 210) - 1) * 100)
+    assert 0 <= row["stoch"] <= 100 and 0 <= row["adx"] <= 100 and 0 <= row["rsi_week"] <= 100
+    cut = {**s, **{k: s[k][:301] for k in ("days", *"ohlcv")}}  # nothing after that evening is used
+    assert avoid.indicators(cut, call, {k: x for k, x in nifty.items() if k <= d})[d] == row
+    up = [float(100 + i) for i in range(60)]
+    assert avoid.adx([x + 1 for x in up], [x - 1 for x in up], up)[-1] == pytest.approx(100)
+    assert avoid.adx([11.0] * 60, [9.0] * 60, [10.0] * 60)[-1] == 0
+
+
+def test_filters_against_losing_trades():
+    stocks, nifty = market_of(60)
+    b = {"stocks": stocks, "indices": {"nifty500": list(stocks)}, "nifty": nifty, "market": strong.enrich(stocks, nifty)}
+    rows, days, _ = report.period(b, 6, "nifty500")
+    r = avoid.losses(rows, days, lab.AMOUNT, RiskParams(), b["market"], nifty, BY_KEY[settings.live_rule], 2)
+    live = run_test(b, 6, "nifty500", lab.AMOUNT)
+    assert r.calls >= 60 and (r.live.return_pct, r.live.trades, r.live.skipped) == (round(live.return_pct, 1), live.trades, 0)
+    assert len(r.usual) == len(avoid.USUAL) and r.learned and all(f.losers + f.winners == f.skipped for f in [*r.learned, *r.usual])
+    # another order buys the same calls, so the first row is the live setup itself
+    assert [o.label for o in r.orders] == ["Live order", *avoid.FIRST] and (r.orders[0].return_pct, r.orders[0].trades) == (r.live.return_pct, r.live.trades)
+    assert all(0 <= x <= 100 for o in r.orders for x in o.beats_pct)
+    # a new listing has no weekly RSI yet: its call comes last
+    views = report.views_of(rows, BY_KEY[settings.live_rule], days[0], b["market"])
+    none = {(v["symbol"], d): dict.fromkeys(avoid.LABELS) for v in views for d in v["signals"]}
+    assert len(avoid.orders(views, days, lab.AMOUNT, RiskParams(), BY_KEY[settings.live_rule], none, 1)) == 5
+    assert avoid._worst_third([(float(i), 1.0 if i < 40 else -1.0) for i in range(60)]) == (39.0, True)
+    assert avoid._worst_third([(float(i), -1.0 if i < 20 else 1.0) for i in range(60)]) == (20.0, False)
+
+
+def test_a_volume_profile():
+    # a wide day with little volume, then most of it between 100 and 110
+    p = volume_test.Profile([150.0, 110.0, 110.0], [50.0, 100.0, 100.0], [100.0, 900.0, 900.0], 0, 2)
+    assert 100 <= p.val <= p.poc <= p.vah <= 111 and p.core == pytest.approx((100, 111)) and sum(p.at) == pytest.approx(1900)
+    assert p.share(100, 110) > volume_test.THICK and p.share(120, 140) < volume_test.THIN and p.share(151, 160) == 0
+    assert p.next_thick(60) == pytest.approx(100) and p.next_thick(40) == pytest.approx(100) and p.next_thick(105) is None and p.next_thick(200) is None
+
+
+def test_volume_profile_calls_never_use_later_prices():
+    stocks, nifty = market_of(40, 500)
+    strong.enrich(stocks, nifty)
+    seen = {k: 0 for k in volume_test.SETUPS}
+    for s in stocks.values():
+        whole = volume_test.Reader(s)
+        every = whole.signals()
+        for keep in (330, 407):
+            cut = volume_test.Reader({**s, **{x: s[x][:keep] for x in ("days", *"ohlcv", "signs")}})
+            last = s["days"][keep - 1]
+            assert cut.signals() == {k: {d: x for d, x in calls.items() if d <= last} for k, calls in every.items()}
+            sig = ["buy", s["c"][keep - 1], s["c"][keep - 1] * 0.92]
+            assert cut.passes(keep - 1, sig) == whole.passes(keep - 1, sig) and set(whole.passes(keep - 1, sig)) == set(volume_test.FILTERS)
+            assert cut.naked(keep - 1, s["c"][keep - 1]) == whole.naked(keep - 1, s["c"][keep - 1])
+        for k, calls in every.items():
+            seen[k] += len(calls)
+            for _, price, stop, t1, final, _ in calls.values():
+                assert stop < price < (t1 or final) <= final and price - stop <= price * volume_test.MAX_RISK + 0.01
+    assert all(seen.values())
+
+
+def test_a_volume_profile_call_alone_ends_as_in_the_replay():
+    stocks, nifty = market_of(30, 500)
+    strong.enrich(stocks, nifty)
+    done = 0
+    for s in stocks.values():
+        for d, sig in volume_test.Reader(s).signals()["back"].items():
+            i = s["days"].index(d)
+            days = s["days"][i:]
+            r = simulate([{**s, "events": {}, "signals": {d: sig}}], days, 100_000_000, FLAT, volume_test.MIN_REWARD, "today", report.SLIPPAGE_PCT)
+            got = volume_test.outcome(s, i, sig)
+            assert bool(r.trades) == (got is not None)
+            for t in r.trades:  # charges are a little different for a large amount
+                assert got == pytest.approx(t.gross(r.marks.get(t.symbol, 0.0)) / t.risk, abs=volume_test.COST * t.entry / (t.entry - t.stop0) + 0.01)
+                done += 1
+    assert done > 20
+
+
+def test_volume_profile_next_to_the_live_setup():
+    stocks, nifty = market_of(40, 400)
+    b = {"stocks": stocks, "indices": {"nifty500": list(stocks)}, "nifty": nifty, "market": strong.enrich(stocks, nifty)}
+    rows, days, _ = report.period(b, 6, "nifty500")
+    live = run_test(b, 6, "nifty500", lab.AMOUNT)
+    x = volume_test.run(rows, days, lab.AMOUNT, RiskParams(), b["market"], BY_KEY[settings.live_rule], 2)
+    assert (x.joined[0].return_pct, x.joined[0].trades) == (round(live.return_pct, 1), live.trades) and live.trades
+    assert len(x.alone) == 2 * len(volume_test.SETUPS) and len(x.money) == 4 * len(volume_test.SETUPS) and len(x.joined) == 2 + len(volume_test.OWN)
+    assert [f.key for f in x.filters] == list(volume_test.FILTERS) and all(f.skip_pct is None or f.skipped for f in x.filters) and any(f.skipped for f in x.filters)
+    assert all(f.return_pct == x.joined[0].return_pct for f in x.filters if not f.skipped)
+
+
+def test_the_rule_from_many_start_dates(monkeypatch):
+    monkeypatch.setattr(regimes, "YEAR", 60)
+    stocks, nifty = market_of()
+    b = {"stocks": stocks, "indices": {"nifty500": list(stocks)}, "nifty": nifty, "market": strong.enrich(stocks, nifty)}
+    rows, days, _ = report.period(b, 6, "nifty500")
+    rule = BY_KEY[settings.live_rule]
+    got = {r.way: r for r in regimes.proof(rows, days, lab.AMOUNT, RiskParams(), b["market"], nifty, rule, 1)}
+    starts = len(range(0, len(days) - 60 + 1, regimes.START_EVERY))
+    assert list(got) == list(regimes.WAYS) and all(r.runs == starts * 2 and len(r.by_start) == starts for r in got.values())
+    assert got["live"].gain_pct == got["live"].better_pct == 0 and got["always 2x"].middle_pct != got["live"].middle_pct
+    monkeypatch.setattr(regimes, "START_EVERY", 1000)  # one start: the live setup is the plain replay of those days
+    one = regimes.proof(rows, days, lab.AMOUNT, RiskParams(), b["market"], nifty, rule, 0)[0]
+    plain = simulate(report.views_of(rows, rule, days[0], b["market"]), days[:60], lab.AMOUNT, RiskParams(), rule.min_rr, rule.exit, report.SLIPPAGE_PCT, rule.slots)
+    assert one.middle_pct == round((plain.curve[-1][1] / lab.AMOUNT - 1) * 100, 1)
 
 
 def test_a_price_jump_while_owned_is_listed():
@@ -852,6 +964,13 @@ def test_the_job_tries_the_combinations_only_when_something_changed(monkeypatch)
     monkeypatch.setattr(lab, "PERIODS", (3, 12))
     bs.save("lab", {})
     assert set(job.run(st, cs, bs, **kw)["results"]) >= {"nifty500 12m"}
+    assert len(bs.load("lab")["results"]["nifty500:12"]["levers"]) == len(regimes.LEVERS)  # worked out in a run of its own, then merged
+    real = lab.extra
+    monkeypatch.setattr(lab, "extra", lambda *a: 1 / 0)
+    bs.save("lab", {})
+    broken = job.run(st, cs, bs, **kw)
+    assert broken["combinations_updated"] and "market nifty500" in broken["notes"] and set(broken["results"]) >= {"nifty500 12m"}
+    monkeypatch.setattr(lab, "extra", real)
     monkeypatch.setattr(lab, "PERIODS", (3,))
     bs.save("lab", {})
     job.run(st, cs, bs, **kw)

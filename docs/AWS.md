@@ -17,7 +17,8 @@ EventBridge Scheduler, weekdays 6:30 PM IST ─▶ evening Lambda
 | --- | --- | --- |
 | API | Lambda function URL | Refuses any request without a valid Cloudflare Access token (401/403), so the URL is useless on its own. No CORS: the browser only talks to the UI's own address. |
 | Evening scan | Lambda, 15 min max | Nifty 200, weekly hard filters, badges; see `backend/app/jobs/evening.py` |
-| Multibagger list | Lambda, every 30 min 8:25 AM-11:55 PM, every day | Company filings of the listed and held stocks (NSE's RSS files on nsearchives), their figures after new results, and the search through all NSE companies every Saturday (Upstox fundamentals, spread over several runs) |
+| Multibagger filings | Lambda, every 5 min 8 AM-midnight, every day | Links of every results and shareholding file on NSE; for the listed stocks the auditor's word, deals with related firms and pledged shares are read from them |
+| Multibagger list | Lambda, every 30 min 8:25 AM-11:55 PM, every day | Company filings of the listed and held stocks (NSE's RSS files on nsearchives), their figures after new results, and the search through all NSE companies every Saturday (Upstox fundamentals, spread over several runs; never during market hours or the evening scan) |
 | Past calls | Lambda, every 20 min 7:00-9:40 PM | For the Test tab: what the app would have said on each past evening, for every Nifty 500 stock. The job calls itself for 20 shares of the stocks, several at a time (at most half of the account's parallel Lambda limit, Service Quotas > Lambda > Concurrent executions), and works out only what is missing: each evening one day, a new or changed rule set only for itself, everything after a change to the shared analysis code. The test's own 3 years of Daily candles come from Upstox once per stock (`candles/1d-3y/`), then grow with the live ones. Shares are `backtest/part-NN.json.gz` in the candles bucket, the result is `backtest/ready.json.gz` |
 | State | DynamoDB, on-demand, 1 table | Keys in `backend/app/cloud/store.py`; conditional writes so retries never alert twice |
 | Candles | S3, Parquet (DuckDB) | `candles/1d/<ISIN>.parquet`, `candles/1h/<ISIN>.parquet` |
@@ -150,12 +151,12 @@ new alerts go to Telegram and to every phone / iPad / desktop that allowed notif
   They aren't split-adjusted, so a stock's series starts after its last >35% overnight gap (split / bonus).
 - **NSE index close files** (`ind_close_all_DDMMYYYY.csv`): Nifty 50 daily bars for the Report benchmark.
 - **Upstox historical candles and live prices** (`api.upstox.com/v3`): needs the Upstox Analytics Token (read-only,
-  valid a year) as GitHub secret `UPSTOX_ACCESS_TOKEN`; without it Upstox answers AWS with 403. Used for 1h bars for 4H (about 8 months on first load, then the last few days) and
+  valid a year) as GitHub secret `UPSTOX_ACCESS_TOKEN`; without it Upstox answers AWS with 403. Used for live prices and today's candle in the app, 1h bars for 4H (about 8 months on first load, then the last few days) and
   split-adjusted daily history for backfills and splits. Hourly comes one quarter per request; calls are spaced under
   Upstox's limits (500 a minute, 2,000 per 30 minutes). After 8 failures in a row the job stops asking for that run;
   series then carry `status: stale | missing` and calls say "Daily-only". Yahoo was dropped: it answers AWS with 429.
-- **NSE lists**: Nifty 200 constituents (symbol, ISIN, sector), F&O ban (archive CSV), ASM/GSM and results calendar
-  (nseindia.com APIs, which often refuse cloud servers). Results dates fall back to the board meetings RSS on
+- **NSE lists**: Nifty 200 constituents (symbol, ISIN, sector), F&O ban (archive CSV), ASM/GSM (the daily surveillance
+  indicator file `REG1_IND`, archive CSV, read every evening) and the results calendar (a nseindia.com API, which often refuses cloud servers). Results dates fall back to the board meetings RSS on
   nsearchives, matched on company name; a results calendar outage only shows on the badge, not as a data alert. A list that can't be fetched shows as "not checked" in the
   universe checks and badges; it never silently passes or fails stocks.
 - **Instrument masters**: Upstox (`NSE.json.gz`, has ISIN) and Kite (`instruments/NSE`, no ISIN: matched through the

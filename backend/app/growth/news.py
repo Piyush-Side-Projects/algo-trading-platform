@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
 RSS = "https://nsearchives.nseindia.com/content/RSS/"
 FEEDS = {"announcements": "Online_announcements.xml", "pledges": "Sast_Regulation31.xml", "results": "Integrated_Filing_Financials.xml"}
+SHARES = "Shareholding_Pattern.xml"  # for filings.py only
 NAMES_URL = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
 SMALL_ORDER = 0.05  # of last year's sales
 BIG_PENALTY = 0.01
@@ -136,7 +137,7 @@ def match(item: dict, names: dict[str, str]) -> str | None:
 
 def fetch(name: str) -> list[dict]:
     try:
-        return parse(nse_eod._get(RSS + FEEDS[name], timeout=30))
+        return parse(nse_eod._get(RSS + (SHARES if name == "shares" else FEEDS[name]), timeout=30))
     except (urllib.error.URLError, TimeoutError, OSError, ET.ParseError) as e:
         raise nse_eod.NseError(f"{name}: {e}") from e
 

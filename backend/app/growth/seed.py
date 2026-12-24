@@ -43,3 +43,26 @@ DROP = {
     "NGLFINE": "The profit jump is mostly a rebound to its level of four years ago. Debt is rising.",
     "ARROWGREEN": "Sales fell 17% last year, then jumped. A promoter-linked firm reportedly supplies most of its raw material.",
 }
+
+# What the filings of the four said before the app read them itself (filings.py), looked up on 24 Dec 2026.
+_NSE = "https://nsearchives.nseindia.com/corporate/"
+_CLEAN = {"ok": True, "as_of": "2026-03-31", "text": "The auditor had no objections to the accounts of the year to 31 Mar 2026"}
+FILED = {
+    "SANDUMA": {
+        "auditor": {**_CLEAN, "link": _NSE + "ixbrl/INTEGRATED_FILING_INDAS_156169_07052026212908_iXBRL_WEB.html"},
+        "related": {"ok": True, "as_of": "2026-09-30", "text": "Deals with related firms were 8% of sales in the half year to 30 Sep 2026",
+                    "link": _NSE + "ixbrl/INTEGRATED_FILING_INDAS_209153_03112026214757_iXBRL_WEB.html"}},
+    "EMMVEE": {
+        "auditor": {**_CLEAN, "link": _NSE + "ixbrl/INTEGRATED_FILING_INDAS_153896_28042026232014_iXBRL_WEB.html"},
+        "related": {"ok": True, "as_of": "2026-09-30", "text": "Deals with related firms were 4% of sales in the half year to 30 Sep 2026",
+                    "link": _NSE + "ixbrl/INTEGRATED_FILING_INDAS_201238_14102026193945_iXBRL_WEB.html"}},
+    "TINNARUBR": {
+        "auditor": {**_CLEAN, "link": _NSE + "ixbrl/INTEGRATED_FILING_INDAS_160438_22052026222834_iXBRL_WEB.html"},
+        "related": {"ok": True, "as_of": "2026-03-31", "text": "Deals with related firms were 5% of sales in the half year to 31 Mar 2026",
+                    "link": _NSE + "ixbrl/INTEGRATED_FILING_INDAS_160438_22052026222834_iXBRL_WEB.html"}},
+    "BHARATSE": {
+        "auditor": {"ok": None, "as_of": "2026-03-31", "text": "The auditor had no objections to the accounts of the year to 31 Mar 2026, but points to an income tax search. Read that part",
+                    "link": _NSE + "BHARATSEATS_12052026110721_SE_outcome_revise.pdf"},
+        "related": {"ok": False, "as_of": "2026-03-31", "text": "Sales to Suzuki Motorcycle India alone were 20% of sales in the year to 31 Mar 2026",
+                    "link": _NSE + "BHARATSEATS_25062026165216_BSL_-_Reg_34_-_Annual_Report26sd.pdf"}},
+}

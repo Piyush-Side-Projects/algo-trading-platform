@@ -1,10 +1,11 @@
-// Center workspace: full-height Lightweight Charts canvas with toggleable SMC overlays.
-import { useMemo, useState } from "react";
-import StructureChart, { type Layers } from "../components/StructureChart";
-import { NO_LAYERS } from "./layers";
+// Center workspace: full-height Lightweight Charts canvas with today's live candle the lines of the call and the indicators the live rules read.
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../api";
+import PriceChart, { withToday, type Shown } from "../components/PriceChart";
+import { LEAD_VOLUME, shortVolume, usualVolume } from "../components/indicators";
 import { useTheme } from "../theme";
 import { cn } from "@/lib/utils";
-import type { Trend } from "../types";
+import type { Candle, Trend } from "../types";
 import { TIMEFRAMES, useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
 import { PhaseMark } from "./bits";
@@ -12,64 +13,55 @@ import { chartCall } from "./chartCall";
 import { TAG_TONE, readCall } from "./call";
 import { NEED, needOf, sayOf } from "./multibagger";
 
-type Overlay = "call" | "swings" | "structure" | "retests" | "ob" | "fvg" | "breaker" | "pd" | "ote" | "idm" | "liquidity" | "volume" | "vp";
-const OVERLAYS: { key: Overlay; label: string; title: string }[] = [
-  { key: "call", label: "Call", title: "The call: price, stop-loss and the 50-day average it is sold under, or the 20-day high to beat. Dashed = not a buy yet" },
-  { key: "swings", label: "Swings", title: "Swing points HH / HL / LH / LL" },
-  { key: "structure", label: "BOS/CHoCH", title: "Breaks of structure and changes of character" },
-  { key: "retests", label: "Retests", title: "Retest / confirmed / reclaimed markers after each BOS and CHoCH" },
-  { key: "ob", label: "OB", title: "Valid order blocks" },
-  { key: "fvg", label: "FVG", title: "Fair value gaps and OB + FVG confluence" },
-  { key: "breaker", label: "Breaker", title: "Breaker and mitigation blocks" },
-  { key: "pd", label: "P/D 50%", title: "Premium / discount of the latest impulse, 50% equilibrium" },
-  { key: "ote", label: "OTE 62–79", title: "Optimal trade entry band and 70.5% line" },
-  { key: "idm", label: "IDM", title: "Inducement levels and golden-rule entries" },
-  { key: "liquidity", label: "Liquidity", title: "Untaken external liquidity (previous day / week / month highs and lows, equal highs / lows) and sweeps" },
-  { key: "volume", label: "Vol", title: "Volume bars" },
-  { key: "vp", label: "VP", title: "Volume profile of the candles on screen: heavy rows, value area high / low and the POC" },
+// Only what a rule reads today. `on`: where it exists. The call's lines, volume, averages and the 20-day high start on.
+type Key = "call" | "volume" | "average50" | "average40w" | "high" | "nifty";
+const INDICATORS: { key: Key; label: string; title: string; on: string[]; swatch?: string }[] = [
+  { key: "call", label: "Call", title: "Price lines of the call: bought or breakout price, stop-loss, or the price to beat", on: ["1w", "1d", "4h"] },
+  { key: "volume", label: "Volume", title: "Full colour = at least 1.5x the usual volume, which a breakout needs. The line is the average of the 20 candles before", on: ["1w", "1d", "4h"] },
+  { key: "average50", label: "50-day average", title: "A buy has to be above it; a breakout trade is sold under it when it is also weaker than the Nifty 50 and its sector", on: ["1d"], swatch: "var(--series-7)" },
+  { key: "high", label: "20-day high", title: "The highest price of the 20 days before: a breakout closes above it", on: ["1d"], swatch: "var(--warn-mark)" },
+  { key: "nifty", label: "vs Nifty 50", title: "The Nifty 50 over the last 3 months, started at this stock's price. The stock above the line has beaten it", on: ["1d"], swatch: "var(--series-3)" },
+  { key: "average40w", label: "40-week average", title: "A Multibagger stock is sold after two weekly closes under it", on: ["1w"], swatch: "var(--series-7)" },
 ];
-// A clean chart by default: only the call. Everything else is one toggle away.
-const DEFAULT_ON: Overlay[] = ["call", "volume"];
-
-// Start from a quiet chart: every layer off, then switch on what the overlay toggles ask for.
-function layersFor(on: Set<Overlay>): Layers {
-  const has = (k: Overlay) => on.has(k);
-  return {
-    ...NO_LAYERS,
-    externalSwings: has("swings"),
-    externalEvents: has("structure"), confirmation: has("structure") && has("retests"),
-    orderBlocks: has("ob"),
-    fvgs: has("fvg"), confluence: has("fvg") && has("ob"),
-    breakers: has("breaker"),
-    premiumDiscount: has("pd"),
-    ote: has("ote"),
-    inducement: has("idm"),
-    keyLevels: has("liquidity"), sweeps: has("liquidity"),
-    plan: has("call"),
-    volume: has("volume"),
-    volumeProfile: has("vp"),
-  };
+const SAVED = "chartIndicators"; // the ones switched off, kept in this browser
+function savedOff(): Key[] {
+  try { const v = JSON.parse(localStorage.getItem(SAVED) ?? "null"); return Array.isArray(v) ? v : ["nifty"]; } catch { return ["nifty"]; }
 }
 
+const NONE: Candle[] = [];
+const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const trendTone = (t: Trend | null | undefined) => (t === "bullish" ? "text-bull" : t === "bearish" ? "text-bear" : "text-fg-2");
 
 export default function ChartWorkspace() {
-  const { analysis, analysisError, analysisLoading, symbol, interval, setInterval, offline, scanning, live, selectedRow: row, calls, buys, multibagger } = useDesk();
+  const { analysis, analysisError, analysisLoading, symbol, interval, setInterval, offline, scanning, live, liveAt, liveFailed, liveCandles, selectedRow: row, calls, buys, multibagger } = useDesk();
   const q = live[symbol];
   const [theme] = useTheme();
-  const [on, setOn] = useState<Set<Overlay>>(() => new Set(DEFAULT_ON));
   const [hover, setHover] = useState<number | null>(null);
   const [pinned, setPinned] = useState<number | null>(null);
-  const layers = useMemo(() => layersFor(on), [on]);
-  const toggle = (k: Overlay) => setOn((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
-
+  const [off, setOff] = useState<Key[]>(savedOff);
+  const has = (k: Key) => !off.includes(k) && INDICATORS.find((x) => x.key === k)!.on.includes(interval);
+  const toggle = (k: Key) => { const next = off.includes(k) ? off.filter((x) => x !== k) : [...off, k]; localStorage.setItem(SAVED, JSON.stringify(next)); setOff(next); };
+  const [nifty, setNifty] = useState<Candle[] | null>(null);
+  const wantNifty = has("nifty");
+  useEffect(() => {
+    if (!wantNifty || nifty) return;
+    let on = true;
+    api.history("NIFTY50", "1d", 100).then((c) => { if (on) setNifty(c); }).catch(() => {});
+    return () => { on = false; };
+  }, [wantNifty, nifty, symbol]);
+  const volumeOn = has("volume"), highOn = has("high"), averageOf = has("average50") ? 50 : has("average40w") ? 40 : null;
+  const shown = useMemo<Shown>(() => ({ volume: volumeOn, high: highOn, average: averageOf, nifty: wantNifty ? nifty : null }), [volumeOn, highOn, averageOf, wantNifty, nifty]);
   // The strip only describes the open stock: while another stock's chart is still drawn (faded, loading), it stays empty.
   const data = analysis && analysis.symbol === symbol ? analysis : null;
-  const i = hover ?? pinned ?? (data ? data.candles.length - 1 : null);
-  const c = data && i !== null ? data.candles[i] : null;
-  const prev = data && i ? data.candles[i - 1] : null;
-  const chg = c && prev ? ((c.close - prev.close) / prev.close) * 100 : null;
-  const pd = data?.premium_discount.current;
+  const today = data && data.interval === interval ? liveCandles : NONE;
+  const candles = useMemo(() => (data ? withToday(data.candles, today) : []), [data, today]);
+  const i = hover ?? pinned ?? candles.length - 1;
+  const c = candles[i] ?? null;
+  const prev = candles[i - 1] ?? null;
+  const usual = useMemo(() => usualVolume(candles), [candles]);
+  const now = !!c && today.length > 0 && i === candles.length - 1; // the candle still moving: its close is the last price
+  // The live figure is the change since yesterday's close on every timeframe, like the lists; another candle's is since the one before it.
+  const chg = now && q?.change_pct != null ? q.change_pct : c && prev ? ((c.close - prev.close) / prev.close) * 100 : null;
   const fmt = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   // The call is read on the Daily and drawn on whichever timeframe is open. Memoised on its parts, not the row: the
   // row is rebuilt with every live price.
@@ -80,8 +72,8 @@ export default function ChartWorkspace() {
   // No order and nothing held: say why, so an empty-looking chart still answers "what is the call?".
   const growth = row?.buy ? undefined : multibagger?.rows.find((r) => r.symbol === symbol && r.stage !== "dropped"); // a live buy goes first
   const need = growth && needOf(growth, false);
-  const said = data && row && !growth && !pos && on.has("call") ? readCall(row, buys) : null;
-  const note = data && growth && need && !pos && on.has("call") ? { ...NEED[need], tag: NEED[need].label, say: sayOf(growth, need) }
+  const said = data && row && !growth && !pos && has("call") ? readCall(row, buys) : null;
+  const note = data && growth && need && !pos && has("call") ? { ...NEED[need], tag: NEED[need].label, say: sayOf(growth, need) }
     : said && said.action !== "buy" ? { ...said, tone: TAG_TONE[said.action] } : null;
   // Phase of the timeframe on screen; 4H shows the Daily phase.
   const phase = interval === "4h" ? phaseDetail?.current ?? data?.phase?.higher : data?.phase?.current;
@@ -95,18 +87,26 @@ export default function ChartWorkspace() {
         {symbol && <span className="text-[12px] font-semibold text-fg">{symbol}</span>}
         {c ? (
           <dl className="num flex items-baseline gap-x-3 text-[11px]">
-            <dt className="sr-only">Date</dt><dd className="hidden text-fg-2 @min-[900px]:block">{new Date(c.ts).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "2-digit" })}</dd>
+            <dt className="sr-only">Date</dt><dd className="hidden text-fg-2 @min-[1080px]:block">{new Date(c.ts).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "2-digit" })}</dd>
             {(["open", "high", "low", "close"] as const).map((k) => (
-              <div key={k} className={cn("gap-1", k === "close" ? "flex" : q ? "hidden @min-[1040px]:flex" : "hidden @min-[720px]:flex")}><dt className="text-fg-3 uppercase">{k[0]}</dt><dd className="text-fg">{fmt(c[k])}</dd></div>
+              <div key={k} className={cn("gap-1", k === "close" ? "flex" : q && !now ? "hidden @min-[1200px]:flex" : "hidden @min-[1000px]:flex")}><dt className="text-fg-3 uppercase">{k === "close" && now ? "LTP" : k[0]}</dt><dd className="text-fg">{fmt(c[k])}</dd></div>
             ))}
             {chg !== null && <dd className={chg >= 0 ? "text-bull" : "text-bear"}>{chg >= 0 ? "+" : ""}{chg.toFixed(2)}%</dd>}
-            {q && (
-              <div className="flex gap-1" title="Live price, refreshed every 15 seconds while the market is open">
+            {q && !now && (
+              <div className="flex gap-1" title="Last price today">
                 <dt className="text-fg-3">LTP</dt>
                 <dd className="text-fg">{fmt(q.ltp)}</dd>
                 {q.change_pct !== null && <dd className={q.change_pct >= 0 ? "text-bull" : "text-bear"}>{q.change_pct >= 0 ? "+" : ""}{q.change_pct.toFixed(2)}%</dd>}
               </div>
             )}
+            {volumeOn && c.volume > 0 && (
+              <div className="flex gap-1" title="Volume, and how many times the average of the 20 candles before">
+                <dt className="text-fg-3">Vol</dt><dd className="text-fg">{shortVolume(c.volume)}</dd>
+                {usual[i] ? <dd className={c.volume >= LEAD_VOLUME * usual[i]! ? "text-bull" : "text-fg-2"}>{(Math.floor((c.volume / usual[i]!) * 10) / 10).toFixed(1)}x</dd> : null}
+              </div>
+            )}
+            {liveFailed ? <dd className="font-sans text-warn">{liveAt ? `Prices stopped at ${clock(liveAt)}` : "No live prices"}</dd>
+              : q && liveAt && <dd className="text-fg-3" title="When this price was read. It refreshes every 15 seconds while the market is open.">{clock(liveAt)}</dd>}
           </dl>
         ) : <span className="text-[12px] text-fg-3">{offline || analysisLoading ? "" : analysisError}</span>}
         {data && (
@@ -118,13 +118,12 @@ export default function ChartWorkspace() {
                 <span className="label mr-1.5 text-[10px]">Phase</span><PhaseMark phase={phase.phase} early={phase.confidence === "early"} />
               </span>
             )}
-            {pd && <span className="num hidden @min-[960px]:inline"><span className="label mr-1 font-sans text-[10px]">EQ</span><span className="text-fg">{fmt(pd.equilibrium)}</span></span>}
           </div>
         )}
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-hairline px-2 py-1">
+      <div className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-hairline px-2">
         <div role="radiogroup" aria-label="Chart timeframe" className="mr-1 flex h-6 shrink-0 items-center rounded-sm border border-hairline">
           {TIMEFRAMES.map((t, i) => (
             <button key={t.interval} type="button" role="radio" aria-checked={interval === t.interval} onClick={() => setInterval(t.interval)}
@@ -135,22 +134,23 @@ export default function ChartWorkspace() {
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-1" role="group" aria-label="Chart overlays">
-        {OVERLAYS.map((o) => (
-          <button key={o.key} type="button" title={o.title} aria-pressed={on.has(o.key)} onClick={() => toggle(o.key)}
-            className={cn("h-6 shrink-0 rounded-sm border px-2 text-[11px] whitespace-nowrap transition-colors",
-              on.has(o.key) ? "border-cta/50 bg-cta-tint text-fg" : "border-transparent text-fg-3 hover:bg-elevated hover:text-fg-2")}>
-            {o.label}
-          </button>
-        ))}
+        <div className="flex items-center gap-1" role="group" aria-label="Indicators">
+          {INDICATORS.filter((x) => x.on.includes(interval)).map((x) => (
+            <button key={x.key} type="button" title={x.title} aria-pressed={has(x.key)} onClick={() => toggle(x.key)}
+              className={cn("flex h-6 shrink-0 items-center gap-1.5 rounded-sm border px-2 text-[11px] whitespace-nowrap transition-colors",
+                has(x.key) ? "border-cta/50 bg-cta-tint text-fg" : "border-transparent text-fg-3 hover:bg-elevated hover:text-fg-2")}>
+              {x.swatch && <span aria-hidden className={cn("h-0.5 w-3", !has(x.key) && "opacity-50")} style={{ background: x.swatch }} />}
+              {x.label}
+            </button>
+          ))}
         </div>
       </div>
 
       <div className={cn("relative min-h-0 flex-1 transition-opacity", stale && "opacity-50")}>
         {analysis && (
           <div className="absolute inset-0">
-            <StructureChart key={theme} data={analysis} layers={layers} selected={pinned} onHover={setHover}
-              onSelect={(x) => setPinned((p) => (p === x ? null : x))} height="100%" call={call} initialBars={interval === "1w" ? 120 : 160} />
+            <PriceChart key={theme} candles={analysis.candles} today={today} interval={analysis.interval} call={has("call") ? call : null} shown={shown} selected={pinned} onHover={setHover}
+              onSelect={(x) => setPinned((p) => (p === x ? null : x))} initialBars={interval === "1w" ? 120 : 160} />
           </div>
         )}
         {note && !stale && (

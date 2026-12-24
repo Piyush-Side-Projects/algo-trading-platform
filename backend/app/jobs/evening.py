@@ -139,6 +139,7 @@ class EveningJob:
         self._hist_fails, self._hist_off, self._lock = 0, "", threading.Lock()
         self._hist_slots = threading.Semaphore(HISTORY_PARALLEL)
         self.skipped: set[str] = set()
+        self.surveillance: set[str] = set()
         self.today = today or datetime.now(IST).date()
         self.provider = StoredDataProvider(store, candles, remember_missing=False)
         self.bhav: dict[str, BhavRow] = {}
@@ -248,7 +249,11 @@ class EveningJob:
 
     def refresh_universe(self, cands: list[dict], force: bool = False) -> dict:
         prev = self.store.universe()
-        due = (force or not prev or not prev.get("members") or prev.get("rules") != vars(self.rules)
+        surv = _try(self.src.surveillance, label="asm_gsm", notes=self.notes)
+        self.surveillance = surv if surv is not None else set((prev or {}).get("surveillance") or [])
+        flagged = sorted(self.surveillance & {c["symbol"] for c in cands})
+        # surveillance is read every evening: a stock that goes under it, or comes out, doesn't wait for the weekly filters
+        due = (force or not prev or not prev.get("members") or prev.get("rules") != vars(self.rules) or (surv is not None and prev.get("surveillance") != flagged)
                or (self.today - date.fromisoformat(prev["refreshed"])).days >= settings.universe_refresh_days)
         if not due and prev.get("candidates") == cands:
             return prev
@@ -258,11 +263,10 @@ class EveningJob:
             if prev:
                 return prev
         self.sync_instruments(cands)
-        surv = _try(self.src.surveillance, label="asm_gsm", notes=self.notes)
         series = {s: r.series for s, r in self.bhav.items()} if self.bhav else None
         daily = {c["isin"]: self.candles.load(c["isin"], "1d") for c in cands}
-        members, excluded = uni.apply_filters(cands, daily, uni.FilterInputs(series, surv), self.rules)
-        state = {"refreshed": self.today.isoformat(), "candidates": cands, "members": members, "excluded": excluded,
+        members, excluded = uni.apply_filters(cands, daily, uni.FilterInputs(series, self.surveillance if surv is not None or flagged else None), self.rules)
+        state = {"refreshed": self.today.isoformat(), "candidates": cands, "members": members, "excluded": excluded, "surveillance": flagged,
                  "checks": {"series": "ok" if series is not None else "not checked: no bhavcopy today",
                             "asm_gsm": self.notes.get("asm_gsm", "not checked")},
                  "rules": vars(self.rules)}
@@ -331,7 +335,8 @@ class EveningJob:
         for s, isin in short.items():
             if not bars[s]:
                 continue
-            series = self.candles.save(isin, "1d", bars[s])
+            have = {ist_date(c.ts) for c in self.candles.load(isin, "1d")}  # Upstox's stay: they are split-adjusted
+            series = self.candles.save(isin, "1d", [c for c in bars[s] if ist_date(c.ts) not in have])
             cut = _after_last_split(series)
             if cut is not series:
                 self.candles.save(isin, "1d", cut, replace=True)
@@ -461,6 +466,34 @@ class EveningJob:
             chart.pop(k, None)
         return {**chart, **read, **base, "data": {"1d": dq, "4h": hq}}
 
+    def own_stocks(self, cands: list[dict], extras: list[dict], have: set[str]) -> tuple[list[dict], dict[str, str]]:
+        """Stocks the Universe shows besides the index's own: held ones, always, and the Multibagger list, unless one is trade-to-trade
+        or under ASM / GSM (symbol -> why, second). The price and turnover filters are for breakout buys, which these never are."""
+        from app.growth.book import LIST
+        followed = [r["sk"] for r in self.store.query(LIST) if r.get("stage") == "watching"]
+        held = list(self.held())
+        known = {c["symbol"]: c for c in [*extras, *cands]}
+        own, left_out = [], {}
+        for sym in dict.fromkeys([*held, *followed]):
+            if sym in have or sym not in known:
+                continue
+            row = self.bhav.get(sym)
+            why = "under ASM/GSM surveillance" if sym in self.surveillance else f"series {row.series} (trade-to-trade)" if row and row.series != "EQ" else ""
+            if why and sym not in held:
+                left_out[sym] = why
+                continue
+            own.append({**known[sym], "why": "You hold it" if sym in held else "On your Multibagger list"})
+        return own, left_out
+
+    def own_row(self, c: dict, dq: dict, hq: dict, read: dict | None) -> dict:
+        """Watched, never a call: the live rules were only tested on index stocks that pass the filters."""
+        if dq["status"] == "missing":
+            return {"symbol": c["symbol"], "isin": c["isin"], "list": "universe", "checks": [], "reason": "No daily data.", "data": {"1d": dq, "4h": hq}}
+        read = {**(read or {"passed": 0, "checks": []}), "list": "universe"}
+        if not read["checks"]:
+            read["reason"] = f"{c['why']}. The breakout rules cover Nifty 500 stocks only."
+        return self.scan_member(c, dq, {}, set(), hq, read)
+
     def _daily(self, c: dict) -> dict:
         """Daily bars for one candidate; never raises (one bad stock must not stop the run)."""
         try:
@@ -518,8 +551,10 @@ class EveningJob:
         # a stock under this week's filters that passes them tonight and broke out is a buy too, as in the test
         have = {m["symbol"] for m in uni_state["members"]}
         members = uni_state["members"] + [c for c in cands if c["symbol"] not in have and read["rows"].get(c["symbol"], {}).get("list") == "opportunity"]
-        hqs = dict(zip([m["isin"] for m in members],
-                       self._parallel(lambda m: self._hourly(m, dq.get(m["isin"], {}).get("last")), members)))
+        own, left_out = self.own_stocks(cands, extras, {m["symbol"] for m in members})
+        dq.update({c["isin"]: self.store.quality(c["isin"], "1d") or {"status": "missing"} for c in own if c["isin"] not in dq})
+        hqs = dict(zip([m["isin"] for m in members + own],
+                       self._parallel(lambda m: self._hourly(m, dq.get(m["isin"], {}).get("last")), members + own)))
         rows: list[dict] = []
         for m in members:
             try:
@@ -527,6 +562,12 @@ class EveningJob:
             except Exception as e:
                 log.exception("scan failed for %s", m["symbol"])
                 rows.append({"symbol": m["symbol"], "isin": m["isin"], "list": "universe", "reason": f"Scan error: {e}"})
+        for c in own:
+            try:
+                rows.append(self.own_row(c, dq.get(c["isin"], {"status": "missing"}), hqs.get(c["isin"], {}), read["rows"].get(c["symbol"])))
+            except Exception as e:
+                log.exception("scan failed for %s", c["symbol"])
+                rows.append({"symbol": c["symbol"], "isin": c["isin"], "list": "universe", "reason": f"Scan error: {e}"})
         counts = {k: sum(1 for r in rows if r.get("list") == k) for k in LISTS}
         bad = [r["symbol"] for r in rows if any((q or {}).get("status") != "ok" for q in (r.get("data") or {}).values())]
         issue_notes: dict[str, int] = {}  # why the data is not ok, grouped ("4h stale: 1h bars end #, daily ends #")
@@ -547,7 +588,7 @@ class EveningJob:
             self.notes["live_rules"] = f"no buys tonight: {read['note']}"
         summary = {"partial": partial, "market": read["market"], "rule": breakout.live_rule().key, "counts": counts, "universe_index": settings.universe_index,
                    "universe_reasons": dict(sorted(reasons.items(), key=lambda kv: -kv[1])[:8]), "sources": self.notes, "data_issues": len(bad),
-                   "data_issue_notes": dict(sorted(issue_notes.items(), key=lambda kv: -kv[1])[:6]), "members": len(uni_state["members"]),
+                   "data_issue_notes": dict(sorted(issue_notes.items(), key=lambda kv: -kv[1])[:6]), "members": len(uni_state["members"]), "own": [c["symbol"] for c in own], "left_out": left_out,
                    "excluded": len(uni_state["excluded"]), "universe_refreshed": uni_state["refreshed"],
                    "finished": datetime.now(IST).isoformat(timespec="seconds")}
         self.store.save_scan(as_of, rows, summary)

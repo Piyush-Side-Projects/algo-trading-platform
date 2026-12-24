@@ -350,7 +350,8 @@ export interface GrowthCheck { key: string; ok?: boolean | null; text: string; t
 export interface Filing { id: string; at: string; level: "serious" | "good" | "minor"; kind: string; title: string; text?: string; link?: string | null; reviewed?: boolean }
 export interface GrowthRow {
   symbol: string; name: string | null; stage: "found" | "watching" | "dropped"; note: string | null; by: "you" | "screen";
-  hand: string[]; checked: boolean; // hand checks that are ticked; all of them are
+  hand: string[]; checked: boolean; // hand checks that are ticked; all of them are, by him or by a filing
+  filed: Record<string, { ok: boolean | null; text: string; as_of: string; link: string }>; // hand checks its filings on NSE answer
   figures: { checks: GrowthCheck[]; passed: boolean; read: string; quarter?: string; stalled?: boolean } | null;
   price: { day: string; close: number; change: number; beat: number; ready: boolean; checks: GrowthCheck[] } | null;
   news: Filing[]; review: number; // filings waiting to be read
@@ -359,8 +360,6 @@ export interface GrowthRow {
 export interface Multibagger {
   rows: GrowthRow[]; others: Record<string, Filing[]>; // filings of held stocks outside the list
   hand_checks: { key: string; text: string; where: string }[]; sell: string[];
-  screen: { season?: string | null; finished?: string | null; total?: number | null; found?: number | null; unread?: number | null; note?: string | null; left: number; next: string };
-  news_checked: string | null; news_problem: boolean;
 }
 
 // ---- The live rules (backend app/calls/breakout.py) ----
