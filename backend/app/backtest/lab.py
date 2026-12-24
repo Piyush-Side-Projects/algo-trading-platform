@@ -12,7 +12,7 @@ setups with the calls of each evening picked in random order, and again with som
 from __future__ import annotations
 
 import random
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from itertools import combinations
 from statistics import quantiles
@@ -24,7 +24,7 @@ from app.backtest.report import COMPARED, SLIPPAGE_PCT, Count, RuleRow, period, 
 from app.backtest.rules import BUYS, BY_KEY, COMBOS, RANKED, RANKINGS
 from app.backtest.setups import ENTRIES, FALLEN, UNDER, dips
 from app.backtest.simulate import simulate
-from app.backtest.strong import BIT, BULLISH, EARLY, KNOWN, SIGNS, WEEK, ahead
+from app.backtest.strong import BIT, BULLISH, EARLY, KNOWN, LEAD_RS, SIGNS, WEEK, ahead
 from app.config import settings
 from app.report.report import max_drawdown_pct
 from app.risk.rules import RiskParams
@@ -36,6 +36,7 @@ MIN_TRADES = 30
 MOST_DIPS, REBOUND = 6, 1.20
 MIN_DAYS = 200  # evenings in each half a set of signs needs to be judged
 ROWS, GROUPS = 12, 8
+LARGE_TRIED = ("surge.weak50.all", "wide.weak50.nifty50", "lead.week40.nifty50", "momw.rank.nifty50", "mom.rank.all")
 QUICK = 15  # sessions: a buy stopped out this soon was a failed breakout
 TRIES, MISSED, LUCK_ROWS = 50, 0.2, 3
 WATCHED = ("lead.avg50.nifty50", "lead.weak50.nifty50", "lead.week40.nifty50", "mom.rank.all", "mom.cash200.all", "momw.cash200.all")  # the setups being considered: always in the luck check
@@ -165,8 +166,13 @@ class Lab(BaseModel):
     extra: float = EXTRA
     early: list[RuleRow] = []  # EARLY and the 20-day high they are compared with, for each market check
     why: list[WhyRow] = []  # the live setup half by half: the market, the trades, and each rule changed alone
+    large: list[str] = []  # the Nifty 50 stocks inside a wider index: were they called, bought, passed over (Nifty 500, 2 years)
     compared: list[RuleRow] = []  # the live setup and what the Test tab shows next to it
     checks: list[RuleRow] = []  # CHECKED with every market check and cash rule
+
+
+def _mean(xs: list[float]) -> float | None:
+    return round(sum(xs) / len(xs), 1) if xs else None
 
 
 def _pct(a: int, b: int) -> float | None:
@@ -205,6 +211,9 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
     _losses(out, stocks, days, p, bundle["market"])
     _money(out, stocks, days, p, bundle["market"])
     _why(out, stocks, days, p, bundle["market"], bundle.get("nifty") or {}, rows)
+    if universe == "nifty500" and months == 24:
+        named = lambda k: {bundle["stocks"][i]["symbol"] for i in bundle["indices"].get(k, ()) if i in bundle["stocks"]}
+        _large(out, stocks, days, p, bundle["market"], bundle.get("nifty") or {}, named("nifty50"), named("nifty100"))
     out.early = [r for r in rows if r.key.split(".")[0] in ("wide", *EARLY) and r.key.split(".")[1:] in (["avg50", "all"], ["avg50", "nifty20"], ["avg50", "breadth"])]
     out.compared = [r for r in rows if r.key in (settings.live_rule, *(k for k, _, _ in COMPARED))]
     out.checks = [r for r in rows for b, x, _ in [r.key.split(".")] if x == CHECKED.get(b) or b in RANKINGS and x in RANKED]
@@ -293,6 +302,87 @@ def _why(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: d
         b, x, m = r.key.split(".")
         if (b, m) == (buy, check) and x != exit or (b, x) == (buy, exit) and m != check or (x, m) == (exit, check) and b != buy:
             show(f"{r.key} %", [r.first_half_pct, r.second_half_pct])
+
+
+def _large(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: dict[str, int], nifty: dict[str, float], big: set[str], hundred: set[str]) -> None:
+    """Why the live setup makes little of large companies, and what else could. big, hundred: symbols of the Nifty 50 and 100."""
+    rule, mid = BY_KEY[settings.live_rule], len(days) // 2
+    views = views_of(stocks, rule, days[0], market)
+    free = views_of(stocks, BY_KEY[rule.key.rsplit(".", 1)[0] + ".all"], days[0], market)  # the same calls without the Nifty check
+    if None in views or None in free or not nifty:
+        return
+    sim = lambda v, r, amount=AMOUNT: simulate(v, days, amount, p, r.min_rr, r.exit, SLIPPAGE_PCT, r.slots)
+    res = sim(views, rule)
+    index = {d: i for i, d in enumerate(days)}
+    gain = lambda t: t.gross(res.marks.get(t.symbol, 0.0)) - t.charges.total
+    say = out.large.append
+    for n, h in enumerate((days[:mid], days[mid:])):
+        span, rises = set(h), []
+        for name, group in (("Nifty 50", big), ("rest of the Nifty 100", hundred - big), ("others", {s["symbol"] for s in stocks} - hundred)):
+            at_high = strong = volume = calls = allowed = 0
+            for s, v, f in zip(stocks, views, free):
+                if s["symbol"] not in group:
+                    continue
+                for d, x in zip(s["days"], s["signs"]):
+                    if d in span and x & KNOWN and x & BIT["new_high"]:
+                        at_high += 1
+                        strong += bool(x & BIT["rs3"])
+                        volume += bool(x & BIT["rs3"] and x & BIT["volume"])
+                mine, any_market = sum(d in span for d in v["signals"]), sum(d in span for d in f["signals"])
+                calls, allowed = calls + any_market, allowed + mine
+                i, j = bisect_left(s["days"], h[0]) - 1, bisect_left(s["days"], h[-1])
+                if 0 <= i < j < len(s["days"]):
+                    rises.append((s["c"][j] / s["c"][i] - 1, s["symbol"], group is big, any_market, mine))
+            bought = [t for t in res.trades if t.symbol in group and (index[t.opened] >= mid) == bool(n)]
+            say(f"half {n + 1} {name}: {len(group)} stocks, average {_mean([r[0] * 100 for r in rises if r[1] in group])}%, evenings at a 20-day high {at_high}, of them strongest 20% {strong}, "
+                f"and on volume {volume}, calls {calls}, with the Nifty rising {allowed}, bought {len(bought)}, won {sum(gain(t) > 0 for t in bought)}, made Rs {sum(gain(t) for t in bought):.0f}")
+        for r, sym, _, any_market, mine in sorted((r for r in rises if r[2]), reverse=True)[:12]:
+            got = [t for t in res.trades if t.symbol == sym and (index[t.opened] >= mid) == bool(n)]
+            say(f"half {n + 1} riser {sym} {r * 100:+.0f}%: calls {any_market}, with the Nifty rising {mine}, bought {len(got)}, made Rs {sum(gain(t) for t in got):.0f}")
+
+    def show(label: str, values: list[float], trades: int | None = None) -> None:
+        say(f"{label}: {(values[-1] / AMOUNT - 1) * 100:+.1f}% ({(values[mid - 1] / AMOUNT - 1) * 100:+.1f} / {(values[-1] / values[mid - 1] - 1) * 100:+.1f}), fall {max_drawdown_pct([AMOUNT, *values])}%" + (f", {trades} trades" if trades is not None else ""))
+
+    values = lambda r: [v for _, v in r.curve]
+    show("live", values(res), len(res.trades))
+    # strength measured among the large companies alone
+    top = [s for s in stocks if s["symbol"] in hundred]
+    moves: dict[str, dict[str, float]] = {}
+    for s in top:
+        for i in range(63, len(s["c"])):
+            moves.setdefault(s["days"][i], {})[s["symbol"]] = s["c"][i] / s["c"][i - 63]
+    place = {d: {k: sum(v > x for x in row.values()) / len(row) for k, v in row.items()} for d, row in moves.items()}
+    wide = views_of(top, BY_KEY["wide." + rule.key.split(".", 1)[1]], days[0], market)
+    among = [{**v, "signals": {d: [*x[:6], place[d][v["symbol"]]] for d, x in v["signals"].items() if place.get(d, {}).get(v["symbol"], 0) >= LEAD_RS}} for v in wide]
+    on_volume = [{**v, "signals": {d: x for d, x in v["signals"].items() if v["signs"][bisect_left(v["days"], d)] & BIT["volume"]}} for v in among]
+    half = AMOUNT / 2
+    first = values(sim(views, rule, half))
+    for label, group, r in (("Nifty 100, strongest 20% among themselves", among, rule), ("the same, on volume", on_volume, rule),
+                            *((f"Nifty 100, {k}", views_of(top, BY_KEY[k], days[0], market), BY_KEY[k]) for k in LARGE_TRIED)):
+        alone = sim(group, r)
+        show(label, values(alone), len(alone.trades))
+        show(f"half live, half {label}", [a + b for a, b in zip(first, values(sim(group, r, half)))])
+    # money not in stocks kept in a Nifty 50 fund, always or only while the Nifty is above its 50-day average
+    stock_money = [0.0] * len(days)
+    by = {s["symbol"]: s for s in stocks}
+    for t in res.trades:
+        s, sold, n = by[t.symbol], Counter(), t.shares
+        for x in t.exits:
+            sold[x["date"]] += x["shares"]
+        for d in days[index[t.opened]:(index[t.closed] if t.closed else len(days))]:
+            n -= sold[d]
+            if n and (i := bisect_right(s["days"], d) - 1) >= 0:
+                stock_money[index[d]] += n * s["c"][i]
+    curve, known = values(res), sorted(nifty)
+    close = [nifty[known[max(0, bisect_right(known, d) - 1)]] for d in days]
+    for label, inside in (("live, idle cash always in a Nifty 50 fund", lambda d: True), ("live, idle cash in it while the Nifty is above its 50-day average", lambda d: bool(market.get(d, 0) & BIT["nifty50"]))):
+        value, before, out_values = curve[0], 0.0, [curve[0]]
+        for i in range(1, len(days)):
+            fund = max(0.0, 1 - stock_money[i - 1] / curve[i - 1]) if inside(days[i - 1]) else 0.0
+            value *= curve[i] / curve[i - 1] + fund * (close[i] / close[i - 1] - 1) - abs(fund - before) * SLIPPAGE_PCT / 100
+            before = fund
+            out_values.append(value)
+        show(label, out_values)
 
 
 def _money(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: dict[str, int]) -> None:

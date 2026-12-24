@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from app.backtest import lab, signals, strong
+from app.backtest.report import INDEXES
 from app.backtest.rules import CALLED
 from app.backtest.store import BundleStore
 from app.cloud.candles import CandleStore
@@ -44,6 +45,7 @@ SAVE_RESERVE_S = 45
 SAME_PRICE, GIVE_UP = 0.01, 3  # LongHistory: a difference that means a split; failures after which a share stops asking
 PARTS = 20
 MERGE_RESERVE_S = 60  # kept free after the shares for putting them together
+INDEX_SESSIONS = 520  # two years and the close before them
 MIN_LAB_S = 600  # trying the combinations is left to the next run with less time than this
 MIN_PART_S = 180  # a share is not started with less time than this left
 
@@ -194,13 +196,9 @@ def _lab(stocks: dict, indices: dict, nifty: dict, bundles: BundleStore, invoke:
     return True
 
 
-def _delivery(bundles: BundleStore, sessions: list[str], symbols: set[str], fetch: Callable[[date], dict[str, list[float]]] | None,
-              deadline: float | None, notes: dict[str, str]) -> tuple[dict[str, dict[str, list[float]]], bool]:
-    """(symbol -> day -> what NSE's delivery file said, more days to load in the next run). Each day is read once."""
-    old = bundles.load("delivery", fresh=True) or {"days": [], "stocks": {}}
-    have, rows = set(old["days"]), old["stocks"]
-    todo = [d for d in reversed(sessions) if d not in have] if fetch else []
-    stop, failed, late = (deadline or math.inf) - MIN_LAB_S, [], False
+def _each_day(todo: list[str], last: str, fetch: Callable[[date], dict], deadline: float | None, failed: list[str]) -> dict[str, dict]:
+    """day -> one NSE file, several at a time. A day without a file is empty; what failed or had no time left is missing."""
+    stop = (deadline or math.inf) - MIN_LAB_S
 
     def one(d: str) -> tuple[str, dict | None]:
         if len(failed) >= GIVE_UP or time.monotonic() > stop:
@@ -208,24 +206,56 @@ def _delivery(bundles: BundleStore, sessions: list[str], symbols: set[str], fetc
         try:
             return d, fetch(date.fromisoformat(d))
         except nse_eod.NotPublished:
-            return d, {} if d != sessions[-1] else None  # the last session's file may still come
+            return d, {} if d != last else None  # the last session's file may still come
         except Exception as e:
             failed.append(str(e)[:120])
             return d, None
 
     with ThreadPoolExecutor(8) as pool:
-        for d, got in pool.map(one, todo):
-            if got is None:
-                continue
-            have.add(d)
-            for sym in symbols & got.keys():
-                rows.setdefault(sym, {})[d] = got[sym]
+        return {d: got for d, got in pool.map(one, todo) if got is not None}
+
+
+def _delivery(bundles: BundleStore, sessions: list[str], symbols: set[str], fetch: Callable[[date], dict[str, list[float]]] | None,
+              deadline: float | None, notes: dict[str, str]) -> tuple[dict[str, dict[str, list[float]]], bool]:
+    """(symbol -> day -> what NSE's delivery file said, more days to load in the next run). Each day is read once."""
+    old = bundles.load("delivery", fresh=True) or {"days": [], "stocks": {}}
+    have, rows = set(old["days"]), old["stocks"]
+    todo = [d for d in reversed(sessions) if d not in have] if fetch else []
+    failed: list[str] = []
+    late = False
+    for d, got in _each_day(todo, sessions[-1], fetch, deadline, failed).items() if todo else ():
+        have.add(d)
+        for sym in symbols & got.keys():
+            rows.setdefault(sym, {})[d] = got[sym]
     if todo:
         first = sessions[0]
         bundles.save("delivery", {"days": sorted(d for d in have if d >= first), "stocks": {k: {d: x for d, x in v.items() if d >= first} for k, v in rows.items()}})
-        late = time.monotonic() > stop and len(failed) < GIVE_UP
+        late = time.monotonic() > (deadline or math.inf) - MIN_LAB_S and len(failed) < GIVE_UP
     notes["delivery"] = f"{len(have)} of {len(sessions)} days" + (f", {len(failed)} failed: {failed[0]}" if failed else "")
     return rows, late
+
+
+def _indexes(bundles: BundleStore, sessions: list[str], fetch: Callable[[date], dict[str, float]] | None, deadline: float | None,
+             notes: dict[str, str]) -> dict[str, dict[str, float]]:
+    """report.INDEXES -> day -> close, from NSE's file of all indices. Each day is read once; what is missing waits for the next run."""
+    old = bundles.load("indexes", fresh=True) or {}
+    names = {key: nse_eod.index_key(name) for key, name in INDEXES if key != "nifty50"}
+    if old.get("names") != names:
+        old = {"names": names, "days": [], "closes": {}}
+    have, closes = set(old["days"]), old["closes"]
+    sessions = sessions[-INDEX_SESSIONS:]
+    todo = [d for d in reversed(sessions) if d not in have] if fetch else []
+    failed: list[str] = []
+    for d, got in _each_day(todo, sessions[-1], fetch, deadline, failed).items() if todo else ():
+        have.add(d)
+        for key, name in names.items():
+            if name in got:
+                closes.setdefault(key, {})[d] = got[name]
+    if todo:
+        bundles.save("indexes", {"names": names, "days": sorted(have), "closes": closes})
+    if fetch:
+        notes["indexes"] = ", ".join(f"{k} {len(closes.get(k, {}))}" for k in names) + f" of {len(sessions)} days" + (f", {len(failed)} failed: {failed[0]}" if failed else "")
+    return closes
 
 
 def _jumps(stocks: dict[str, dict], since: str) -> list[str]:
@@ -242,6 +272,7 @@ def _headline(bundles: BundleStore) -> dict:
         return out
     out["key return half1 half2 fall trades xirr"] = {name: text(x["compared"], "key return_pct first_half_pct second_half_pct max_drawdown_pct trades xirr_pct") for name, x in results.items()}
     out["why: label, 1st half, 2nd half"] = {name: text(x["why"], "label first second") for name, x in results.items() if name.endswith(":24") or name == "nifty500:12"}
+    out["large companies"] = (results.get("nifty500:24") or {}).get("large", [])
     for name, x in results.items():
         universe, months = name.split(":")
         if months not in ("12", "24") or universe != "nifty500" and months == "12":
@@ -266,8 +297,9 @@ def _headline(bundles: BundleStore) -> dict:
 
 def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | None = None, deadline: float | None = None,
         fetch: Callable[[str], list[dict]] = nse_eod.fetch_index_list, invoke: Callable[[dict], dict] | None = None, parallel: int = 1,
-        long_history: Callable[[str, date, date], list] | None = None, delivery: Callable[[date], dict[str, list[float]]] | None = None) -> dict:
-    """delivery: fetches one day's delivery file (footprints.py). long_history: fetches a stock's candles between two days (LongHistory). deadline: time.monotonic() value at which the function would be cut off. invoke: runs one part somewhere else
+        long_history: Callable[[str, date, date], list] | None = None, delivery: Callable[[date], dict[str, list[float]]] | None = None,
+        index_closes: Callable[[date], dict[str, float]] | None = None) -> dict:
+    """index_closes: fetches one day's closes of all indices. delivery: fetches one day's delivery file (footprints.py). long_history: fetches a stock's candles between two days (LongHistory). deadline: time.monotonic() value at which the function would be cut off. invoke: runs one part somewhere else
     (a Lambda of its own), `parallel` at a time; without it the parts run here, one after the other."""
     started = time.monotonic()
     today = today or datetime.now(IST).date()
@@ -311,9 +343,10 @@ def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | 
         nifty = {signals.ist_day(c).isoformat(): c.close for c in LongHistory(candles, today, long_history).load(NIFTY)}
         kept, waiting = _delivery(bundles, sorted(nifty), {m["symbol"] for rows in indices.values() for m in rows}, delivery, deadline, notes)
         market = strong.enrich(stocks, nifty, {m["isin"]: m.get("sector", "") for rows in indices.values() for m in rows}, kept)
+        others = _indexes(bundles, sorted(nifty), index_closes, deadline, notes)
         bundles.save("ready", {"stocks": stocks, "market": market, "indices": {k: [m["isin"] for m in v] for k, v in indices.items()}, "as_of": today.isoformat(),
                                "stocks_ready": ready, "stocks_total": len(members),
-                               "nifty": nifty})
+                               "nifty": nifty, "indexes": others})
         bundles.save("building", {"stocks_ready": len(members), "stocks_total": len(members)})
         calls = {r.key: sum(len({s[5] for s in e["rules"][r.key]["signals"].values()}) for e in stocks.values()) for r in CALLED}
         if complete and not waiting:

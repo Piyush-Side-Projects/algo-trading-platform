@@ -310,6 +310,46 @@ def test_a_buy_in_a_rally():
     assert rallies.filled(s, {days[i]: ["limit", 101.0, 95.0, None, 150.0, "x"]}, r) is None and rallies.filled(s, {}, r) is None
 
 
+def test_index_closes_and_the_file_they_come_from():
+    raw = "Index Name,Index Date,Open Index Value,High Index Value,Low Index Value,Closing Index Value\nNifty 50,23-12-2026,1,2,1,\"25,526.00\"\nNIFTY200 MOMENTUM 30,23-12-2026,-,-,-,30100.5\nNifty X,23-12-2026,-,-,-,-\n"
+    assert nse_eod.parse_index_closes(raw) == {"nifty50": 25526.0, nse_eod.index_key("Nifty200 Momentum 30"): 30100.5}
+    asked: list[str] = []
+
+    def fetch(d: date) -> dict[str, float]:
+        asked.append(d.isoformat())
+        if d.isoformat() == "2026-12-21":
+            raise nse_eod.NotPublished("holiday")
+        return {"nifty500": 200.0 + d.day}
+    bs, notes, days = BundleStore(), {}, ["2026-12-21", "2026-12-22", "2026-12-23"]
+    want = {"nifty500": {"2026-12-22": 222.0, "2026-12-23": 223.0}}
+    assert job._indexes(bs, days, fetch, None, notes) == want and len(asked) == 3
+    assert job._indexes(bs, days, fetch, None, notes) == want and len(asked) == 3 and "nifty500 2" in notes["indexes"]
+
+
+def test_indexes_are_bought_and_held():
+    b = bundle(540)
+    days = sorted(b["nifty"])
+    b["indexes"] = {"nifty500": {d: 100.0 * (1.2 if d >= "2026-08-03" else 1.0) for d in days}, "midcap150": {d: 1.0 for d in days[-5:]}}
+    r = run_test(b, 12, "nifty50", 100_000, FLAT, "now")
+    assert [x.key for x in r.indexes] == ["nifty50", "nifty500"]  # the other two have no close before the first day
+    fifty, wide = r.indexes
+    assert fifty.return_pct == r.nifty_return_pct and (wide.return_pct, wide.first_half_pct, wide.second_half_pct) == (20.0, 0.0, 20.0)
+    assert all(len(x.values) == len(r.curve) for x in r.lines) and next(x for x in r.lines if x.key == "nifty500").values[-1] == 120_000
+    assert next(x for x in r.lines if x.key == "now").values[-1] == round(r.end_value)
+
+
+def test_large_companies_inside_a_wider_index():
+    stocks, nifty = market_of()
+    b = {"stocks": stocks, "indices": {"nifty50": list(stocks)[:10], "nifty100": list(stocks)[:20], "nifty500": list(stocks)}, "nifty": nifty, "market": strong.enrich(stocks, nifty)}
+    rows, days, _ = report.period(b, 6, "nifty500")
+    out, names = lab.Lab(), [s["symbol"] for s in stocks.values()]
+    lab._large(out, rows, days, RiskParams(), b["market"], nifty, set(names[:10]), set(names[:20]))
+    live = run_test(b, 6, "nifty500", lab.AMOUNT)
+    bought = [int(x.split("bought ")[1].split(",")[0]) for x in out.large if " stocks, average" in x]
+    assert len(bought) == 6 and sum(bought) == live.trades
+    assert next(x for x in out.large if x.startswith("live: ")).startswith(f"live: {live.return_pct:+.1f}%")
+
+
 def test_xirr():
     assert report.xirr({"2025-01-01": -100.0, "2026-01-01": 112.0}) == pytest.approx(12.0, abs=0.01)
     assert report.xirr({"2025-01-01": -100.0, "2025-07-02": -100.0, "2026-01-01": 190.0}) == pytest.approx(-6.7, abs=0.1)
