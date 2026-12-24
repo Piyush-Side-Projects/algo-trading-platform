@@ -17,7 +17,7 @@ from app.analysis.liquidity import LiquidityParams
 from app.analysis.ote import OteParams, RuleTweaks
 from app.analysis.seven_stage import StageParams
 from app.backtest import setups
-from app.backtest.strong import CASH, MOM_BUY
+from app.backtest.strong import CASH, EARLY, MOM_BUY
 from app.calls.sizing import MIN_RR
 from app.core.models import Candle
 
@@ -72,6 +72,10 @@ BUYS = {
     "lead": ("Strong stock breakout", "One of the strongest 20% of stocks closes above its last 20 days' high on high volume."),
     "top": ("Best breakout", "One of the strongest 10% of stocks, near its highest price in a year, closes above its last 50 days' high for the first time in 20 days, on high volume."),
     "wide": ("Any new high", "Any stock that closes above its last 20 days' high, strong or not."),
+    "high10": ("10-day high", "Any stock that closes above its last 10 days' high."),
+    "base": ("Out of a quiet range", "A stock with smaller moves than usual over 2 weeks closes above its last 10 days' high."),
+    "surge": ("Jump on volume", "Any stock that rises 4% or more on twice its usual volume and closes near the day's high."),
+    "back20": ("Back above its 20-day average", "A stock closes back above its 20-day average after 5 days or more under it."),
     "mom": ("Momentum, monthly", "On the first session of each month, the 10 stocks with the best 6 and 12 month rise for how much they swing, a tenth of the money each."),
     "momw": ("Momentum, weekly", "The same ranking on the first session of each week."),
     "bounce": ("Fallen stock, 5% bounce", f"{FALLEN} turns up 5% from its lowest price."),
@@ -122,7 +126,9 @@ def _tried(b: str) -> tuple:
         return tuple(RANKED), ("all", "nifty50", "breadth", "sector", "checks")
     if b in GOALS:  # the Nifty's 20-day average is the early one: a fallen stock turns before the slower checks do
         return ("three", "avg20", "avg50", "atr3", "goal"), ("all", "nifty20", "breadth")
-    return tuple(EXITS), ("all", "nifty50", "breadth", "sector", "checks")
+    if b in EARLY:
+        return ("three", "avg20", "avg50", "atr3"), ("all", "nifty20", "breadth")
+    return tuple(EXITS), (*(("nifty20",) if b == "wide" else ()), "all", "nifty50", "breadth", "sector", "checks")
 
 
 COMBOS = [_combo(b, x, m) for b in BUYS for x in _tried(b)[0] for m in (("all", "sector") if x in CASH else _tried(b)[1])]

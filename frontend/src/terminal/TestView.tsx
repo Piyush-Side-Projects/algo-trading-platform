@@ -157,6 +157,7 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
       </div>
       {r.lab && <div className="mb-4"><Panel title="Best combinations"><Combos x={r.lab} r={r} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.checks.length > 0 && <div className="mb-4"><Panel title="What each check adds"><Checks x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
+      {r.lab && r.lab.early.length > 0 && <div className="mb-4"><Panel title="Getting into a rise earlier"><Early x={r.lab} total={r.rallies?.total ?? 0} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.money.length > 0 && <div className="mb-4"><Panel title="With more or less money"><Money x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.losses.length > 0 && <div className="mb-4"><Panel title="Where the losing trades went wrong"><Losses x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.luck.length > 0 && <div className="mb-4"><Panel title="How much of it was luck"><Luck x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
@@ -422,6 +423,37 @@ function Checks({ x, picked, onRules }: { x: TestLab; picked: string; onRules: (
       <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
         Each cell: the return, the calls bought out of all calls, and the largest fall from a peak. Breakouts and new highs are sold under the 50-day average, momentum below 20th place.
         Sector rising: above its 50-day average and stronger than half of the sectors. The cash rules are checked once a week: everything is sold, and the ranking is bought again when the market recovers.
+      </p>
+    </>
+  );
+}
+
+// lab.py: how much of a rise was over at the buy, against what buying sooner costs in false starts.
+const SPEEDS: [string, string][] = [["all", "No market check"], ["nifty20", "Nifty above its 20-day average"], ["breadth", "Most stocks rising"]];
+function Early({ x, total, picked, onRules }: { x: TestLab; total: number; picked: string; onRules: (rules: string) => void }) {
+  const rows = [...new Set(x.early.map((r) => r.key.split(".")[0]))].map((buy): CheckRow => {
+    const mine = x.early.filter((r) => r.key.startsWith(`${buy}.`));
+    return { buy, label: buy === "wide" ? "20-day high" : mine[0].label.split(",")[0], cells: Object.fromEntries(mine.map((r) => [r.key.split(".")[2], r])) };
+  });
+  return (
+    <>
+      <DataTable className="min-w-[860px]" data={rows} rowKey={(c) => c.buy} columns={[
+        kc.accessor("label", { header: "Buy", enableSorting: false, meta: { wrap: true, width: 190 }, cell: (c) => <span className="text-fg">{c.getValue()}</span> }),
+        ...SPEEDS.map(([key, name]) => kc.display({ id: key, header: name, meta: { numeric: true }, cell: (c) => {
+          const r = c.row.original.cells[key];
+          return !r ? "–" : (
+            <button type="button" aria-pressed={r.key === picked} onClick={() => onRules(r.key)} className={cn("whitespace-nowrap rounded-sm px-1 py-1 text-right hover:bg-elevated", r.key === picked && "bg-cta-tint")}>
+              <span className="block font-medium text-fg">{whole(r.late_pct)} of the rise over</span>
+              <span className={cn("mt-0.5 block", toneOf(r.return_pct))}>{pc(r.return_pct)}</span>
+              <span className="block text-fg-2">wins {whole(r.win_rate_pct)}, needs {whole(r.needed_win_pct)}</span>
+              <span className="block text-fg-2">{whole(share(r.rallies_bought, total))} of rises caught</span>
+            </button>
+          );
+        } })),
+      ]} />
+      <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
+        Each cell: how much of the rise was over at the first buy signal, the return with {inr(x.amount)}, the win rate against the one it needs to break even, and the share of the rises of 20% or more with a buy signal.
+        All are sold at the stop-loss or after a close under the 50-day average, so only the buy differs.
       </p>
     </>
   );

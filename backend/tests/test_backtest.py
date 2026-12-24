@@ -492,6 +492,21 @@ def test_strong_signs_and_buys_never_use_later_prices():
     assert not any(thin["strong"].values()) and not any(x & strong.KNOWN for x in thin["signs"])
 
 
+def test_early_buys_come_no_later_than_the_20_day_high():
+    # flat, a fall over 25 days, then a steady rise with one strong day on high volume
+    path = [100.0] * 60 + [100 - i for i in range(1, 26)] + [75 + 1.2 * i for i in range(1, 26)]
+    s, days = stock([(p, p * 1.002, p * 0.998, p) for p in path], {})
+    s["v"] = [1e6] * len(days)
+    s["v"][88], s["l"][88] = 3e6, s["c"][87]
+    for x in ("c", "h"):
+        s[x][88] = s["c"][87] * 1.05
+    strong.enrich({"I": s}, {d: 100.0 for d in days})
+    first = {e: min((days.index(d) for d in s["strong"][e] if days.index(d) > 84), default=999) for e in ("wide", *strong.EARLY)}
+    assert first["surge"] == 88 and first["high10"] < first["wide"] and first["back20"] < first["wide"] < 999
+    x = run_test({"stocks": {"I": s}, "indices": {"nifty50": ["I"]}, "nifty": {}, "market": {}}, 3, "nifty50", 100_000, rules="surge.avg50.all")
+    assert x.trades == 1
+
+
 def test_ahead_takes_the_first_of_the_two():
     c = [100.0] * 4
     assert strong.ahead([100, 110, 121, 100], [100, 95, 95, 80], c, 0) is True
@@ -542,6 +557,7 @@ def test_combinations_and_signs():
     assert kept and all(v["signs"][v["days"].index(d)] & need == need for v, d in kept) and len(kept) < sum(len(v["signals"]) for v in seen)
     assert all(r.was_up_pct + r.rose_later_pct + r.fell_pct == pytest.approx(100, abs=1.5) for r in x.losses) and x.losses
     assert {r.key.split(".")[0] for r in x.checks} == set(lab.CHECKED) and [m.key for m in x.money] == list(lab.WATCHED)
+    assert len(x.early) == 5 * 3 and {r.key.split(".")[1] for r in x.early} == {"avg50"}
     for m in x.money:  # the base is the row of the same combination
         assert m.returns[1] == pytest.approx(rule_return(b, m.key), abs=0.06)
 

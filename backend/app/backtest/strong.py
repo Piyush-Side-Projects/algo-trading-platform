@@ -9,6 +9,9 @@ ENTRIES: those of setups.py, and these, all with the stop 2 average day-ranges (
 - lead: one of the strongest 20% of stocks over 3 months closes above its last 20 days' high on 1.5x volume.
 - top: far stricter, for about as many calls as there is money for: one of the strongest 10%, within 10% of its highest
   price in a year, closes above its last 50 days' high for the first time in 20 days, on 1.5x volume.
+- high10, base, surge, back20: EARLY ways into a rise, for any stock: a close above its last 10 days' high; the same out of a
+  quiet range (moves of the last 2 weeks under 3/4 of the usual); a rise of 4% or more on 2x volume that closes near the
+  day's high; a close back above the 20-day average, and above the day before's high, after 5 days under it.
 - wide: any stock that closes above its last 20 days' high. The widest net, to see what the filters above are worth.
 
 MOMENTUM (`ranking`) is worked out for the tested index, not here: on the first session of each month or week, the MOM_BUY
@@ -47,7 +50,8 @@ SIGNS = [
 ]
 BIT = {k: 1 << i for i, (k, _) in enumerate(SIGNS)}
 KNOWN = 1 << len(SIGNS)  # enough candles to read the signs, and enough trading to buy
-ENTRIES = ("lead", "top", "wide", *setups.ENTRIES)
+EARLY = ("high10", "base", "surge", "back20")
+ENTRIES = ("lead", "top", "wide", *EARLY, *setups.ENTRIES)
 # facts about a session, kept in the market's number only
 WEEK, MONTH, OVER200, OVER50 = (KNOWN << n for n in range(1, 5))
 CASH = {"cash200": OVER200, "cash50": OVER50}  # the way to sell -> what has to hold for the money to stay in stocks
@@ -253,9 +257,17 @@ def _read(k: str, s: dict, a20: list, r3: dict, m1: dict, month: dict[str, float
         if rs >= 0.9 and first and yes["near_high"] and vol >= 1.5 and up:
             found.append("top")
         if new_high:
+            found.append("wide")
+        if c[i] > max(h[i - 10:i]):
+            found += ["high10", "base"] if yes["quiet"] else ["high10"]
+        if c[i] >= 1.04 * c[i - 1] and vol >= 2 and up:
+            found.append("surge")
+        if c[i] > max(a20[i], h[i - 1]) and all(c[j] < a20[j] for j in range(i - 5, i)):
+            found.append("back20")
+        if found:
             # the last value ranks the day's buys when there isn't money for all of them
             sig = ["buy", c[i], round(c[i] - risk, 2), round(c[i] + T1_R * risk, 2), round(c[i] + FINAL_R * risk, 2), d, round(rs, 3)]
-            for e in (*found, "wide"):
+            for e in found:
                 buys[e][d] = sig
     buys.update(setups.bottoms(s, MIN_BARS))
     return signs, buys

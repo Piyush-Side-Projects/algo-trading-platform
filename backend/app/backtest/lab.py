@@ -24,7 +24,7 @@ from app.backtest.report import SLIPPAGE_PCT, Count, RuleRow, period, rule_row, 
 from app.backtest.rules import BUYS, BY_KEY, COMBOS, RANKED, RANKINGS
 from app.backtest.setups import ENTRIES, FALLEN, UNDER, dips
 from app.backtest.simulate import simulate
-from app.backtest.strong import BIT, BULLISH, KNOWN, SIGNS, WEEK, ahead
+from app.backtest.strong import BIT, BULLISH, EARLY, KNOWN, SIGNS, WEEK, ahead
 from app.report.report import max_drawdown_pct
 from app.risk.rules import RiskParams
 
@@ -144,6 +144,7 @@ class Lab(BaseModel):
     money: list[MoneyRow] = []
     amounts: tuple[float, ...] = AMOUNTS
     extra: float = EXTRA
+    early: list[RuleRow] = []  # EARLY and the 20-day high they are compared with, for each market check
     checks: list[RuleRow] = []  # CHECKED with every market check and cash rule
 
 
@@ -178,6 +179,7 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
     _luck(out, stocks, days, p, bundle["market"], rows)
     _losses(out, stocks, days, p, bundle["market"])
     _money(out, stocks, days, p, bundle["market"])
+    out.early = [r for r in rows if r.key.split(".")[0] in ("wide", *EARLY) and r.key.split(".")[1:] in (["avg50", "all"], ["avg50", "nifty20"], ["avg50", "breadth"])]
     out.checks = [r for r in rows for b, x, _ in [r.key.split(".")] if x == CHECKED.get(b) or b in RANKINGS and x in RANKED]
     return out
 
