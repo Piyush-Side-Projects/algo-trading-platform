@@ -1,7 +1,7 @@
-// Test: replay the live setup over a past period (backend app/backtest), next to a few other setups. Pick the time, the
+// Test: replay the live setup over a past period (backend app/backtest), next to the Nifty indexes. Pick the time, the
 // stocks and the starting amount. The money here is made up by the tester, so it is not covered by Hide amounts.
 import { useEffect, useRef, useState } from "react";
-import { ColorType, CrosshairMode, LineSeries, LineStyle, createChart, type Time } from "lightweight-charts";
+import { ColorType, CrosshairMode, LineSeries, LineStyle, createChart, type ISeriesApi, type Time } from "lightweight-charts";
 import { TriangleAlert } from "lucide-react";
 import DataTable, { columnHelper } from "@/components/DataTable";
 import { chartColors } from "@/components/chartTheme";
@@ -22,7 +22,6 @@ const paise = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDi
 const pc = (n: number, signed = true) => `${signed ? sign(n) : n < 0 ? "−" : ""}${Math.abs(n).toFixed(2)}%`;
 const rr = (n: number) => `${sign(n)}${Math.abs(n).toFixed(2)}R`;
 const px = (n: number | null) => (n == null ? "–" : n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-const whole = (n: number | null) => (n == null ? "–" : `${n.toFixed(0)}%`);
 const day = (s: string) => new Date(s).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "2-digit" });
 const toneOf = (n: number | null | undefined) => (n == null || n === 0 ? undefined : n > 0 ? "text-bull" : "text-bear");
 
@@ -31,7 +30,7 @@ type Halves = [string, string];
 const halvesOf = (r: TestResult): Halves => (r.days > 500 ? ["1st year", "2nd year"] : ["1st half", "2nd half"]);
 
 // The last test stays on screen when you leave the tab and come back.
-let kept = { months: 24, universe: "nifty500", amount: "100000", result: null as TestResult | null, tested: { months: 24, universe: "nifty500", amount: 100_000 } };
+let kept = { months: 24, universe: "nifty500", amount: "100000", result: null as TestResult | null };
 
 export default function TestView() {
   const [months, setMonths] = useState(kept.months);
@@ -40,23 +39,13 @@ export default function TestView() {
   const [r, setR] = useState<TestResult | null>(kept.result);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const tested = useRef(kept.tested);
-  useEffect(() => { kept = { months, universe, amount, result: r, tested: tested.current }; }, [months, universe, amount, r]);
+  useEffect(() => { kept = { months, universe, amount, result: r }; }, [months, universe, amount, r]);
 
   const value = Number(amount || 0);
   const amountError = value < MIN ? `Enter at least ${inr(MIN)}` : value > MAX ? `Enter at most ${inr(MAX)}` : "";
-  const scroller = useRef<HTMLDivElement>(null);
-  // Another rule set replays the test on screen, not what the inputs were changed to since.
-  const pick = async (rules: string) => {
-    if (!r || busy || rules === r.rules) return;
-    setError("");
-    try { setR(await api.backtest(tested.current.months, tested.current.universe, tested.current.amount, rules)); scroller.current?.scrollTo({ top: 0 }); }
-    catch (x) { setError(x instanceof Error ? x.message : String(x)); }
-  };
   const run = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (amountError || busy) return;
-    tested.current = { months, universe, amount: value };
     setBusy(true); setError("");
     try { setR(await api.backtest(months, universe, value)); }
     catch (x) { setR(null); setError(x instanceof Error ? x.message : String(x)); }
@@ -67,7 +56,7 @@ export default function TestView() {
   useEffect(() => { if (!opened.current && !r) run(); opened.current = true; }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div ref={scroller} className="h-full overflow-auto p-4">
+    <div className="h-full overflow-auto p-4">
       <h2 className="sr-only">Test the strategy</h2>
       <form onSubmit={run} className="mb-4 flex flex-wrap items-end gap-x-5 gap-y-3 rounded-sm border border-hairline bg-panel px-4 py-3">
         <Choice label="Time" value={months} options={TIMES} onChange={setMonths} />
@@ -92,7 +81,7 @@ export default function TestView() {
         : error ? <p role="alert" className="px-1 text-[13px] text-bear">{error}</p>
         : !r ? <Empty h={320}>Pick the time, stocks and amount, then run the test.</Empty>
         : r.status === "preparing" ? <Preparing r={r} />
-        : <Result r={r} onRules={pick} />}
+        : <Result r={r} />}
     </div>
   );
 }
@@ -122,7 +111,7 @@ function Preparing({ r }: { r: TestResult }) {
   );
 }
 
-function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => void }) {
+function Result({ r }: { r: TestResult }) {
   const label = STOCKS.find(([k]) => k === r.universe)?.[1] ?? r.universe;
   const closed = r.trades - r.open_trades;
   const about = r.compare.find((x) => x.key === r.rules)?.about;
@@ -135,10 +124,7 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
         <span><span className="num">{r.risk_pct}%</span> risk per trade</span>
       </p>
       <div className="mb-3 px-1">
-        <h3 className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[15px] font-medium text-fg">
-          {r.rules_label}
-          {r.rules !== r.live && <button type="button" onClick={() => onRules(r.live)} className="text-[12px] font-normal text-cta">Back to the live setup</button>}
-        </h3>
+        <h3 className="text-[15px] font-medium text-fg">{r.rules_label}</h3>
         {about && <p className="mt-0.5 max-w-[95ch] text-[12px] leading-relaxed text-fg-2">{about}</p>}
       </div>
       {r.warnings.length > 0 && (
@@ -164,7 +150,7 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
 
       {r.updating && <p role="status" className="mb-4 px-1 text-[12px] text-warn">{r.updating}</p>}
       <div className="mb-4">
-        <Panel title="Compare setups"><Compare r={r} onRules={onRules} /></Panel>
+        <Panel title="Compared with the indexes"><Compare r={r} /></Panel>
       </div>
 
       {r.trades > 0 && (
@@ -209,22 +195,22 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
   );
 }
 
-// Setups are solid lines and indexes dashed ones. Each keeps its colour whichever others are shown.
-const SETUP_COLOURS = ["--accent-cta", "--series-2", "--series-3", "--series-4", "--series-5", "--series-6"];
-const INDEX_COLOURS: Record<string, string> = { nifty50: "--fg-3", nifty500: "--series-7", midcap150: "--series-8", smallcap250: "--series-2", momentum30: "--series-3" };
-let shownIndexes = ["nifty50", "nifty500"], shownSetups: string[] = [];
+// The setup is the solid line, every index a dashed one that keeps its colour whichever others are shown.
+const INDEX_COLOURS: Record<string, string> = { nifty50: "--fg-3", next50: "--series-4", nifty500: "--series-7", midcap150: "--series-8", smallcap250: "--series-2", momentum30: "--series-3", bank: "--series-5" };
+let hidden: string[] = []; // the lines switched off stay off for the next test
 
 function ValueChart({ r }: { r: TestResult }) {
   const [theme] = useTheme();
   const box = useRef<HTMLDivElement>(null);
-  const lines: TestLine[] = r.lines.some((x) => x.key === r.rules) ? r.lines : [{ key: r.rules, label: r.rules_label, index: false, values: r.curve.map((x) => x.value) }, ...r.lines];
-  const setups = lines.filter((x) => !x.index), indexes = lines.filter((x) => x.index);
-  const colour = (x: TestLine) => (x.index ? INDEX_COLOURS[x.key] : SETUP_COLOURS[setups.indexOf(x) % SETUP_COLOURS.length]);
-  const [shown, setShown] = useState(() => new Set([r.rules, ...shownSetups, ...shownIndexes]));
-  useEffect(() => setShown((s) => new Set([...s, r.rules])), [r.rules]);
-  useEffect(() => { shownIndexes = indexes.length ? indexes.filter((x) => shown.has(x.key)).map((x) => x.key) : shownIndexes; shownSetups = setups.filter((x) => shown.has(x.key) && x.key !== r.rules).map((x) => x.key); });
+  const lines: TestLine[] = [{ key: r.rules, label: r.rules_label, index: false, values: r.curve.map((x) => x.value) }, ...r.lines.filter((x) => x.index)];
+  const colour = (x: TestLine) => (x.index ? INDEX_COLOURS[x.key] ?? "--series-6" : "--accent-cta");
+  const [off, setOff] = useState(() => new Set(hidden));
+  useEffect(() => { hidden = [...off]; }, [off]);
+  const series = useRef(new Map<string, ISeriesApi<"Line">>());
+  // Pointing at a label thickens its line, so that lines lying close together can be told apart.
+  const point = (key: string | null) => series.current.forEach((s, k) => s.applyOptions({ lineWidth: k === key ? 4 : 2 }));
   const [at, setAt] = useState<number | null>(null);
-  const drawn = lines.filter((x) => shown.has(x.key));
+  const drawn = lines.filter((x) => !off.has(x.key));
   const drawnKeys = drawn.map((x) => x.key).join();
   useEffect(() => {
     const k = chartColors(), css = getComputedStyle(document.documentElement);
@@ -232,51 +218,44 @@ function ValueChart({ r }: { r: TestResult }) {
       autoSize: true,
       layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: k.muted, fontFamily: k.font, fontSize: 11, attributionLogo: true },
       grid: { vertLines: { visible: false }, horzLines: { color: k.grid } },
-      rightPriceScale: { borderColor: k.border }, timeScale: { borderColor: k.border },
+      rightPriceScale: { borderColor: k.border, entireTextOnly: true }, timeScale: { borderColor: k.border },
       crosshair: { mode: CrosshairMode.Magnet }, handleScroll: false, handleScale: false,
       localization: { priceFormatter: (p: number) => Math.round(p).toLocaleString("en-IN") },
     });
     for (const x of [...drawn].sort((a, b) => Number(a.key === r.rules) - Number(b.key === r.rules))) { // the setup on screen is drawn last, on top
-      c.addSeries(LineSeries, { color: css.getPropertyValue(colour(x)).trim(), lineWidth: 2, lineStyle: x.index ? LineStyle.Dashed : LineStyle.Solid, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4 })
-        .setData(r.curve.flatMap((p, i) => (x.values[i] == null ? [] : [{ time: p.date as Time, value: x.values[i]! }])));
+      const s = c.addSeries(LineSeries, { color: css.getPropertyValue(colour(x)).trim(), lineWidth: 2, lineStyle: x.index ? LineStyle.Dashed : LineStyle.Solid, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4 });
+      s.setData(r.curve.flatMap((p, i) => (x.values[i] == null ? [] : [{ time: p.date as Time, value: x.values[i]! }])));
+      series.current.set(x.key, s);
     }
     c.timeScale().fitContent();
     const by = new Map(r.curve.map((p, i) => [p.date, i]));
     c.subscribeCrosshairMove((e) => setAt(e.time ? by.get(String(e.time)) ?? null : null));
-    return () => c.remove();
+    return () => { series.current.clear(); c.remove(); };
   }, [r, theme, drawnKeys]); // eslint-disable-line react-hooks/exhaustive-deps
   const i = at ?? r.curve.length - 1;
-  const toggle = (key: string) => setShown((s) => { const n = new Set(s); if (!n.delete(key)) n.add(key); return n; });
-  const group = (name: string, rows: TestLine[]) => rows.length > 0 && (
-    <div role="group" aria-label={name} className="flex items-start">
-      <span className="w-[60px] shrink-0 text-[12px] leading-7 text-fg-2">{name}</span>
-      <div className="flex flex-wrap gap-1.5">
-      {rows.map((x) => {
-        const on = shown.has(x.key);
-        return (
-          <button key={x.key} type="button" aria-pressed={on} onClick={() => toggle(x.key)}
-            className={cn("flex h-7 items-center gap-2 rounded-sm border px-2 text-[12px] transition-colors", on ? "border-hairline-strong bg-elevated text-fg" : "border-hairline text-fg-2 hover:text-fg")}>
-            <span aria-hidden className={cn("w-4 border-t-2", x.index && "border-dashed", !on && "opacity-40")} style={{ borderColor: `var(${colour(x)})` }} />
-            {x.label}
-            {on && <span className="num">{x.values[i] == null ? "–" : inr(x.values[i]!)}</span>}
-          </button>
-        );
-      })}
-      </div>
-    </div>
-  );
-  const all = lines.every((x) => shown.has(x.key));
+  const toggle = (key: string) => setOff((s) => { const n = new Set(s); if (!n.delete(key)) n.add(key); return n; });
+  const all = drawn.length === lines.length;
   return (
     <div className="p-3">
-      <div className="mb-3 flex flex-col gap-2">
-        {group("Setups", setups)}
-        {group("Indexes", indexes)}
-        <div className="flex items-center justify-between text-[12px]">
-          <button type="button" onClick={() => setShown(new Set(all ? [r.rules, "nifty50"] : lines.map((x) => x.key)))} className="text-cta">{all ? "Show fewer lines" : "Show all lines"}</button>
-          <span className="num text-[11px] text-fg-3">{day(r.curve[i].date)}</span>
-        </div>
+      <div role="group" aria-label="Lines on the graph" className="mb-2 flex flex-wrap gap-1.5">
+        {lines.map((x) => {
+          const on = !off.has(x.key);
+          return (
+            <button key={x.key} type="button" aria-pressed={on} onClick={() => toggle(x.key)}
+              onPointerEnter={() => point(x.key)} onPointerLeave={() => point(null)} onFocus={() => point(x.key)} onBlur={() => point(null)}
+              className={cn("flex h-7 items-center gap-2 rounded-sm border px-2 text-[12px] transition-colors", on ? "border-hairline-strong bg-elevated text-fg" : "border-hairline text-fg-2 hover:text-fg")}>
+              <span aria-hidden className={cn("w-4 border-t-2", x.index && "border-dashed", !on && "opacity-40")} style={{ borderColor: `var(${colour(x)})` }} />
+              {x.label}
+              {on && <span className="num">{x.values[i] == null ? "–" : inr(x.values[i]!)}</span>}
+            </button>
+          );
+        })}
       </div>
-      <div ref={box} className="h-[280px]" role="img" aria-label={`What ${inr(r.amount)} became: ${drawn.map((x) => `${x.label} ${x.values.at(-1) == null ? "not known" : inr(x.values.at(-1)!)}`).join(", ")}`} />
+      <div className="mb-3 flex items-center justify-between text-[12px]">
+        <button type="button" onClick={() => setOff(new Set(all ? lines.filter((x) => x.index && x.key !== "nifty50").map((x) => x.key) : []))} className="text-cta">{all ? "Only the setup and Nifty 50" : "Show all lines"}</button>
+        <span className="num text-[11px] text-fg-3">{day(r.curve[i].date)}</span>
+      </div>
+      <div ref={box} className="h-[340px]" role="img" aria-label={`What ${inr(r.amount)} became: ${drawn.map((x) => `${x.label} ${x.values.at(-1) == null ? "not known" : inr(x.values.at(-1)!)}`).join(", ")}`} />
     </div>
   );
 }
@@ -300,34 +279,21 @@ function ChargeList({ r }: { r: TestResult }) {
   );
 }
 
-// The live setup first. Picking a row shows its full result; live calls don't change.
-function Compare({ r, onRules }: { r: TestResult; onRules: (rules: string) => void }) {
+// The setup first, then every index over the same days.
+function Compare({ r }: { r: TestResult }) {
   const halves = halvesOf(r);
-  const isIndex = (x: TestRuleRow) => r.indexes.includes(x);
   const gain = (key: "net_profit" | "return_pct" | "first_half_pct" | "second_half_pct" | "xirr_pct", header: string) =>
     rc.accessor(key, { header, meta: { numeric: true }, cell: (c) => { const v = c.getValue(); return v == null ? "–" : <span className={toneOf(v)}>{key === "net_profit" ? inr(v, true) : pc(v)}</span>; } });
   const cols = [
-    rc.accessor("label", { header: "Setup", enableSorting: false, meta: { wrap: true, width: 330 }, cell: (c) => {
-      const { key, about } = c.row.original;
-      if (isIndex(c.row.original)) return <span className="block py-1"><span className="font-medium text-fg">{c.getValue()}</span><span className="mt-0.5 block leading-snug text-fg-2">Index</span></span>;
-      return (
-        <span className="block py-1">
-          <button type="button" aria-pressed={key === r.rules} className={cn("text-left font-medium", key === r.rules ? "text-fg" : "text-cta")}>{c.getValue()}</button>
-          <span className="mt-0.5 block leading-snug text-fg-2">{key === r.live ? "What your live calls follow." : about}</span>
-        </span>
-      );
-    } }),
+    rc.accessor("label", { header: "Setup or index", enableSorting: false, cell: (c) => <span className="font-medium text-fg">{c.getValue()}</span> }),
     gain("net_profit", "Profit"), gain("return_pct", "Return"), gain("first_half_pct", halves[0]), gain("second_half_pct", halves[1]), gain("xirr_pct", "XIRR"),
     rc.accessor("max_drawdown_pct", { header: "Largest fall", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : pc(c.getValue()!)) }),
-    rc.accessor("trades", { header: "Trades", meta: { numeric: true }, cell: (c) => (isIndex(c.row.original) ? "–" : c.getValue()) }),
-    rc.accessor("win_rate_pct", { header: "Win rate", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
-    rc.accessor("open_profit", { header: "Still open", meta: { numeric: true }, cell: (c) => (isIndex(c.row.original) ? "–" : inr(c.getValue(), true)) }),
   ];
   return (
     <>
-      <DataTable className="min-w-[1120px]" data={[...r.compare, ...r.indexes]} columns={cols} rowKey={(x) => x.key} selectedKey={r.rules} onRowClick={(x) => { if (!isIndex(x)) onRules(x.key); }} empty="The setups are still being worked out for each stock." />
+      <DataTable className="min-w-[760px]" data={[...r.compare.filter((x) => x.key === r.rules), ...r.indexes]} columns={cols} rowKey={(x) => x.key} selectedKey={r.rules} empty="No comparison for this test" />
       <p className="max-w-[95ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
-        Still open: the part of the profit in trades not sold yet. Indexes: bought on the first day and held, without dividends or costs. Pick a setup to see its full result. Your live calls don&apos;t change.
+        Indexes are bought on the first day and held, without dividends or costs. The setup&apos;s XIRR counts only the money in stocks, while an index is fully invested all the time.
       </p>
     </>
   );

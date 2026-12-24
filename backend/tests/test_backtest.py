@@ -283,7 +283,7 @@ def test_a_bundle_from_before_the_rule_sets_still_opens():
     s = b["stocks"]["I1"]
     s.update(s.pop("rules")["now"])
     r = run_test(b, 12, "nifty50", 100_000, FLAT, "now")
-    assert r.trades == 1 and r.compare == []
+    assert r.trades == 1 and [x.key for x in r.lines][:1] == ["now"]
     with pytest.raises(ValueError):
         run_test(b, 12, "nifty50", 100_000, FLAT, "breakout")
 
@@ -456,7 +456,7 @@ def test_job_continues_where_it_stopped_and_serves_the_tab(monkeypatch):
         r = job.run(st, cs, bs, today, fetch=fetch)
         assert not r["partial"] and r["stocks_ready"] == 3
         res = client.get("/api/backtest?months=3&universe=nifty50&amount=250000").json()
-        assert [x["key"] for x in res["compare"]] == [settings.live_rule, *(k for k, _, _ in report.COMPARED)] and res["rules_label"] == "Live setup"
+        assert [x["key"] for x in res["compare"]] == [settings.live_rule] and res["rules_label"] == "Live setup"
         assert client.get("/api/backtest?months=3&rules=breakout").json()["rules_label"] == "Buy breakouts"
         assert client.get("/api/backtest?rules=other").status_code == 422
         assert res["status"] == "ok" and res["amount"] == 250000 and res["stocks"] == 3 and res["warnings"]
@@ -773,7 +773,7 @@ def test_combinations_and_signs():
     # the tab opens on the live setup, first among the few it is compared with
     live = run_test(b, 6, "nifty50", lab.AMOUNT)
     assert live.rules == live.live == live.compare[0].key == settings.live_rule and live.rules_label == live.compare[0].label == "Live setup"
-    assert [r.key for r in live.compare[1:]] == [k for k, _, _ in report.COMPARED] and live.net_profit == live.compare[0].net_profit
+    assert len(live.compare) == 1 and live.net_profit == live.compare[0].net_profit  # never next to other setups
     assert {r.key for r in x.compared} == {settings.live_rule, *(k for k, _, _ in report.COMPARED)} - {"now"}
     why = {r.label: (r.first, r.second) for r in x.why}
     assert why["live setup %"] == pytest.approx((live.compare[0].first_half_pct, live.compare[0].second_half_pct), abs=0.06)
