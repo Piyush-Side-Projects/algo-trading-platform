@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { SutraLoader } from "../brand/SutraMark";
 import { useTheme } from "../theme";
-import type { ExitReason, TestLab, TestRally, TestRallies, TestResult, TestRuleRow, TestSign, TestTrade, TestTradeSign } from "../types";
+import type { ExitReason, TestDip, TestLab, TestRally, TestRallies, TestResult, TestRuleRow, TestSign, TestTrade, TestTradeSign } from "../types";
 import { Empty, KV, Metric, Panel, ZeroChart } from "./ReportView";
 
 const TIMES: [number, string][] = [[3, "3 months"], [6, "6 months"], [12, "1 year"], [24, "2 years"]];
@@ -27,6 +27,10 @@ const whole = (n: number | null) => (n == null ? "–" : `${n.toFixed(0)}%`);
 const share = (n: number, of: number) => (of ? (n / of) * 100 : null);
 const day = (s: string) => new Date(s).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "2-digit" });
 const toneOf = (n: number | null | undefined) => (n == null || n === 0 ? undefined : n > 0 ? "text-bull" : "text-bear");
+
+// Two years are compared year by year, a shorter period by its halves.
+type Halves = [string, string];
+const halvesOf = (r: TestResult): Halves => (r.days > 500 ? ["1st year", "2nd year"] : ["1st half", "2nd half"]);
 
 // The last test stays on screen when you leave the tab and come back.
 let kept = { months: 12, universe: "nifty50", amount: "100000", result: null as TestResult | null, tested: { months: 12, universe: "nifty50", amount: 100_000 } };
@@ -152,7 +156,8 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
         </Panel>
       </div>
       {r.lab && <div className="mb-4"><Panel title="Best combinations"><Combos x={r.lab} r={r} onRules={onRules} /></Panel></div>}
-      {r.lab && <Common x={r.lab} />}
+      {r.lab && r.lab.dips.length > 0 && <div className="mb-4"><Panel title="How many dips before a fallen stock turned"><Dips x={r.lab} halves={halvesOf(r)} /></Panel></div>}
+      {r.lab && <Common x={r.lab} halves={halvesOf(r)} />}
       {r.rallies && <RallyPanels x={r.rallies} />}
 
       <div className="mb-4 grid gap-4 min-[1180px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
@@ -198,7 +203,7 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
       </Panel>
       <p className="mt-3 max-w-[85ch] px-1 text-[12px] leading-relaxed text-fg-3">
         Uses today's index members for the whole period, so stocks that dropped out of the index are missing and results can look better than they would have been.
-        Slippage, dividends and income tax are not included.
+        Market orders fill 0.1% worse than the price shown. Buys that free cash would cut to less than half their size are skipped. Dividends and income tax are not included.
       </p>
     </>
   );
@@ -282,7 +287,7 @@ function Bars({ rows }: { rows: { label: string; count: number }[] }) {
 
 // One row per rule set or combination, with the maths that decides whether it can make money: the win rate it had against
 // the win rate its average win and loss need. Picking one shows its full result; live calls don't change.
-function RuleTable({ rows, header, total, picked, onRules, empty }: { rows: TestRuleRow[]; header: string; total: number; picked: string; onRules: (rules: string) => void; empty?: string }) {
+function RuleTable({ rows, header, total, halves, picked, onRules, empty }: { rows: TestRuleRow[]; header: string; total: number; halves: Halves; picked: string; onRules: (rules: string) => void; empty?: string }) {
   const half = (key: "first_half_pct" | "second_half_pct", name: string) =>
     rc.accessor(key, { header: name, meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{pc(c.getValue())}</span> });
   const cols = [
@@ -298,23 +303,24 @@ function RuleTable({ rows, header, total, picked, onRules, empty }: { rows: Test
     rc.accessor("rallies_traded", { header: "Bought", meta: { numeric: true }, cell: (c) => whole(share(c.getValue(), total)) }),
     rc.accessor("win_rate_pct", { header: "Win rate", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
     rc.accessor("needed_win_pct", { header: "Needs", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
-    rc.accessor("avg_win_r", { header: "Win / loss", enableSorting: false, meta: { numeric: true }, cell: (c) => {
+    rc.accessor("avg_win", { header: "Win / loss", enableSorting: false, meta: { numeric: true }, cell: (c) => {
       const x = c.row.original;
-      return `${x.avg_win_r == null ? "–" : rr(x.avg_win_r)} / ${x.avg_loss_r == null ? "–" : rr(x.avg_loss_r)}`;
+      return `${x.avg_win == null ? "–" : inr(x.avg_win, true)} / ${x.avg_loss == null ? "–" : inr(x.avg_loss, true)}`;
     } }),
     rc.accessor("net_profit", { header: "Profit", meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{inr(c.getValue(), true)}</span> }),
-    half("first_half_pct", "1st half"), half("second_half_pct", "2nd half"),
+    rc.accessor("open_profit", { header: "Still open", meta: { numeric: true }, cell: (c) => inr(c.getValue(), true) }),
+    half("first_half_pct", halves[0]), half("second_half_pct", halves[1]),
     rc.accessor("max_drawdown_pct", { header: "Drawdown", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : pc(c.getValue()!)) }),
   ];
-  return <DataTable className="min-w-[1120px]" data={rows} columns={cols} rowKey={(x) => x.key} selectedKey={picked} onRowClick={(x) => onRules(x.key)} empty={empty} />;
+  return <DataTable className="min-w-[1210px]" data={rows} columns={cols} rowKey={(x) => x.key} selectedKey={picked} onRowClick={(x) => onRules(x.key)} empty={empty} />;
 }
 
 function Compare({ r, onRules }: { r: TestResult; onRules: (rules: string) => void }) {
   return (
     <>
-      <RuleTable rows={r.compare} header="Rules" total={r.rallies?.total ?? 0} picked={r.rules} onRules={onRules} />
+      <RuleTable rows={r.compare} header="Rules" total={r.rallies?.total ?? 0} halves={halvesOf(r)} picked={r.rules} onRules={onRules} />
       <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
-        Rises caught: a buy order would have filled during the rise. Already risen: how much of the rise was over at that buy. Bought: with your money and limits. Needs: the win rate at which wins this size pay for losses this size, so a win rate below it loses money.
+        Rises caught: a buy order would have filled during the rise. Already risen: how much of the rise was over at that buy. Bought: with your money and limits. Needs: the win rate at which the average win pays for the average loss, on closed trades. Still open: the part of the profit in trades not sold yet.
         Pick a row to see its full result. Your live calls keep today's rules.
       </p>
     </>
@@ -324,6 +330,8 @@ function Compare({ r, onRules }: { r: TestResult; onRules: (rules: string) => vo
 // lab.py, worked out by the evening job: every way to buy x way to sell x market, best weaker half first.
 function Combos({ x, r, onRules }: { x: TestLab; r: TestResult; onRules: (rules: string) => void }) {
   const total = r.rallies?.total ?? 0;
+  const halves = halvesOf(r);
+  const [view, setView] = useState<"ideas" | "best">("ideas");
   const line = (title: string, row: TestRuleRow | null, text: (row: TestRuleRow) => React.ReactNode, none: string) => (
     <li className="px-4 py-2.5">
       <span className="block text-fg-2">{title}</span>
@@ -336,38 +344,64 @@ function Combos({ x, r, onRules }: { x: TestLab; r: TestResult; onRules: (rules:
     <>
       <ul className="grid border-b border-hairline text-[12px] leading-snug max-[699px]:divide-y min-[700px]:grid-cols-3 min-[700px]:divide-x divide-hairline">
         <li className="px-4 py-2.5">
-          <span className="block text-fg-2">Made money in both halves, 30 trades or more</span>
+          <span className="block text-fg-2">Made money in both {r.days > 500 ? "years" : "halves"}, 30 trades or more</span>
           <span className="mt-0.5 block font-medium text-fg"><span className="num">{x.passed}</span> of <span className="num">{x.tried}</span> combinations</span>
         </li>
-        {line("Of those, caught the most rises", x.widest, (w) => <><span className="num">{whole(share(w.rallies_bought, total))}</span> caught, profit {gain(w.return_pct)}</>, "None made money in both halves.")}
-        {line("Best of the 1st half, then left alone", x.picked, (w) => <>{gain(w.first_half_pct)} in the 1st half, {gain(w.second_half_pct)} in the 2nd</>, "Too few trades in the 1st half.")}
+        {line("Of those, caught the most rises", x.widest, (w) => <><span className="num">{whole(share(w.rallies_bought, total))}</span> caught, profit {gain(w.return_pct)}</>, "None passed.")}
+        {line(`Best of the ${halves[0]}, then left alone`, x.picked, (w) => <>{gain(w.first_half_pct)} in the {halves[0]}, {gain(w.second_half_pct)} in the 2nd</>, `Too few trades in the ${halves[0]}.`)}
       </ul>
-      <RuleTable rows={x.combos} header={`Best ${x.combos.length}`} total={total} picked={r.rules} onRules={onRules} />
+      <div className="flex px-4 py-3"><Choice label="Show" value={view} options={[["ideas", "Each idea at its best"], ["best", `Best ${x.combos.length}`]]} onChange={setView} /></div>
+      <div className="border-t border-hairline">
+        <RuleTable key={view} rows={view === "ideas" ? x.ideas : x.combos} header="Setup" total={total} halves={halves} picked={r.rules} onRules={onRules} />
+      </div>
       <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
-        Every row starts with {inr(x.amount)} and is ranked by its weaker half. With {x.tried} tries some look good by luck: trust the best ones only if the one picked on the 1st half also made money in the 2nd.
+        Every row starts with {inr(x.amount)} and is ranked by its weaker {r.days > 500 ? "year" : "half"}. With {x.tried} tries some look good by luck: trust the best ones only if the one picked on the {halves[0]} also made money in the 2nd.
+        Stocks that left the index or were delisted are missing, which flatters the fallen stock setups most.
       </p>
     </>
   );
 }
 
-function SignTable({ rows, header, any }: { rows: TestSign[]; header: string; any: number | null }) {
+function SignTable({ rows, header, any, halves }: { rows: TestSign[]; header: string; any: number | null; halves: Halves }) {
   const cols = [
     sc.accessor("label", { header, enableSorting: false, meta: { wrap: true, width: 330 }, cell: (c) => <span className="text-fg">{c.getValue()}</span> }),
     sc.accessor("rallies_pct", { header: "Rises with it", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
     sc.accessor("all_pct", { header: "Any evening", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
     sc.accessor("up_pct", { header: "Rose 20% next", meta: { numeric: true }, cell: (c) => <span className={any != null && c.getValue() != null ? toneOf(Math.round(c.getValue()!) - Math.round(any)) : undefined}>{whole(c.getValue())}</span> }),
-    sc.accessor("first_half_pct", { header: "1st half", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
-    sc.accessor("second_half_pct", { header: "2nd half", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    sc.accessor("first_half_pct", { header: halves[0], meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    sc.accessor("second_half_pct", { header: halves[1], meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
   ];
   return <DataTable className="min-w-[720px]" data={rows} columns={cols} rowKey={(x) => x.label} />;
 }
 
-function Common({ x }: { x: TestLab }) {
+// lab.py: what waiting for one more dip costs, and what buying too early costs.
+function Dips({ x, halves }: { x: TestLab; halves: Halves }) {
+  const cols = [
+    dc.accessor("dip", { header: "Dip", enableSorting: false, cell: (c) => <span className="text-fg">{c.getValue() === 1 ? "1st" : c.getValue() === 2 ? "2nd" : c.getValue() === 3 ? "3rd" : c.getValue() === 6 ? "6th or later" : `${c.getValue()}th`}</span> }),
+    dc.accessor("cases", { header: "Times", meta: { numeric: true } }),
+    dc.accessor("fallen_pct", { header: "Fallen by then", meta: { numeric: true }, cell: (c) => `−${whole(c.getValue())}` }),
+    dc.accessor("turned_pct", { header: "Turned here", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    dc.accessor("first_half_pct", { header: halves[0], meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    dc.accessor("second_half_pct", { header: halves[1], meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    dc.accessor("share_pct", { header: "Of all turns", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+  ];
+  return (
+    <>
+      <DataTable className="min-w-[640px]" data={x.dips} columns={cols} rowKey={(d) => String(d.dip)} />
+      <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
+        Stocks 20% or more below their last high. Each lower low followed by a 5% bounce is one dip. Turned here: rose 20% from that dip before falling under it.
+        {x.average_dips != null && <> The average turn came at dip <span className="num">{x.average_dips.toFixed(1)}</span>.</>} Stocks that were delisted or left the index are missing, so the real chances are lower.
+      </p>
+    </>
+  );
+}
+
+function Common({ x, halves }: { x: TestLab; halves: Halves }) {
   return (
     <div className="mb-4 grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]">
       <Panel title="What the big rises had in common">
-        <SignTable rows={x.signs} header="Sign" any={x.up_pct} />
-        {x.groups.length > 0 && <div className="border-t border-hairline"><SignTable rows={x.groups} header="Signs together" any={x.up_pct} /></div>}
+        <SignTable rows={x.signs} header="Sign" any={x.up_pct} halves={halves} />
+        {x.groups.length > 0 && <div className="border-t border-hairline"><SignTable rows={x.groups} header="Signs together" any={x.up_pct} halves={halves} /></div>}
         <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
           Rises with it: share of {x.rallies} rises that showed the sign on the first evening they closed 5% above their low. Rose 20% next: of all evenings with the sign, how often the stock then rose 20% before it fell 10%.
           On any evening that was {whole(x.up_pct)}, so a sign only helps when it is clearly higher in both halves.
@@ -467,6 +501,7 @@ const REASON: Record<ExitReason, string> = {
 };
 const rc = columnHelper<TestRuleRow>();
 const sc = columnHelper<TestSign>();
+const dc = columnHelper<TestDip>();
 const tc = columnHelper<TestTradeSign>();
 const yc = columnHelper<TestRally>();
 const rallyColumns = [

@@ -143,6 +143,21 @@ def _lab(stocks: dict, indices: dict, nifty: dict, bundles: BundleStore, invoke:
     return True
 
 
+def _headline(bundles: BundleStore) -> dict:
+    """The Test tab's main numbers for the Nifty 500, short enough for the job's log."""
+    out = {}
+    for months in (12, 24):
+        x = (bundles.load("lab", fresh=True) or {}).get("results", {}).get(f"nifty500:{months}")
+        if x:
+            out[f"{months}m"] = {
+                "passed": f"{x['passed']}/{x['tried']}",
+                "picked": x["picked"] and [x["picked"][k] for k in ("key", "first_half_pct", "second_half_pct")],
+                "key trades win needs half1 half2 drawdown": [" ".join(str(r[k]) for k in (
+                    "key", "trades", "win_rate_pct", "needed_win_pct", "first_half_pct", "second_half_pct", "max_drawdown_pct")) for r in x["ideas"]],
+                "dip cases turned half1 half2": [" ".join(str(r[k]) for k in ("dip", "cases", "turned_pct", "first_half_pct", "second_half_pct")) for r in x["dips"]]}
+    return out
+
+
 def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | None = None, deadline: float | None = None,
         fetch: Callable[[str], list[dict]] = nse_eod.fetch_index_list, invoke: Callable[[dict], dict] | None = None, parallel: int = 1) -> dict:
     """deadline: time.monotonic() value at which the function would be cut off. invoke: runs one part somewhere else
@@ -197,4 +212,4 @@ def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | 
             tried = _lab(stocks, indices, nifty, bundles, invoke, deadline, notes)
     return {"as_of": today.isoformat(), "partial": not complete, "stocks_ready": ready, "stocks_total": len(members),
             "no_candles": len(members) - sum(r["stored"] for r in done.values()), "setups_with_a_call": calls.get("now", 0),
-            "calls_by_rules": calls, "combinations_updated": tried, "seconds": round(time.monotonic() - started), "parallel": parallel, "notes": notes}
+            "calls_by_rules": calls, "combinations_updated": tried, "seconds": round(time.monotonic() - started), "parallel": parallel, "notes": notes, "results": _headline(bundles)}

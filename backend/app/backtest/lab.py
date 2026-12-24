@@ -15,7 +15,8 @@ from pydantic import BaseModel
 
 from app.backtest import rallies
 from app.backtest.report import Count, RuleRow, period, rule_row
-from app.backtest.rules import COMBOS
+from app.backtest.rules import BUYS, COMBOS
+from app.backtest.setups import FALLEN, dips
 from app.backtest.strong import KNOWN, SIGNS, ahead
 from app.risk.rules import RiskParams
 
@@ -23,6 +24,7 @@ AMOUNT = 100_000
 PERIODS = (3, 6, 12, 24)
 STARTED = 1.05  # a rise is looked at on the first evening it closed 5% above its low: before that nobody can tell
 MIN_TRADES = 30
+MOST_DIPS, REBOUND = 6, 1.20
 MIN_DAYS = 200  # evenings in each half a set of signs needs to be judged
 ROWS, GROUPS = 12, 8
 
@@ -36,6 +38,17 @@ class SignRow(BaseModel):
     second_half_pct: float | None
 
 
+class DipRow(BaseModel):
+    """What followed the n-th dip of fallen stocks (setups.dips), looked at on the evening they turned up from it."""
+    dip: int  # MOST_DIPS = that many or more
+    cases: int
+    fallen_pct: float  # below the last high at the dip, on average
+    turned_pct: float | None  # rose 20% from the dip before going under it, of the cases that did either
+    first_half_pct: float | None
+    second_half_pct: float | None
+    share_pct: float | None  # of all falls that turned, how many did at this dip
+
+
 class Lab(BaseModel):
     amount: float = AMOUNT
     rallies: int = 0  # rises that could be looked at as they started
@@ -46,6 +59,9 @@ class Lab(BaseModel):
     tried: int = 0
     passed: int = 0  # made money in both halves with MIN_TRADES trades
     combos: list[RuleRow] = []
+    ideas: list[RuleRow] = []  # every way to buy with its best way to sell and market
+    dips: list[DipRow] = []
+    average_dips: float | None = None  # the dip at which the falls that turned did so
     today: RuleRow | None = None
     widest: RuleRow | None = None  # of those that passed, the one with buys in the most rises
     picked: RuleRow | None = None  # best of the first half, with MIN_TRADES / 2 trades or more
@@ -61,6 +77,7 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
     found = [(s, x) for s in stocks for x in rallies.find(s["h"], s["l"]) if days[0] <= s["days"][x.lo] <= days[-1]]
     out = Lab()
     _signs(out, stocks, days, found)
+    _dips(out, stocks, days)
     rows = []
     for rule in COMBOS:
         row = rule_row(rule, stocks, days, AMOUNT, p, found, bundle["market"])
@@ -71,9 +88,37 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
     enough = [r for r in rows if r.trades >= MIN_TRADES]
     good = [r for r in enough if min(r.first_half_pct, r.second_half_pct) > 0]
     out.passed, out.widest = len(good), max(good, key=lambda r: (r.rallies_bought, r.net_profit), default=None)
-    out.combos = sorted(enough or rows, key=lambda r: -min(r.first_half_pct, r.second_half_pct))[:ROWS]
+    weaker = lambda r: min(r.first_half_pct, r.second_half_pct)
+    out.combos = sorted(enough or rows, key=lambda r: -weaker(r))[:ROWS]
+    of = {b: [r for r in rows if r.key.startswith(f"{b}.")] for b in BUYS}
+    out.ideas = sorted((max(x, key=lambda r: (r.trades >= MIN_TRADES, r.trades > 0, weaker(r))) for x in of.values() if x), key=lambda r: -weaker(r))
     out.picked = max((r for r in rows if r.first_half_trades * 2 >= MIN_TRADES), key=lambda r: r.first_half_pct, default=None)
     return out
+
+
+def _dips(out: Lab, stocks: list[dict], days: list[str]) -> None:
+    middle = days[len(days) // 2]
+    seen: dict[int, list[tuple[bool, float, bool | None]]] = {}  # dip -> (second half, fallen, turned)
+    for s in stocks:
+        thin = set(s["thin"])
+        for i, n, low, peak in dips(s["h"], s["l"], s["c"]):
+            d = s["days"][i]
+            if low > peak * FALLEN or d in thin or not days[0] <= d <= days[-1]:
+                continue
+            turned = None
+            for j in range(i + 1, len(s["c"])):
+                if s["l"][j] < low or s["h"][j] >= low * REBOUND:
+                    turned = s["l"][j] >= low
+                    break
+            seen.setdefault(min(n, MOST_DIPS), []).append((d >= middle, 1 - low / peak, turned))
+    turns = {n: sum(t is True for _, _, t in x) for n, x in seen.items()}
+    total = sum(turns.values())
+    for n, x in sorted(seen.items()):
+        known = [(h, t) for h, _, t in x if t is not None]
+        half = lambda h: _pct(sum(t for a, t in known if a == h), sum(a == h for a, _ in known))
+        out.dips.append(DipRow(dip=n, cases=len(x), fallen_pct=round(sum(f for _, f, _ in x) / len(x) * 100, 1), turned_pct=_pct(sum(t for _, t in known), len(known)),
+                               first_half_pct=half(False), second_half_pct=half(True), share_pct=_pct(turns[n], total)))
+    out.average_dips = round(sum(n * k for n, k in turns.items()) / total, 1) if total else None
 
 
 def _signs(out: Lab, stocks: list[dict], days: list[str], found: list[tuple[dict, rallies.Rally]]) -> None:

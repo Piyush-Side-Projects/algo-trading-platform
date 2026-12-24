@@ -24,6 +24,7 @@ from app.report.report import cagr_pct, max_drawdown_pct
 from app.risk.rules import RiskParams
 
 MIN_CAGR_DAYS = 90
+SLIPPAGE_PCT = 0.1  # how much worse than the shown price a market order fills, each way
 HISTORY_SLACK_DAYS = 10  # holidays around the start of the stored history
 STEP_LABEL = {"bias": "Trend unclear", "levels": "No clear levels", "time": "Wrong time", "trap": "Not a real sweep of a key level",
               "confirmation": "No strong move up after the dip", "entry": "Price never pulled back to the buy zone", "risk": "Reward too small",
@@ -87,8 +88,9 @@ class RuleRow(BaseModel):
     rallies_bought: int  # a buy order would have filled during the rise
     late_pct: float | None = None  # how much of those rises was already over at the buy, on average
     rallies_traded: int = 0  # bought with the money and limits of the account
-    avg_win_r: float | None = None
-    avg_loss_r: float | None = None
+    avg_win: float | None = None  # rupees, closed trades
+    avg_loss: float | None = None
+    open_profit: float = 0  # part of net_profit that is in trades still open
     needed_win_pct: float | None = None  # the win rate at which these wins and losses cancel out
     first_half_trades: int = 0
 
@@ -247,7 +249,7 @@ def run_test(bundle: dict, months: int, universe: str, amount: float, params: Ri
     rule, views = BY_KEY[rules], views_of(stocks, BY_KEY[rules], days[0], market)
     if None in views:
         raise ValueError(f"{rule.label} is still being worked out for each stock.")
-    r = simulate(views, days, amount, p, rule.min_rr, rule.exit)
+    r = simulate(views, days, amount, p, rule.min_rr, rule.exit, SLIPPAGE_PCT)
     out = TestResult(as_of=bundle.get("as_of"), start=days[0], end=days[-1], days=(end - date.fromisoformat(days[0])).days, universe=universe,
                      stocks=len(stocks), amount=amount, risk_pct=risk_pct_of(p), warnings=warnings, charges=Charges(**{k: round(v, 2) for k, v in r.charges.model_dump().items()}),
                      charges_total=round(r.charges.total, 2), calls=r.calls, unfilled=r.unfilled, no_money=r.no_money, blocked=r.blocked,
@@ -307,14 +309,15 @@ def rule_row(rule: RuleSet, stocks: list[dict], days: list[str], amount: float, 
     if None in views:  # not worked out yet
         return None
     signals = {v["symbol"]: v["signals"] for v in views}
-    r = simulate(views, days, amount, p, rule.min_rr, rule.exit)
+    r = simulate(views, days, amount, p, rule.min_rr, rule.exit, SLIPPAGE_PCT)
     values = [v for _, v in r.curve]
     t = TestResult(rows=[_row(x, r.marks.get(x.symbol) if x.closed is None else None, days[-1]) for x in r.trades])
     _trade_stats(t)
     mid = values[len(values) // 2 - 1]
     pct = lambda a, b: round((b / a - 1) * 100, 2)
-    # the share of trades that must win for the average win to pay for the average losses
-    need = round(-t.avg_loss_r / (t.avg_win_r - t.avg_loss_r) * 100, 1) if t.avg_win_r and t.avg_loss_r else None
+    # the share of closed trades that must win for the average win to pay for the average losses, in rupees: small trades
+    # count little here, as they do in the profit
+    need = round(-t.avg_loss / (t.avg_win - t.avg_loss) * 100, 1) if t.avg_win and t.avg_loss else None
     fills = ((x, rallies.filled(s, signals[s["symbol"]], x, rule.min_rr)) for s, x in found)
     late = [min(100.0, max(0.0, (got[1] - x.low) / (x.high - x.low) * 100)) for x, got in fills if got]
     bought: dict[str, list[str]] = {}
@@ -325,7 +328,7 @@ def rule_row(rule: RuleSet, stocks: list[dict], days: list[str], amount: float, 
                    max_drawdown_pct=max_drawdown_pct([amount, *values]), expectancy_r=t.expectancy_r,
                    rallies_bought=len(late), late_pct=round(sum(late) / len(late), 0) if late else None,
                    rallies_traded=sum(any(s["days"][x.lo] < d <= s["days"][x.hi] for d in bought.get(s["symbol"], ())) for s, x in found),
-                   avg_win_r=t.avg_win_r, avg_loss_r=t.avg_loss_r, needed_win_pct=need, first_half_trades=sum(x.opened <= days[len(days) // 2 - 1] for x in r.trades))
+                   avg_win=t.avg_win, avg_loss=t.avg_loss, open_profit=round(sum(x.net for x in t.rows if not x.closed), 2), needed_win_pct=need, first_half_trades=sum(x.opened <= days[len(days) // 2 - 1] for x in r.trades))
 
 
 def _common(rows: list[TradeRow], stocks: list[dict]) -> list[TradeSign]:

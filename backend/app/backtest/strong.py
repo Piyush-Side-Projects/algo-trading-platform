@@ -5,7 +5,7 @@ so the job works them out after the shares are put together. Everything on an ev
 prices only; `ahead` looks forward and is used only to count what happened next, never to buy.
 
 SIGNS: yes / no facts, kept per stock and day as the bits of one number.
-ENTRIES, all with the stop 2 average day-ranges (ATR) under the close:
+ENTRIES: those of setups.py, and these, all with the stop 2 average day-ranges (ATR) under the close:
 - lead: one of the strongest 20% of stocks over 3 months closes above its last 20 days' high on 1.5x volume.
 - dip: such a stock, rising above its 50-day average, comes back to its 20-day average and closes up from it.
 - turn: a stock in the better half of the last month closes back above its 20-day average and its last 5 days' high, on
@@ -16,6 +16,8 @@ ENTRIES, all with the stop 2 average day-ranges (ATR) under the close:
 from __future__ import annotations
 
 from bisect import bisect_left
+
+from app.backtest import setups
 
 SIGNS = [
     ("rs3", "Among the strongest 20% of stocks over 3 months"),
@@ -33,7 +35,7 @@ SIGNS = [
 ]
 BIT = {k: 1 << i for i, (k, _) in enumerate(SIGNS)}
 KNOWN = 1 << len(SIGNS)  # enough candles to read the signs, and enough trading to buy
-ENTRIES = ("lead", "dip", "turn", "any", "wide")
+ENTRIES = ("lead", "dip", "turn", "any", "wide", *setups.ENTRIES)
 
 MIN_BARS = 64
 STOP_ATR, MAX_RISK = 2.0, 0.12
@@ -145,4 +147,6 @@ def _read(k: str, s: dict, a20: list, r3: dict, r1: dict, m1: dict, month: dict[
             sig = ["buy", c[i], round(c[i] - risk, 2), round(c[i] + T1_R * risk, 2), round(c[i] + FINAL_R * risk, 2), d, round(rs, 3)]
             for e in (*found, *(["any"] if found else []), *(["wide"] if new_high else [])):
                 buys[e][d] = sig
+    buys.update(setups.fallen(s, MIN_BARS))
+    buys.update(setups.profile_buys(s, atr, MIN_BARS))
     return signs, buys

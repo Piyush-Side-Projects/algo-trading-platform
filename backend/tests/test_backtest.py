@@ -15,9 +15,9 @@ from app.analysis.range_liquidity import LiquidityRankParams
 from app.analysis.resample import STEP, weekly
 from app.analysis.seven_stage import StageParams
 from app.analysis.ote import RuleTweaks
-from app.backtest import lab, rallies, report, signals, strong
+from app.backtest import lab, rallies, report, setups, signals, strong
 from app.backtest.charges import buy_charges, sell_charges
-from app.backtest.rules import BUYS, BY_KEY, CALLED, COMBOS, EXITS, MARKETS, RuleSet, breakout
+from app.backtest.rules import BUYS, BY_KEY, CALLED, COMBOS, EXITS, GOALS, MARKETS, RuleSet, breakout
 from app.backtest.report import months_back, run_test
 from app.backtest.simulate import simulate
 from app.backtest.store import BundleStore, get_bundle_store
@@ -482,7 +482,7 @@ def test_strong_signs_and_buys_never_use_later_prices():
             assert buys == {d: s for d, s in full[k]["strong"][name].items() if d <= last}
             bought += len(buys)
             for d, (action, price, stop, t1, final, *_) in buys.items():
-                assert action == "buy" and stop < price < t1 < final and price == e["c"][e["days"].index(d)]
+                assert action == "buy" and stop < price < (t1 or final) <= final and price == e["c"][e["days"].index(d)]
     assert bought and all(set(e["strong"]["lead"]) <= set(e["strong"]["wide"]) for e in cut.values())
     thin = full["I0"]
     thin["thin"] = thin["days"]
@@ -516,7 +516,7 @@ def test_combinations_and_signs():
     market = strong.enrich(stocks, nifty)
     b = {"stocks": stocks, "indices": {"nifty50": list(stocks)}, "nifty": nifty, "market": market}
     x = lab.build(b, 6, "nifty50")
-    assert x.tried == len(COMBOS) == len(BUYS) * len(EXITS) * len(MARKETS) and x.today.key == "now.today.all"
+    assert x.tried == len(COMBOS) == (len(BUYS) * len(EXITS) + len(GOALS)) * len(MARKETS) and x.today.key == "now.today.all"
     assert len(x.signs) == len(strong.SIGNS) and x.rallies and sum(c.count for c in x.started) >= x.rallies
     weaker = [min(r.first_half_pct, r.second_half_pct) for r in x.combos]
     assert weaker == sorted(weaker, reverse=True) and all(r.rallies_traded <= x.rallies * 2 for r in x.combos)
@@ -538,7 +538,14 @@ def test_the_job_tries_the_combinations_only_when_something_changed(monkeypatch)
     monkeypatch.setattr(lab, "PERIODS", (3,))
     st, cs, kw = three_stocks()
     bs = BundleStore()
-    assert job.run(st, cs, bs, **kw)["combinations_updated"]
+    first = job.run(st, cs, bs, **kw)
+    assert first["combinations_updated"] and first["results"] == {}  # only the 3 month period here
+    monkeypatch.setattr(lab, "PERIODS", (3, 12))
+    bs.save("lab", {})
+    assert set(job.run(st, cs, bs, **kw)["results"]) == {"12m"}
+    monkeypatch.setattr(lab, "PERIODS", (3,))
+    bs.save("lab", {})
+    job.run(st, cs, bs, **kw)
     assert set(bs.load("lab")["results"]) == {"nifty50:3", "nifty250:3", "nifty500:3"}
     assert not job.run(st, cs, bs, **kw)["combinations_updated"]
     app.dependency_overrides[get_bundle_store] = lambda: bs
@@ -548,3 +555,52 @@ def test_the_job_tries_the_combinations_only_when_something_changed(monkeypatch)
         assert TestClient(app).get("/api/backtest?months=3&rules=any.atr3.breadth").json()["rules"] == "any.atr3.breadth"
     finally:
         app.dependency_overrides.pop(get_bundle_store)
+
+
+def test_dips_of_a_fallen_stock():
+    def bars(path):
+        return [p * 1.001 for p in path], [p * 0.999 for p in path], path
+    # high 100, dips at 85, 75, 70 with a bounce after each; the bounce to 76 after 72 is a higher low, not a dip
+    path = [90, 100, 92, 85, 90, 80, 75, 80, 70, 74, 72, 76, 101, 95]
+    got = setups.dips(*bars(path))
+    assert [(i, n) for i, n, _, _ in got] == [(4, 1), (7, 2), (9, 3)] and all(peak == pytest.approx(100.1) for *_, peak in got)
+    assert setups.dips(*bars([100, 98, 96, 101, 103])) == []  # never fell 10%
+    # after a new high the count starts again
+    assert [n for _, n, _, _ in setups.dips(*bars([*path, 80, 85]))] == [1, 2, 3, 1]
+
+
+def test_volume_profile_levels_and_buys():
+    k = 460  # price steps
+    bottom, poc, top = setups._levels({k: 5, k + 1: 20, k + 2: 50, k + 3: 20, k + 4: 5})
+    assert bottom < poc < top and poc == pytest.approx(math.exp((k + 2.5) * setups.STEP))
+    assert top == pytest.approx(math.exp((k + 4) * setups.STEP)) and bottom == pytest.approx(math.exp((k + 2) * setups.STEP))
+    flat = [(100, 102, 98, 100)] * 130
+    s, days = stock([*flat, (99, 99, 94, 95), (95, 96, 94, 95.5), (96, 100, 96, 99.5)], {})
+    s["v"] = [1000.0] * len(days)
+    got = setups.profile_buys(s, [2.0] * len(days), 64)
+    (day, (_, price, stop, _, goal, _)), = got["va_low"].items()
+    assert day == days[-1] and price == 99.5 and stop == pytest.approx(94 * 0.995, abs=0.01) and goal > price
+    assert not got["va_high"]
+
+
+def test_slippage_and_no_leftover_trades():
+    bars = [(100, 101, 99, 100)] * 3 + [(100, 101, 80, 85)] * 2
+    e, days = stock(bars, {0: ["buy", 100.0, 90.0, None, 200.0, "s"]})
+    t = simulate([e], days, 100_000, FLAT, slippage_pct=1).trades[0]
+    assert t.entry == pytest.approx(101) and t.exits[0]["price"] == pytest.approx(89.1)
+    # the second stock could only be bought with a small rest of the money
+    p = FLAT.model_copy(update={"max_position_pct": 80})
+    two = [stock([(100, 101, 99, 100)] * 4, {0: ["buy", 100.0, 99.0, None, 200.0, "s"]}, sym=x)[0] for x in "AB"]
+    r = simulate(two, days[:4], 10_000, p)
+    assert len(r.trades) == 1 or min(t.shares for t in r.trades) * 2 >= max(t.shares for t in r.trades)
+
+
+def test_a_fallen_stock_is_not_sold_for_being_under_its_average():
+    fall = [(200 - 2 * i, 201 - 2 * i, 198 - 2 * i, 199 - 2 * i) for i in range(50)]  # to about 100
+    up = [(101 + i, 103 + i, 100 + i, 102 + i) for i in range(40)]
+    down = [(141 - 5 * i, 142 - 5 * i, 135 - 5 * i, 136 - 5 * i) for i in range(8)]
+    e, days = stock(fall + up + down, {50: ["buy", 102.0, 95.0, None, 160.0, "s"]})
+    t = simulate([e], days[50:], 100_000, FLAT, exit="avg20").trades[0]
+    assert t.reason == "average" and t.closed > days[88]
+    g = simulate([e], days[50:], 100_000, FLAT, exit="goal").trades[0]
+    assert g.final == 160.0

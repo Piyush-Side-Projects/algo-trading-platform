@@ -37,7 +37,7 @@ class RuleSet:
     stages: StageParams | None = None
     liquidity: LiquidityParams | None = None
     min_rr: float = MIN_RR
-    # The calls of another rule set, or one of the strong stock entries (strong.py), are used.
+    # The calls of another rule set, or one of the other entries (strong.py, setups.py), are used.
     calls_from: str | None = None
     exit: str = "today"  # how trades are sold: see EXITS
     market: str = "all"  # evenings on which buys are allowed: see MARKETS
@@ -70,7 +70,16 @@ BUYS = {
     "turn": ("Early turn", "A stock that did better than half of the others this month closes back above its 20-day average on more volume than usual."),
     "any": ("Any strong stock buy", "Strong stock breakout, small dip or early turn."),
     "wide": ("Any new high", "Any stock that closes above its last 20 days' high, strong or not."),
+    "dip3": ("Fallen stock, 3rd dip", "A stock 20% or more below its last high turns up 5% from its 3rd lower low."),
+    "dip4": ("Fallen stock, 4th dip", "A stock 20% or more below its last high turns up 5% from its 4th lower low."),
+    "dip5": ("Fallen stock, 5th dip", "A stock 20% or more below its last high turns up 5% from its 5th lower low."),
+    "va_low": ("Volume profile, back into the value area", "Price fell under the range that holds 70% of the volume of the last 120 days and closes back inside."),
+    "poc": ("Volume profile, bounce at the busiest price", "Price comes down to the price with the most volume of the last 120 days and closes up from it."),
+    "va_high": ("Volume profile, breakout", "Closes above the range that holds 70% of the volume of the last 120 days, on more volume than usual."),
 }
+# what the "goal" way to sell waits for
+GOALS = {**dict.fromkeys(("dip3", "dip4", "dip5"), ("back to the last high", "Sold only at the stop-loss or back at its last high.")),
+         **dict.fromkeys(("va_low", "poc"), ("top of the value area", "Sold only at the stop-loss or at the top of that range."))}
 EXITS = {
     "today": ("today's selling", "Half is sold at target 1, the rest by the trailed stop or when the trend turns."),
     "three": ("3x target", "Sold only at the stop-loss or at 3x the risk."),
@@ -83,8 +92,14 @@ MARKETS = {
     "nifty50": ("Nifty rising", "Buys only while the Nifty 50 is above its 50-day average."),
     "breadth": ("most stocks rising", "Buys only while more than half of the stocks are above their 20-day average."),
 }
-COMBOS = [RuleSet(f"{b}.{x}.{m}", f"{BUYS[b][0]}, {EXITS[x][0]}, {MARKETS[m][0]}", f"{BUYS[b][1]} {EXITS[x][1]} {MARKETS[m][1]}",
-                  calls_from=b, exit=x, market=m) for b in BUYS for x in EXITS for m in MARKETS]
+
+
+def _combo(b: str, x: str, m: str) -> RuleSet:
+    how, sells = GOALS[b] if x == "goal" else EXITS[x]
+    return RuleSet(f"{b}.{x}.{m}", f"{BUYS[b][0]}, {how}, {MARKETS[m][0]}", f"{BUYS[b][1]} {sells} {MARKETS[m][1]}", calls_from=b, exit=x, market=m)
+
+
+COMBOS = [_combo(b, x, m) for b in BUYS for x in [*EXITS, *(["goal"] if b in GOALS else [])] for m in MARKETS]
 BY_KEY.update({r.key: r for r in COMBOS})
 
 
