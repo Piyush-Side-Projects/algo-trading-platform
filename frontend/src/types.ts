@@ -394,6 +394,10 @@ export interface TestTradeSign { label: string; winners_pct: number; losers_pct:
 export interface TestDip { dip: number; cases: number; fallen_pct: number; turned_pct: number | null; first_half_pct: number | null; second_half_pct: number | null; share_pct: number | null }
 export interface TestSpread { low: number; middle: number; high: number; won_pct: number }
 export interface TestLuck { key: string; label: string; return_pct: number; order: TestSpread; missed: TestSpread }
+export interface TestBottom {
+  key: string; cases: number; above_pct: number; held_pct: number | null; needs_pct: number; first_half_pct: number | null; second_half_pct: number | null;
+  timed_pct: number | null; timed_cases: number; late_pct: number | null; left_pct: number | null;
+}
 export interface TestLoss { key: string; label: string; losers: number; was_up_pct: number; rose_later_pct: number; fell_pct: number; stop_pct: number; lost_pct: number }
 export interface TestMoney {
   key: string; label: string; returns: number[]; base_profit: number; base_year_pct: number; base_drawdown_pct: number | null;
@@ -402,7 +406,7 @@ export interface TestMoney {
 export interface TestLab {
   amount: number; rallies: number; up_pct: number | null; signs: TestSign[]; groups: TestSign[]; started: { label: string; count: number }[];
   tried: number; passed: number; combos: TestRuleRow[]; ideas: TestRuleRow[]; dips: TestDip[]; average_dips: number | null; today: TestRuleRow | null; widest: TestRuleRow | null; picked: TestRuleRow | null; luck: TestLuck[];
-  losses: TestLoss[]; money: TestMoney[]; amounts: number[]; extra: number; checks: TestRuleRow[];
+  bottoms: TestBottom[]; losses: TestLoss[]; money: TestMoney[]; amounts: number[]; extra: number; checks: TestRuleRow[];
 }
 export interface TestRally { symbol: string; low_day: string; high_day: string; rise_pct: number; running: boolean; bought: string | null; late_pct: number | null; why: string }
 export interface TestRallies { rise_pct: number; fall_pct: number; total: number; bought: number; late_pct: number | null; missed: { label: string; count: number }[]; rows: TestRally[] }

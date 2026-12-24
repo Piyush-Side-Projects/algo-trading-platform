@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from app.analysis.liquidity import LiquidityParams
 from app.analysis.ote import OteParams, RuleTweaks
 from app.analysis.seven_stage import StageParams
+from app.backtest import setups
 from app.backtest.strong import CASH, MOM_BUY
 from app.calls.sizing import MIN_RR
 from app.core.models import Candle
@@ -64,6 +65,7 @@ BY_KEY = {r.key: r for r in RULES}
 CALLED = RULES  # the sets the job works out for every stock
 
 # The combinations the job tries (lab.py): what to buy x how to sell x when the market allows buying.
+FALLEN = "A stock 20% or more below its highest price in a year"
 BUYS = {
     "now": ("Today's rules", "Today's calls."),
     "trend": ("Weekly trend only", "Today's calls, with only a rising Weekly trend asked for."),
@@ -72,12 +74,17 @@ BUYS = {
     "wide": ("Any new high", "Any stock that closes above its last 20 days' high, strong or not."),
     "mom": ("Momentum, monthly", "On the first session of each month, the 10 stocks with the best 6 and 12 month rise for how much they swing, a tenth of the money each."),
     "momw": ("Momentum, weekly", "The same ranking on the first session of each week."),
-    "dip3": ("Fallen stock, 3rd dip", "A stock 20% or more below its last high turns up 5% from its 3rd lower low."),
-    "dip5": ("Fallen stock, 5th dip", "A stock 20% or more below its last high turns up 5% from its 5th lower low."),
+    "bounce": ("Fallen stock, 5% bounce", f"{FALLEN} turns up 5% from its lowest price."),
+    "rsi": ("Fallen stock, RSI recovers", f"{FALLEN} has its 14-day RSI back above 30."),
+    "div": ("Fallen stock, RSI divergence", f"{FALLEN} makes a new low while its RSI does not, then closes above the last day's high."),
+    "vp": ("Fallen stock, busy price level", f"{FALLEN} turns up from a price at which much was traded in the last year."),
+    "vol": ("Fallen stock, volume sign", f"{FALLEN} is sold heavily but closes well off the low, or jumps on high volume."),
+    "two": ("Fallen stock, two signs", f"{FALLEN} shows two of the RSI, divergence, price level and volume signs within 5 days."),
+    "three": ("Fallen stock, three signs", f"{FALLEN} shows three of those signs within 5 days."),
 }
 RANKINGS = ("mom", "momw")  # bought from strong.ranking
 # what the "goal" way to sell waits for
-GOALS = dict.fromkeys(("dip3", "dip5"), ("back to the last high", "Sold only at the stop-loss or back at its last high."))
+GOALS = dict.fromkeys(setups.ENTRIES, ("back to the last high", "Sold only at the stop-loss or back at its last high."))
 RANKED = {
     "rank": ("no cash rule", "Sold when a later ranking puts it below 20th place."),
     "cash200": ("cash when the Nifty is weak", "Sold below 20th place. Everything is sold while the Nifty 50 is under its 200-day average, checked once a week."),
@@ -94,11 +101,12 @@ MARKETS = {
     "all": ("any market", "Buys in any market."),
     "nifty50": ("Nifty rising", "Buys only while the Nifty 50 is above its 50-day average."),
     "breadth": ("most stocks rising", "Buys only while more than half of the stocks are above their 20-day average."),
+    "nifty20": ("Nifty turned up", "Buys only while the Nifty 50 is above its 20-day average."),
     "sector": ("sector rising", "Buys only stocks whose sector is above its 50-day average and stronger than half of the sectors."),
     "checks": ("all three rising", "Buys only when the Nifty 50, most stocks and the stock's sector are all rising."),
 }
 # the signs (strong.py) a market filter asks for
-NEEDS = {"nifty50": ("nifty50",), "breadth": ("breadth",), "sector": ("sector",), "checks": ("nifty50", "breadth", "sector")}
+NEEDS = {"nifty20": ("nifty20",), "nifty50": ("nifty50",), "breadth": ("breadth",), "sector": ("sector",), "checks": ("nifty50", "breadth", "sector")}
 
 
 def _combo(b: str, x: str, m: str) -> RuleSet:
@@ -107,8 +115,17 @@ def _combo(b: str, x: str, m: str) -> RuleSet:
                    slots=MOM_BUY if x in RANKED else None)
 
 
-COMBOS = [_combo(b, x, m) for b in BUYS for x in (RANKED if b in RANKINGS else [*EXITS, *(["goal"] if b in GOALS else [])])
-          for m in (("all", "sector") if x in CASH else MARKETS)]
+
+def _tried(b: str) -> tuple:
+    """(ways to sell, market checks) worth trying for a buy."""
+    if b in RANKINGS:
+        return tuple(RANKED), ("all", "nifty50", "breadth", "sector", "checks")
+    if b in GOALS:  # the Nifty's 20-day average is the early one: a fallen stock turns before the slower checks do
+        return ("three", "avg20", "avg50", "atr3", "goal"), ("all", "nifty20", "breadth")
+    return tuple(EXITS), ("all", "nifty50", "breadth", "sector", "checks")
+
+
+COMBOS = [_combo(b, x, m) for b in BUYS for x in _tried(b)[0] for m in (("all", "sector") if x in CASH else _tried(b)[1])]
 BY_KEY.update({r.key: r for r in COMBOS})
 
 

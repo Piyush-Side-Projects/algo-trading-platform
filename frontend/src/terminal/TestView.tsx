@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { SutraLoader } from "../brand/SutraMark";
 import { useTheme } from "../theme";
-import type { ExitReason, TestDip, TestLab, TestLoss, TestLuck, TestMoney, TestRally, TestRallies, TestResult, TestRuleRow, TestSign, TestTrade, TestTradeSign } from "../types";
+import type { ExitReason, TestBottom, TestDip, TestLab, TestLoss, TestLuck, TestMoney, TestRally, TestRallies, TestResult, TestRuleRow, TestSign, TestTrade, TestTradeSign } from "../types";
 import { Empty, KV, Metric, Panel, ZeroChart } from "./ReportView";
 
 const TIMES: [number, string][] = [[3, "3 months"], [6, "6 months"], [12, "1 year"], [24, "2 years"]];
@@ -160,6 +160,7 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
       {r.lab && r.lab.money.length > 0 && <div className="mb-4"><Panel title="With more or less money"><Money x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.losses.length > 0 && <div className="mb-4"><Panel title="Where the losing trades went wrong"><Losses x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.luck.length > 0 && <div className="mb-4"><Panel title="How much of it was luck"><Luck x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
+      {r.lab && r.lab.bottoms.length > 0 && <div className="mb-4"><Panel title="Which signs find the bottom of a fallen stock"><Bottoms x={r.lab} halves={halvesOf(r)} /></Panel></div>}
       {r.lab && r.lab.dips.length > 0 && <div className="mb-4"><Panel title="How many dips before a fallen stock turned"><Dips x={r.lab} halves={halvesOf(r)} /></Panel></div>}
       {r.lab && <Common x={r.lab} halves={halvesOf(r)} />}
       {r.rallies && <RallyPanels x={r.rallies} />}
@@ -502,6 +503,38 @@ function Luck({ x, picked, onRules }: { x: TestLab; picked: string; onRules: (ru
   );
 }
 
+// lab.py: the falling knife (the low didn't hold) against buying too late (the recovery was mostly over).
+const BOTTOM: Record<string, [string, string]> = {
+  bounce: ["Up 5% from the low", "No other sign, to compare with"], rsi: ["RSI recovers", "14-day RSI closes back above 30"],
+  div: ["RSI divergence", "New low in price, not in RSI, then a turn up"], vp: ["Busy price level", "Turns up where much was traded in the last year"],
+  vol: ["Volume sign", "Heavy selling that closes well off the low, or a jump on high volume"], two: ["Two signs", "Any two of the four within 5 days"], three: ["Three signs", "Any three of the four within 5 days"],
+};
+function Bottoms({ x, halves }: { x: TestLab; halves: Halves }) {
+  const cols = [
+    bc.accessor("key", { header: "Sign", enableSorting: false, meta: { wrap: true, width: 260 }, cell: (c) => (
+      <span className="block py-1"><span className="font-medium text-fg">{BOTTOM[c.getValue()]?.[0]}</span><span className="mt-0.5 block leading-snug text-fg-2">{BOTTOM[c.getValue()]?.[1]}</span></span>
+    ) }),
+    bc.accessor("cases", { header: "Times", meta: { numeric: true } }),
+    bc.accessor("above_pct", { header: "Bought above low", meta: { numeric: true }, cell: (c) => `${c.getValue().toFixed(1)}%` }),
+    bc.accessor("held_pct", { header: "Low held", meta: { numeric: true }, cell: (c) => <span className={c.getValue() == null ? undefined : toneOf(c.getValue()! - c.row.original.needs_pct)}>{whole(c.getValue())}</span> }),
+    bc.accessor("needs_pct", { header: "Needs", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    bc.accessor("first_half_pct", { header: halves[0], meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    bc.accessor("second_half_pct", { header: halves[1], meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    bc.accessor("timed_pct", { header: "Nifty turned up", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    bc.accessor("late_pct", { header: "Recovery over", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    bc.accessor("left_pct", { header: "Rise left", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+  ];
+  return (
+    <>
+      <DataTable className="min-w-[1040px]" data={x.bottoms} columns={cols} rowKey={(b) => b.key} />
+      <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
+        Stocks 20% or more below their highest price in a year. Low held: rose 20% from the low before falling under it. Needs: how often that must happen to break even when you sell there. Nifty turned up: how often the low held when the Nifty 50 was above its 20-day average.
+        Recovery over and rise left: for the lows that held, how much of the recovery was gone at the buy, and how much the stock still rose, within 120 sessions. Delisted stocks are missing, so the real chances are lower.
+      </p>
+    </>
+  );
+}
+
 // lab.py: what waiting for one more dip costs, and what buying too early costs.
 function Dips({ x, halves }: { x: TestLab; halves: Halves }) {
   const cols = [
@@ -631,6 +664,7 @@ const rc = columnHelper<TestRuleRow>();
 const sc = columnHelper<TestSign>();
 const dc = columnHelper<TestDip>();
 const lc = columnHelper<TestLuck>();
+const bc = columnHelper<TestBottom>();
 const xc = columnHelper<TestLoss>();
 const mc = columnHelper<TestMoney>();
 const kc = columnHelper<CheckRow>();

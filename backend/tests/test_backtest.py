@@ -17,7 +17,7 @@ from app.analysis.seven_stage import StageParams
 from app.analysis.ote import RuleTweaks
 from app.backtest import lab, rallies, report, setups, signals, strong
 from app.backtest.charges import buy_charges, sell_charges
-from app.backtest.rules import BUYS, BY_KEY, CALLED, COMBOS, EXITS, GOALS, MARKETS, RuleSet, breakout
+from app.backtest.rules import BUYS, BY_KEY, CALLED, COMBOS, EXITS, RuleSet, breakout
 from app.backtest.report import months_back, run_test
 from app.backtest.simulate import simulate
 from app.backtest.store import BundleStore, get_bundle_store
@@ -522,7 +522,7 @@ def test_combinations_and_signs():
     market = strong.enrich(stocks, nifty, {k: f"Sector {int(k[1:]) % 4}" for k in stocks})
     b = {"stocks": stocks, "indices": {"nifty50": list(stocks)}, "nifty": nifty, "market": market}
     x = lab.build(b, 6, "nifty50")
-    assert x.tried == len(COMBOS) == ((len(BUYS) - 2) * len(EXITS) + len(GOALS) + 2) * len(MARKETS) + 2 * 2 * 2 and x.today.key == "now.today.all"
+    assert x.tried == len(COMBOS) == len({r.key for r in COMBOS}) and {r.calls_from for r in COMBOS} == set(BUYS) and x.today.key == "now.today.all"
     assert len(x.signs) == len(strong.SIGNS) and x.rallies and sum(c.count for c in x.started) >= x.rallies
     weaker = [min(r.first_half_pct, r.second_half_pct) for r in x.combos]
     assert weaker == sorted(weaker, reverse=True) and all(r.rallies_traded <= x.rallies * 2 for r in x.combos)
@@ -606,6 +606,36 @@ def test_dips_of_a_fallen_stock():
     assert setups.dips(*bars([100, 98, 96, 101, 103])) == []  # never fell 10%
     # after a new high the count starts again
     assert [n for _, n, _, _ in setups.dips(*bars([*path, 80, 85]))] == [1, 2, 3, 1]
+
+
+def test_signs_of_a_bottom():
+    # 70 days near 100, a fall to 70, a bounce, then a slower fall to a slightly lower low and a turn up
+    path = [100.0] * 70 + [100 - 3 * i for i in range(1, 11)] + [73, 76, 78, 77, 76, 75, 74, 73, 72, 71, 70.2, 69.6, 73.5]
+    bars = [(p, p * 1.01, p * 0.99, p) for p in path]
+    s, days = stock(bars, {})
+    s["v"] = [1000.0] * len(days)
+    got = setups.bottoms(s, 64)
+    assert days[-1] in got["div"]
+    assert not any(got[e].get(d) for e in setups.ENTRIES for d in days[:78])  # not fallen 20% yet
+    for buys in got.values():
+        for d, (_, price, stop, _, goal, _) in buys.items():
+            i = days.index(d)
+            low = min(s["l"][70:i + 1])
+            assert stop == pytest.approx(low * setups.UNDER, abs=0.01) and price <= stop / (1 - setups.MAX_RISK) + 0.01 and goal == pytest.approx(101)
+    # heavy selling that closes well off the low
+    s["v"][79], s["c"][79], s["h"][79], s["l"][79] = 5000.0, 72.0, 73.0, 69.0
+    assert days[79] in setups.bottoms(s, 64)["vol"]
+    # a year of trading around 70 makes it a busy level; the same turn without it is not one
+    assert not got["vp"]
+    old = [(p, p * 1.01, p * 0.99, p) for p in [70.0, 70.5] * 60 + [70 + i for i in range(0, 31, 3)]]
+    s2, days2 = stock(old + bars, {})
+    s2["v"] = [1000.0] * len(days2)
+    assert setups.bottoms(s2, 64)["vp"]
+
+
+def test_rsi():
+    assert setups.rsi([float(i) for i in range(20)])[-1] == 100 and setups.rsi([float(-i) for i in range(20)])[-1] == 0
+    assert setups.rsi([1.0, 2.0] * 20)[-1] == pytest.approx(50, abs=5) and setups.rsi([1.0] * 5) == [None] * 5
 
 
 def test_slippage_and_no_leftover_trades():
