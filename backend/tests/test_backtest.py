@@ -15,7 +15,7 @@ from app.analysis.range_liquidity import LiquidityRankParams
 from app.analysis.resample import STEP, weekly
 from app.analysis.seven_stage import StageParams
 from app.analysis.ote import RuleTweaks
-from app.backtest import avoid, footprints, lab, rallies, regimes, report, setups, signals, stay, strong
+from app.backtest import avoid, footprints, lab, rallies, regimes, report, setups, signals, stay, strong, volume_test
 from app.backtest.charges import buy_charges, sell_charges
 from app.backtest.rules import BUYS, BY_KEY, CALLED, COMBOS, EXITS, RuleSet, breakout
 from app.backtest.report import months_back, run_test
@@ -432,6 +432,64 @@ def test_filters_against_losing_trades():
     assert len(r.usual) == len(avoid.USUAL) and r.learned and all(f.losers + f.winners == f.skipped for f in [*r.learned, *r.usual])
     assert avoid._worst_third([(float(i), 1.0 if i < 40 else -1.0) for i in range(60)]) == (39.0, True)
     assert avoid._worst_third([(float(i), -1.0 if i < 20 else 1.0) for i in range(60)]) == (20.0, False)
+
+
+def test_a_volume_profile():
+    # a wide day with little volume, then most of it between 100 and 110
+    p = volume_test.Profile([150.0, 110.0, 110.0], [50.0, 100.0, 100.0], [100.0, 900.0, 900.0], 0, 2)
+    assert 100 <= p.val <= p.poc <= p.vah <= 111 and p.core == pytest.approx((100, 111)) and sum(p.at) == pytest.approx(1900)
+    assert p.share(100, 110) > volume_test.THICK and p.share(120, 140) < volume_test.THIN and p.share(151, 160) == 0
+    assert p.next_thick(60) == pytest.approx(100) and p.next_thick(40) == pytest.approx(100) and p.next_thick(105) is None and p.next_thick(200) is None
+
+
+def test_volume_profile_calls_never_use_later_prices():
+    stocks, nifty = market_of(40, 500)
+    strong.enrich(stocks, nifty)
+    seen = {k: 0 for k in volume_test.SETUPS}
+    for s in stocks.values():
+        whole = volume_test.Reader(s)
+        every = whole.signals()
+        for keep in (330, 407):
+            cut = volume_test.Reader({**s, **{x: s[x][:keep] for x in ("days", *"ohlcv", "signs")}})
+            last = s["days"][keep - 1]
+            assert cut.signals() == {k: {d: x for d, x in calls.items() if d <= last} for k, calls in every.items()}
+            sig = ["buy", s["c"][keep - 1], s["c"][keep - 1] * 0.92]
+            assert cut.passes(keep - 1, sig) == whole.passes(keep - 1, sig) and set(whole.passes(keep - 1, sig)) == set(volume_test.FILTERS)
+            assert cut.naked(keep - 1, s["c"][keep - 1]) == whole.naked(keep - 1, s["c"][keep - 1])
+        for k, calls in every.items():
+            seen[k] += len(calls)
+            for _, price, stop, t1, final, _ in calls.values():
+                assert stop < price < (t1 or final) <= final and price - stop <= price * volume_test.MAX_RISK + 0.01
+    assert all(seen.values())
+
+
+def test_a_volume_profile_call_alone_ends_as_in_the_replay():
+    stocks, nifty = market_of(30, 500)
+    strong.enrich(stocks, nifty)
+    done = 0
+    for s in stocks.values():
+        for d, sig in volume_test.Reader(s).signals()["back"].items():
+            i = s["days"].index(d)
+            days = s["days"][i:]
+            r = simulate([{**s, "events": {}, "signals": {d: sig}}], days, 100_000_000, FLAT, volume_test.MIN_REWARD, "today", report.SLIPPAGE_PCT)
+            got = volume_test.outcome(s, i, sig)
+            assert bool(r.trades) == (got is not None)
+            for t in r.trades:  # charges are a little different for a large amount
+                assert got == pytest.approx(t.gross(r.marks.get(t.symbol, 0.0)) / t.risk, abs=volume_test.COST * t.entry / (t.entry - t.stop0) + 0.01)
+                done += 1
+    assert done > 20
+
+
+def test_volume_profile_next_to_the_live_setup():
+    stocks, nifty = market_of(40, 400)
+    b = {"stocks": stocks, "indices": {"nifty500": list(stocks)}, "nifty": nifty, "market": strong.enrich(stocks, nifty)}
+    rows, days, _ = report.period(b, 6, "nifty500")
+    live = run_test(b, 6, "nifty500", lab.AMOUNT)
+    x = volume_test.run(rows, days, lab.AMOUNT, RiskParams(), b["market"], BY_KEY[settings.live_rule], 2)
+    assert (x.joined[0].return_pct, x.joined[0].trades) == (round(live.return_pct, 1), live.trades) and live.trades
+    assert len(x.alone) == 2 * len(volume_test.SETUPS) and len(x.money) == 4 * len(volume_test.SETUPS) and len(x.joined) == 2 + len(volume_test.OWN)
+    assert [f.key for f in x.filters] == list(volume_test.FILTERS) and all(f.skip_pct is None or f.skipped for f in x.filters) and any(f.skipped for f in x.filters)
+    assert all(f.return_pct == x.joined[0].return_pct for f in x.filters if not f.skipped)
 
 
 def test_the_rule_from_many_start_dates(monkeypatch):

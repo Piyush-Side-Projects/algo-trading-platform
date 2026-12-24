@@ -19,7 +19,7 @@ from statistics import quantiles
 
 from pydantic import BaseModel
 
-from app.backtest import avoid, footprints, rallies, regimes, stay
+from app.backtest import avoid, footprints, rallies, regimes, stay, volume_test
 from app.backtest.report import COMPARED, SLIPPAGE_PCT, Count, RuleRow, period, rule_row, views_of
 from app.backtest.rules import BUYS, BY_KEY, COMBOS, RANKED, RANKINGS
 from app.backtest.setups import ENTRIES, FALLEN, UNDER, dips
@@ -32,7 +32,7 @@ from app.risk.rules import RiskParams
 AMOUNT = 100_000
 PERIODS = (3, 6, 12, 24)
 # part -> (periods, the fields of Lab it fills)
-EXTRAS = {"proof": ((24,), ("proof",)), "avoided": ((24,), ("avoided",)), "market": ((12, 24), ("levers", "kinds", "gauged", "gauges"))}
+EXTRAS = {"proof": ((24,), ("proof",)), "profile": ((24,), ("profile",)), "avoided": ((24,), ("avoided",)), "market": ((12, 24), ("levers", "kinds", "gauged", "gauges"))}
 STARTED = 1.05  # a rise is looked at on the first evening it closed 5% above its low: before that nobody can tell
 MIN_TRADES = 30
 MOST_DIPS, REBOUND = 6, 1.20
@@ -173,6 +173,7 @@ class Lab(BaseModel):
     gauges: list[regimes.GaugeRow] = []
     proof: list[regimes.ProofRow] = []  # the rule that follows recent breakouts, from many start dates
     avoided: avoid.Losses | None = None  # what indicators said before the losing trades
+    profile: volume_test.Value | None = None  # buying from a volume profile, alone and with the live setup
     kinds: list[regimes.KindRow] = []  # what followed in a strong, choppy and weak market
     jumped: list[str] = []  # stocks the live setup owned on a day the price moved like a split or demerger that isn't taken out of the prices
     large: list[str] = []  # the Nifty 50 stocks inside a wider index: were they called, bought, passed over (Nifty 500, 2 years)
@@ -197,6 +198,8 @@ def extra(bundle: dict, months: int, universe: str, part: str) -> dict:
     out = Lab()
     if part == "avoided":
         out.avoided = avoid.losses(stocks, days, AMOUNT, p, market, nifty, rule, tries(avoid.TRIES))
+    elif part == "profile":
+        out.profile = volume_test.run(stocks, days, AMOUNT, p, market, rule, tries(volume_test.TRIES))
     elif part == "proof":
         out.proof = regimes.proof(stocks, days, AMOUNT, p, market, nifty, rule)
     else:
