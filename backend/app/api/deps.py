@@ -31,11 +31,18 @@ def chart(symbol: str, interval: str = "1d") -> AnalysisResult:
     return analysis(AnalysisRequest(symbol=symbol, interval=interval), data_provider())
 
 
+def against(symbol: str) -> dict[str, int]:
+    """Evening -> how the stock did next to the Nifty 50 and its sector, from the last evening scan (calls/breakout.py)."""
+    from app.backtest.store import get_bundle_store
+    from app.calls.breakout import BUNDLE
+    return ((get_bundle_store().load(BUNDLE) or {}).get("against") or {}).get(symbol, {})
+
+
 @lru_cache
 def desk() -> TradeDesk:
     """Trades, plans, feelings and gate settings are saved in the state store (DynamoDB on AWS) and replayed here."""
     from app.cloud.store import get_store
-    return TradeDesk(account(), gate(), chart, get_store())
+    return TradeDesk(account(), gate(), chart, get_store(), against)
 
 
 def fresh_gate() -> RiskGate:

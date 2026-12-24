@@ -1,6 +1,6 @@
 // Backend calls. Read-only towards Kite: nothing here places, modifies or cancels an order.
-import type { AnalysisParamSpecs, MarketPhase, AnalysisResult, Candle, CheckIn, GateRisk, GuardStatus, Health, Journal, KiteSnapshot,
-  ModelStatus, PositionCall, Quote, Report, SyncResult, TestResult, TiltInfo } from "./types";
+import type { AnalysisParamSpecs, MarketPhase, AnalysisResult, Buys, Candle, CheckIn, GateRisk, GuardStatus, Health, Journal, KiteSnapshot,
+  PositionCall, Quote, Report, Strategy, SyncResult, TestResult, TiltInfo } from "./types";
 
 // Reads are retried when the backend is busy or starting (Lambda cold starts and throttling answer 429 / 502-504, or
 // the connection drops), so a page load never gives up on the first try. Writes are never retried.
@@ -42,7 +42,6 @@ export const api = {
   analysis: (body: AnalysisBody) => req<AnalysisResult>("/analysis", { method: "POST", body: JSON.stringify(body) }),
   gateRisk: () => req<GateRisk>("/risk"),
   setRisk: (params: Record<string, number>) => req<GateRisk>("/risk", { method: "PUT", body: JSON.stringify(params) }),
-  modelStatus: () => req<ModelStatus>("/risk/model-status"),
   guard: () => req<GuardStatus>("/risk/guard"),
   tilt: () => req<TiltInfo>("/risk/tilt"),
   kite: () => req<KiteSnapshot>("/kite"),
@@ -51,6 +50,8 @@ export const api = {
   answerCheckIn: (id: string, emotion: string, note: string) =>
     req<CheckIn>(`/check-ins/${id}`, { method: "POST", body: JSON.stringify({ emotion, note }) }),
   positionCalls: () => req<PositionCall[]>("/calls/positions"),
+  buys: () => req<Buys>("/calls/buys"),
+  strategy: () => req<Strategy>("/strategy"),
   journal: () => req<Journal>("/journal"),
   report: () => req<Report>("/report"),
   backtest: (months: number, universe: string, amount: number, rules = "now") => req<TestResult>(`/backtest?months=${months}&universe=${universe}&amount=${amount}&rules=${rules}`),
@@ -61,7 +62,10 @@ export const api = {
 // The evening job's scan (AWS): every universe stock sorted into Opportunity / Radar / Basing / Universe.
 export interface StoredScanRow {
   symbol: string; list: "opportunity" | "radar" | "basing" | "universe"; close?: number; change_pct?: number; htf_trend?: string | null;
-  passed?: number; first_failed?: string | null; reason?: string; zone_low?: number; zone_high?: number;
+  passed?: number; reason?: string;
+  checks?: { key: string; ok: boolean; text: string }[]; // the live rules, one by one; missing on a scan from before them
+  buy?: { rank: number; price: number; stop: number }; // a buy for the next open
+  average?: number; beat?: number; // its 50-day average, and the price the next close has to be above
   phase?: MarketPhase; phase_confidence?: "clear" | "early"; phase_reason?: string; phase_higher?: MarketPhase; aggression?: "buyers" | "sellers" | "none";
 }
 export interface StoredScan { as_of: string | null; rows: StoredScanRow[] }

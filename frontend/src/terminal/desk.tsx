@@ -2,10 +2,10 @@
 // position calls and the new-trade check-ins.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type AnalysisBody, type LiveQuote } from "../api";
-import type { AnalysisParamSpecs, AnalysisResult, CheckIn, GateRisk, GuardStatus, Health, KiteSnapshot, ModelStatus,
+import type { AnalysisParamSpecs, AnalysisResult, Buys, CheckIn, GateRisk, GuardStatus, Health, KiteSnapshot,
   PositionCall, Quote, TiltInfo } from "../types";
 import { defaults } from "./layers";
-import { fromStored, scan, withDetail, type ScanRow } from "./scanner";
+import { fromStored, unscanned, withDetail, type ScanRow } from "./scanner";
 import { useMarketStatus } from "./market";
 
 // Chart timeframes for the open stock (the scanner always reads 1D): Weekly for structure, Daily for the setup,
@@ -48,7 +48,8 @@ interface Desk {
   gate: GateRisk | null;
   tilt: TiltInfo | null;
   guard: GuardStatus | null;
-  model: ModelStatus | null; // 7-stage rollout: risk allowed now
+  buys: Buys | null; // the scan's buys for the next open, sized by the backend from the Kite account
+  buysFailed: boolean; // the last read of them failed
   kite: KiteSnapshot | null;
   kiteFailed: boolean; // the last read of the Kite account failed, so its balance is not used
   calls: PositionCall[];
@@ -75,11 +76,11 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [analysisError, setAnalysisError] = useState("");
   const [analysisLoading, setAnalysisLoading] = useState(false);
   const [scanner, setScanner] = useState<ScanRow[]>([]);
-  const [scanning, setScanning] = useState(false);
   const [gate, setGate] = useState<GateRisk | null>(null);
   const [tilt, setTilt] = useState<TiltInfo | null>(null);
   const [guard, setGuard] = useState<GuardStatus | null>(null);
-  const [model, setModel] = useState<ModelStatus | null>(null);
+  const [buys, setBuys] = useState<Buys | null>(null);
+  const [buysFailed, setBuysFailed] = useState(false);
   const [kite, setKite] = useState<KiteSnapshot | null>(null);
   const [kiteFailed, setKiteFailed] = useState(false);
   const [calls, setCalls] = useState<PositionCall[]>([]);
@@ -105,15 +106,20 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     const t = window.setInterval(refreshKite, SYNC_MS);
     return () => window.clearInterval(t);
   }, [kiteFailed, refreshKite]);
+  // Sized from the balance and, in market hours, the live price: a failed read drops them, so an old share count never stays.
+  const refreshBuys = useCallback(() => {
+    api.buys().then((b) => { setBuys(b); setBuysFailed(false); }).catch(() => { setBuys(null); setBuysFailed(true); });
+  }, []);
+  useEffect(() => { const t = window.setInterval(refreshBuys, SYNC_MS); return () => window.clearInterval(t); }, [refreshBuys]);
   const refreshAccount = useCallback(() => {
     api.gateRisk().then(setGate).catch(() => {});
     api.tilt().then(setTilt).catch(() => {});
     api.guard().then(setGuard).catch(() => {});
-    api.modelStatus().then(setModel).catch(() => {});
     refreshKite();
+    refreshBuys();
     api.positionCalls().then(setCalls).catch(() => {});
     api.checkIns().then(setCheckIns).catch(() => {});
-  }, [refreshKite]);
+  }, [refreshKite, refreshBuys]);
   useEffect(() => { refreshAccount(); }, [refreshAccount]);
 
   // New fills on Kite become trades in the journal (and a check-in) the moment the sync sees them.
@@ -150,9 +156,9 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     return () => { live = false; };
   }, [symbol, interval, body]);
 
-  // Scanner: the evening job's stored scan of the whole universe (on AWS). Only when the backend has no stored scan
-  // at all (local runs) is the watchlist analysed here instead. While the scan loads, or if it can't be read, the
-  // rail shows a loader or an error, never the watchlist, so nothing appears and then changes under you.
+  // Scanner: the evening job's stored scan of the whole universe. A local run without one lists the watchlist, without calls.
+  // While the scan loads, or if it can't be read, the rail shows a loader or an error, so nothing appears and then changes
+  // under you.
   const [stored, setStored] = useState<ScanRow[] | null>(null);
   const [scanError, setScanError] = useState("");
   const [scanTry, setScanTry] = useState(0);
@@ -167,7 +173,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       const rows = s.rows.map(fromStored);
       setLocal(!s.as_of && !rows.length);
       setStored(rows);
-      if (rows.length) setSymbol((cur) => cur || (rows.find((r) => r.list !== "universe") ?? rows[0]).symbol);
+      if (rows.length) setSymbol((cur) => cur || (rows.find((r) => r.buy?.rank === 1) ?? rows.find((r) => r.list === "radar") ?? rows[0]).symbol);
     }).catch((e) => live && setScanError(e.message || "Scan unavailable"));
     return () => { live = false; };
   }, [scanTry]);
@@ -175,16 +181,9 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     if (local && quotes.length) setSymbol((s) => s || quotes[0].symbol);
   }, [local, quotes]);
   useEffect(() => {
-    if (!local || !quotes.length || !body) return;
-    let live = true;
-    setScanning(true);
-    Promise.all(quotes.map((q) => api.analysis({ ...body, symbol: q.symbol, interval: SCAN_INTERVAL, bars: SCAN_BARS, htf: "auto" })
-      .then((d) => scan(q, d)).catch(() => null)))
-      .then((rows) => { if (live) setScanner(rows.filter((r): r is ScanRow => r !== null)); })
-      .finally(() => live && setScanning(false));
-    return () => { live = false; };
-  }, [local, quotes, body]);
-  // Stored rows carry the list and reason; the selected stock's stages come from its Daily analysis.
+    if (local) setStored(quotes.map((q) => unscanned(q.symbol, q.ltp, q.change_pct, "No evening scan is stored yet.")));
+  }, [local, quotes]);
+  // Stored rows carry the call; the open stock's chart reading comes from its Daily analysis.
   useEffect(() => {
     if (!stored?.length) return;
     if (!symbol || !body) { setScanner(stored); return; }
@@ -196,8 +195,8 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     return () => { live = false; };
   }, [stored, symbol, body]);
 
-  // An open position outside the scan (a small cap, under the liquidity filters) gets the same call and 7 stages,
-  // read from its own Daily analysis; the backend loads its bars on demand.
+  // An open position outside the scan (a small cap, under the liquidity filters) has no call, only its chart reading; the
+  // backend loads its bars on demand.
   const inScan = scanner.some((r) => r.symbol === symbol);
   const [extra, setExtra] = useState<ScanRow | null>(null);
   useEffect(() => {
@@ -207,7 +206,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       .then((d) => {
         if (!live || !d.candles.length) return;
         const last = d.candles[d.candles.length - 1], prev = d.candles[d.candles.length - 2];
-        setExtra(scan({ symbol, ltp: last.close, change_pct: prev ? ((last.close - prev.close) / prev.close) * 100 : 0 } as Quote, d));
+        setExtra(withDetail(unscanned(symbol, last.close, prev ? ((last.close - prev.close) / prev.close) * 100 : 0, "Not one of the scanned stocks, so there is no call for it."), d));
       })
       .catch(() => live && setExtra(null));
     return () => { live = false; };
@@ -243,8 +242,8 @@ export function DeskProvider({ children }: { children: ReactNode }) {
 
   const value: Desk = {
     health, offline, quotes, symbol, setSymbol, interval, setInterval, analysis, analysisError, analysisLoading, scanner: liveScanner, live, selectedRow,
-    scanning: scanning || (stored === null && !scanError && !offline), scanError, retryScan,
-    gate, tilt, guard, model, kite, kiteFailed, calls, checkIns, answerCheckIn, refreshAccount,
+    scanning: (stored === null && !scanError && !offline), scanError, retryScan,
+    gate, tilt, guard, buys, buysFailed, kite, kiteFailed, calls, checkIns, answerCheckIn, refreshAccount,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

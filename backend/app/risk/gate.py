@@ -25,7 +25,7 @@ from app.execution.advisor import ExecParams, gate_reason, period_at
 from app.execution.orderbook import DepthProvider, NoDepth
 from app.risk.management import Amendment, AmendResult, TradePlan, amend_plan, exit_check
 from app.risk.psychology import IST, AmendLog, Emotions, ExitFill, GuardStatus, TradeRecord, guard_status
-from app.risk.rules import LossLimits, LossStatus, RiskParams
+from app.risk.rules import LossLimits, LossStatus, RiskParams, risk_pct_of
 from app.risk.tilt import DEFAULT_RULES, TiltStatus, TriggerRule, candidate_signs, tilt_status
 from pydantic import BaseModel
 
@@ -46,6 +46,7 @@ def style_of(plan: TradePlan) -> str:
     return base + (f", {plan.targets[0].close_pct:g}% partial" if len(plan.targets) > 1 else "")
 
 RISK_TOLERANCE = 1.005  # rounding slack on the 1R check
+BREAKOUT_TOLERANCE = 1.1  # the open can be a little above the price the shares were worked out at
 
 
 class RiskGate:
@@ -286,6 +287,12 @@ class RiskGate:
             if risk > cap_r * RISK_TOLERANCE:
                 ok = int(cap_r // (ref - stop_fill))
                 return f"live rollout: 7-stage trades risk {ms['risk_pct_now']:g}% for now ({ms['note']}) This risks {risk / one_r:.2f}R; size {ok:,} shares or fewer"
+        if plan.entry_model == "breakout":
+            cap_r = equity * risk_pct_of(self.params) / 100
+            planned = (ref - plan.stop) * req.quantity  # calls are sized to the stop itself, without slippage
+            if planned > cap_r * BREAKOUT_TOLERANCE:
+                return (f"risks ₹{planned:,.0f}, above the {risk_pct_of(self.params):g}% a trade of the live rules (₹{cap_r:,.0f}); "
+                        f"size {int(cap_r // (ref - plan.stop)):,} shares or fewer")
         if risk > one_r * RISK_TOLERANCE:
             ok = int(one_r // (ref - stop_fill))
             return (f"risks ₹{risk:,.0f} = {risk / one_r:.2f}R, above 1R (₹{one_r:,.0f} = {self.params.risk_pct:g}% of equity); "

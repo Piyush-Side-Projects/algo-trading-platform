@@ -345,8 +345,6 @@ def test_evening_job_flags_missing_4h_and_source_outages():
     r = next(x for x in rows if x["symbol"] in SYMS)
     assert r["data"]["4h"]["status"] == "missing" and "429" in r["data"]["4h"]["note"]
     assert r["data"]["1d"]["source"] == "upstox"  # NSE was down, Upstox filled in
-    if r["list"] != "universe":
-        assert "Daily-only" in r["h4"]["note"]
     assert any(b["label"] == "F&O ban not checked" for b in r["badges"])
     assert store.universe()["checks"]["asm_gsm"].startswith("not checked")
     assert out["sources"]["bhavcopy"].startswith("not checked")
@@ -510,13 +508,15 @@ def test_new_listing_stays_in_universe_with_a_reason_and_rule_change_refilters()
     feeds = FakeFeeds()
     store, candles = MemoryStore(), MemoryCandleStore()
     EveningJob(store, candles, today=feeds.today(), sources=feeds.sources()).run()
-    # a recent IPO: only 80 sessions, so no Weekly trend yet
+    # a recent IPO: too few sessions for the 3 month comparison
     isin = SYMS["TCS"]
     candles.save(isin, "1d", candles.load(isin, "1d")[-80:], replace=True)
     job = EveningJob(store, candles, today=feeds.today(), sources=feeds.sources())
-    m = next(x for x in store.universe()["members"] if x["isin"] == isin)
-    row = job.scan_member(m, {"status": "ok"}, {}, set(), {"status": "missing"})
-    assert row["list"] == "universe" and row["reason"].startswith("New listing: 80 sessions") and row["new_listing"]
+    out = job.run()
+    assert out["members"] == 3 and next(r for r in store.latest_scan()[1] if r["symbol"] == "TCS")["list"] != "opportunity"
+    candles.save(isin, "1d", candles.load(isin, "1d")[-60:], replace=True)
+    row = job.read_breakouts([{"symbol": "TCS", "isin": isin}], [], [], out["as_of"])["rows"]["TCS"]
+    assert row["list"] == "universe" and row["reason"].startswith("New listing: 60 sessions")
     # changed filter rules refilter the stored universe at once instead of waiting a week
     u = store.universe()
     store.save_universe({**u, "rules": {**u["rules"], "min_history_days": 200}})
@@ -623,7 +623,7 @@ def test_results_calendar_outage_raises_no_data_alert():
     store = MemoryStore()
     out = EveningJob(store, MemoryCandleStore(), today=feeds.today(), sources=src).run()
     assert out["sources"]["results_calendar"].startswith("not checked")
-    assert not any(a["kind"] == "data" for a in store.alerts())  # the badge says "Results date not checked" instead
+    assert not any("results_calendar" in a["body"] for a in store.alerts() if a["kind"] == "data")  # the badge says "Results date not checked" instead
 
 
 def test_quotes_route_maps_symbols_through_isin(monkeypatch):

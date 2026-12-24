@@ -161,6 +161,7 @@ export interface ChartCall {
   lines: ChartCallLine[];
   zone?: [number, number];
   swept?: { price: number; ts: string; tag: string | null };
+  average?: boolean; // draw the 50-day average the trade is sold under (Daily only)
 }
 // The candle holding a Daily timestamp on any timeframe: that day's first 4H candle, or the week it falls in.
 function candleAt(candles: AnalysisResult["candles"], ts: string): number {
@@ -623,6 +624,15 @@ export default function StructureChart({ data, layers, selected, onHover, onSele
       }
       if (call.zone) z.push({ from, to, top: call.zone[1], bottom: call.zone[0], fill: CHART.accent + "1f", border: "transparent", extend: true, fit: true });
       const tone = { buy: ACCENT, stop: DOWN, target: UP, watch: AMBER, quiet: MUTED };
+      if (call.average && data.interval === "1d" && data.candles.length >= 50) {
+        const l = c.addSeries(LineSeries, { color: MUTED, lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, title: "" });
+        let sum = 0;
+        l.setData(data.candles.flatMap((k, i) => {
+          sum += k.close - (i >= 50 ? data.candles[i - 50].close : 0);
+          return i >= 49 ? [{ time: toTime(k.ts), value: sum / 50 }] : [];
+        }));
+        lines.current.push(l);
+      }
       for (const l of call.lines) {
         z.push({ from, to, top: l.price, bottom: l.price, fill: "transparent", border: tone[l.tone], label: l.label, sub: l.sub, extend: true, fit: true, dash,
           ...(l.main && !dash ? { width: 2, bold: true } : {}) });

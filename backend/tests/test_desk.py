@@ -5,7 +5,7 @@ from types import SimpleNamespace as NS
 from app.broker.base import (AccountFunds, AccountStatus, BrokerAccount, BrokerNotConnected, BrokerOrder, BrokerPosition, Fill,
                              Holding, account_value)
 from app.broker.kite import KiteAccount, fill_from_kite, funds_from_kite, holding_from_kite, order_from_kite, position_from_kite
-from app.calls.desk import CheckInAnswer, TradeDesk, plan_from_call
+from app.calls.desk import CheckInAnswer, TradeDesk
 from app.calls.manage import manage_position, untracked_call
 from app.core.models import Candle, Quote, Side
 from app.data.base import MarketDataProvider
@@ -145,12 +145,25 @@ def _chart(rows):
     return NS(interval="1d", candles=cs, external=NS(swings=[], events=[]), seven_stage=NS(current=setup, rules_version="v1"))
 
 
-def test_plan_from_call_needs_a_complete_long_setup():
-    p = plan_from_call("X", _chart([]))
-    assert [t.price for t in p.targets] == [105, 115] and p.targets[0].close_pct == 50 and p.stages_passed == 7
-    bad = _chart([])
-    bad.seven_stage.current.direction = "bearish"
-    assert plan_from_call("X", bad) is None
+def old_plan() -> TradePlan:
+    """A trade bought on the old 7-step calls, as those saved it."""
+    return TradePlan(symbol="X", entry=100, stop=95, targets=[TargetLeg(price=105, close_pct=50, label="T1"), TargetLeg(price=115, close_pct=100)],
+                     rules=ManagementRules(stop_mode="trail_structure"), checklist_done=True, entry_model="seven_stage", stages_passed=7, rules_version="v1")
+
+
+def bought_before(d: TradeDesk, quantity: int = 100, equity: float | None = 1_000_000, at: datetime = D0 + timedelta(hours=1)):
+    """The saved event of a buy from before the breakout rules."""
+    f = Fill(trade_id="t1", order_id="o1", symbol="X", side=Side.BUY, quantity=quantity, price=100, filled_at=at)
+    d._emit("fill", fill=f.model_dump(mode="json"), new_plan=old_plan().model_dump(mode="json"), exit_reason=None, check_in_id="c1", equity=equity, at=at.isoformat())
+    return d.pending["c1"]
+
+
+def test_a_buy_without_a_breakout_call_gets_no_plan():
+    kite = _Kite()
+    d = TradeDesk(kite, RiskGate(_Feed()), lambda s: _chart([]))
+    kite.fills.append(Fill(trade_id="t1", order_id="o1", symbol="X", side=Side.BUY, quantity=10, price=100, filled_at=D0))
+    ci = d.sync().check_ins[0]
+    assert ci.plan_id is None and next(c for c in d.calls() if c.symbol == "X").action == "no_plan"
 
 
 def test_new_fills_are_booked_with_a_check_in_and_managed_from_the_chart():
@@ -159,17 +172,15 @@ def test_new_fills_are_booked_with_a_check_in_and_managed_from_the_chart():
     rows: list = []
     d = TradeDesk(kite, g, lambda s: _chart(rows))
     at = D0 + timedelta(hours=1)
+    ci = bought_before(d)
     kite.fills.append(Fill(trade_id="t1", order_id="o1", symbol="X", side=Side.BUY, quantity=100, price=100, filled_at=at))
-    s = d.sync()
-    assert s.connected and s.new_fills == 1 and len(s.check_ins) == 1
-    ci = s.check_ins[0]
     assert ci.phase == "before" and ci.plan_id and "0.05R" in ci.message
     assert d.sync().new_fills == 0  # the same fill is booked once
     d.answer(ci.id, CheckInAnswer(emotion="calm", note="Waited for the sweep, entered at the zone."))
     assert g.records[ci.plan_id].emotions.before == "calm" and not d.pending
 
     calls = {c.symbol: c for c in d.calls()}
-    assert calls["X"].action == "hold" and calls["OLD"].action == "no_plan"
+    assert calls["X"].action == "hold" and calls["X"].rule == "old" and calls["X"].stop == 95 and calls["OLD"].action == "no_plan"
     rows.append((100, 106, 99.5, 104))  # T1 trades
     assert d.calls()[0].action == "book_partial"
     kite.fills.append(Fill(trade_id="t2", order_id="o2", symbol="X", side=Side.SELL, quantity=50, price=105, filled_at=at + timedelta(days=1)))
@@ -187,8 +198,7 @@ def test_a_buy_against_the_gate_is_still_booked_with_the_broken_rule():
     feed, kite = _Feed(), _Kite()
     g = RiskGate(feed, clock=lambda: D0 + timedelta(hours=1))
     d = TradeDesk(kite, g, lambda s: _chart([]))
-    kite.fills.append(Fill(trade_id="t1", order_id="o1", symbol="X", side=Side.BUY, quantity=5000, price=100, filled_at=D0))
-    ci = d.sync().check_ins[0]
+    ci = bought_before(d, 5000)
     assert "taken against the gate" in ci.message and g.records[ci.plan_id].refusals
     assert g.held("X") == 5000
 
@@ -197,9 +207,9 @@ def test_unknown_account_value_blocks_a_new_buy_but_still_books_a_fill():
     from app.core.models import OrderRequest
     g = RiskGate(_Feed(), clock=lambda: D0 + timedelta(hours=1))
     d = TradeDesk(_Kite(), g, lambda s: _chart([]))
-    pid = g.create_plan(plan_from_call("X", _chart([]))).id
+    pid = g.create_plan(old_plan()).id
     assert "log in to Kite" in g.check(OrderRequest(symbol="X", side=Side.BUY, quantity=1, plan_id=pid))
-    ci = d.book(Fill(trade_id="t1", order_id="o1", symbol="X", side=Side.BUY, quantity=5000, price=100, filled_at=D0))  # saved before this field existed
+    ci = bought_before(d, 5000, equity=None)  # saved before this field existed
     rec = g.records[ci.plan_id]
     assert g.held("X") == 5000 and rec.risk_pct is None and not rec.refusals and ci.message == "risk ₹25,000"
 
@@ -259,8 +269,9 @@ def test_answers_and_gate_settings_survive_a_restart():
     feed, kite, store = _Feed(), _Kite(), MemoryStore()
     params = RiskParams(pause_after_losses=0, max_new_trades_day=0, cooldown_minutes=0)
     d = TradeDesk(kite, RiskGate(feed, params, clock=lambda: D0 + timedelta(hours=1)), lambda s: _chart([]), store)
+    ci = bought_before(d)
+    store.once("deskfill#t1")
     kite.fills.append(Fill(trade_id="t1", order_id="o1", symbol="X", side=Side.BUY, quantity=100, price=100, filled_at=D0 + timedelta(hours=1)))
-    ci = d.sync().booked[0]
     d.answer(ci.id, CheckInAnswer(emotion="anxious", note="Late entry."))
     d.set_params(params.model_copy(update={"risk_pct": 0.5}))
     g2 = RiskGate(feed, params, clock=lambda: D0 + timedelta(hours=1))

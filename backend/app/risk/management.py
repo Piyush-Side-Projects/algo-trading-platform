@@ -24,9 +24,9 @@ from pydantic import BaseModel, Field, model_validator
 from app.core.models import Candle
 
 STOP_MODES = ("leave", "breakeven_after_bos", "trail_structure")
-VALID_EXITS = {"stop", "target", "zone_close", "opposing_choch", "news", "time_stop"}
+VALID_EXITS = {"stop", "target", "average", "zone_close", "opposing_choch", "news", "time_stop"}
 EXIT_TEXT = {
-    "stop": "stop hit", "target": "target hit", "zone_close": "closed back through the zone before the stop",
+    "stop": "stop hit", "target": "target hit", "average": "closed under its average, by the sell rule", "zone_close": "closed back through the zone before the stop",
     "opposing_choch": "opposing CHoCH on the entry timeframe", "news": "major scheduled event next session",
     "time_stop": "time stop: price went nowhere", "end": "still open at the last candle",
 }
@@ -90,7 +90,10 @@ class TradePlan(BaseModel):
     entry_method: Literal["limit", "confirm"] | None = None
     # a plan labelled "seven_stage" must carry its stage record (all 7 passed) and the
     # rules version it was checked under (frozen-rules guard and live-risk rollout in the gate).
-    entry_model: str | None = Field(None, pattern="^(seven_stage|)$")
+    entry_model: str | None = Field(None, pattern="^(seven_stage|breakout|)$")
+    # "breakout" plans (calls/breakout.py): the way this trade is sold, fixed at the buy (backtest/exits.py). They have no real target:
+    # `targets` holds the replay's far limit, which is never shown or acted on.
+    exit_rule: str | None = None
     stages_passed: int | None = Field(None, ge=0, le=7)
     first_failed_stage: str | None = None
     rules_version: str | None = Field(None, max_length=40)

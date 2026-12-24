@@ -1,11 +1,11 @@
 """Trade desk: watches the Kite account for new fills, books them through the risk gate, asks for the feelings
 check-in, and gives the management call for every open position.
 
-Kite is read-only here. A new BUY fill is matched to the symbol's current entry call (the 7-stage setup on the
-Daily chart), which becomes the trade's plan; a SELL fill is booked as an exit, with the reason taken from the
+Kite is read-only here. A new BUY fill is matched to the breakout call it follows (calls/breakout.py), which becomes the
+trade's plan; a buy without one is booked without a plan. A SELL fill is booked as an exit, with the reason taken from the
 management call it followed (or none, which the journal flags).
 
-Holdings bought before the app are adopted on the first sync that sees them: booked at that day's price, with a
+Trades opened on the old 7-step calls keep the plan they were bought with (calls/manage.py). Holdings bought before the app are adopted on the first sync that sees them: booked at that day's price, with a
 stop below the latest swing low and the next swing highs as targets, and managed like any other trade from then on.
 
 With a store (DynamoDB on AWS), every change is saved as an event under pk DESK and replayed on start, so trades,
@@ -16,16 +16,18 @@ from __future__ import annotations
 
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, Field
 
 from app.analysis.pipeline import AnalysisResult
 from app.broker.base import BrokerAccount, BrokerNotConnected, Fill, account_value
+from app.calls import breakout
 from app.calls.manage import PositionCall, entry_index, manage_position, untracked_call
 from app.cloud.store import Store, sort_key
 from app.core.models import OrderRequest, Side
+from app.market_calendar import OPEN
 from app.risk.gate import RiskGate
 from app.risk.management import ManagementRules, TargetLeg, TradePlan
 from app.risk.rules import RiskParams
@@ -64,25 +66,6 @@ class SyncResult(BaseModel):
     closed_outside: list[str] = []  # tracked positions no longer on Kite (sold on a day the app did not see)
 
 
-def plan_from_call(symbol: str, a: AnalysisResult, rules_version: str | None = None) -> TradePlan | None:
-    """The trade plan for a long entry from the symbol's current 7-stage setup: its entry, stop, T1 (half off) and
-    final target. None when the chart has no complete long setup."""
-    s = a.seven_stage.current
-    if s is None or s.direction != "bullish" or s.entry is None or s.stop is None or s.stop >= s.entry:
-        return None
-    legs = []
-    final = s.final if s.final is not None and s.final > s.entry else s.t1
-    if final is None or final <= s.entry:
-        return None
-    if s.t1 is not None and s.entry < s.t1 < final:
-        legs.append(TargetLeg(price=round(s.t1, 2), close_pct=PARTIAL_PCT, label="T1"))
-    legs.append(TargetLeg(price=round(final, 2), close_pct=100, label="final target"))
-    return TradePlan(symbol=symbol, direction="bullish", entry=round(s.entry, 2), stop=round(s.stop, 2), targets=legs,
-                     rules=ManagementRules(timeframe=a.interval, stop_mode="trail_structure"), setup_grade=None,
-                     checklist_done=True, entry_model="seven_stage", stages_passed=s.passed, first_failed_stage=s.first_failed,
-                     rules_version=rules_version or a.seven_stage.rules_version)
-
-
 def plan_for_holding(symbol: str, a: AnalysisResult, price: float) -> TradePlan | None:
     """The plan for adopting a holding at `price`: stop just below the latest swing low under the price, T1 at the
     nearest swing high above it (half off) and the final target at the next one. Without a swing high above, the
@@ -115,8 +98,10 @@ def _dt(v: str | None) -> datetime | None:
 
 class TradeDesk:
     def __init__(self, account: BrokerAccount, gate: RiskGate, chart: Callable[[str], AnalysisResult],
-                 store: Store | None = None) -> None:
+                 store: Store | None = None, against: Callable[[str], dict[str, int]] | None = None) -> None:
+        """against(symbol) -> evening -> how the stock did next to the Nifty 50 and its sector (breakout.read_market)."""
         self.account, self.gate, self.chart, self.store = account, gate, chart, store
+        self.against = against or (lambda _: {})
         self._params0 = gate.params.model_copy()
         self._lock = threading.RLock()
         self._seen: set[str] = set()
@@ -218,6 +203,12 @@ class TradeDesk:
             qty = h.quantity - getattr(h, "sold_today", 0)
             if qty <= 0 or self.gate.held(h.symbol) > 0:
                 continue
+            if missed := self._missed_buy(h.symbol, qty, h.average_price):
+                if self.store.once(f"deskfill#{missed.trade_id}", days=400):
+                    self.book(missed, value)
+                else:
+                    self.refresh()
+                continue
             try:
                 a = self.chart(h.symbol)
             except ValueError:  # no candles stored for it yet
@@ -234,6 +225,19 @@ class TradeDesk:
                        plan=plan.model_dump(mode="json"), equity=value, at=datetime.now(timezone.utc).isoformat())
             out.append(h.symbol)
         return out
+
+    def _missed_buy(self, symbol: str, quantity: int, avg_price: float) -> Fill | None:
+        """A holding bought on a breakout call on a day the app did not read Kite. It gets that call's stop-loss and sell rule,
+        as the test has it, not the plan made up for a holding from before the app."""
+        today = datetime.now(timezone.utc).astimezone(breakout.IST).date()
+        for c in self.store.calls(limit=300) if self.store else []:
+            if c.get("symbol") != symbol or c.get("model") != breakout.MODEL:
+                continue
+            day = breakout.next_session(date.fromisoformat(c["as_of"]))
+            if day < today and c["buy"]["stop"] < avg_price <= c["buy"].get("highest", c["buy"]["final"]):
+                return Fill(trade_id=f"missed-{symbol}-{day}", order_id="", symbol=symbol, side=Side.BUY, quantity=quantity, price=avg_price,
+                            filled_at=datetime.combine(day, OPEN, breakout.IST))
+        return None
 
     def _closed_outside(self, holdings: list, positions: list, fills: list[Fill]) -> list[str]:
         """A tracked position that is on neither the holdings nor today's positions was sold on a day the app did
@@ -258,10 +262,9 @@ class TradeDesk:
         reason = None
         if f.side == Side.BUY:
             if self.gate.open_plan_for(f.symbol) is None:
-                try:
-                    p = plan_from_call(f.symbol, self.chart(f.symbol))
-                except ValueError:
-                    p = None
+                day = (f.filled_at or datetime.now(timezone.utc)).astimezone(breakout.IST).date()
+                call = breakout.call_for_buy(self.store.calls(limit=300), f.symbol, day) if self.store else None
+                p = breakout.plan_of(f.symbol, call) if call else None
                 new_plan = p.model_dump(mode="json") if p else None
         else:
             plan = self.gate.open_plan_for(f.symbol)
@@ -315,6 +318,19 @@ class TradeDesk:
         return self.gate.params
 
     # ---------- management calls ----------
+    def breakout_calls(self) -> list[PositionCall]:
+        """The calls for trades bought on the live rules only: the evening job's sell alerts."""
+        self.refresh()
+        out = []
+        for p in self.gate.positions():
+            plan = self.gate.open_plan_for(p.symbol)
+            if plan and plan.entry_model == breakout.MODEL:
+                try:
+                    out.append(self.call_for(plan))
+                except ValueError:  # no chart data for it
+                    continue
+        return out
+
     def call_for(self, plan: TradePlan) -> PositionCall:
         a = self.chart(plan.symbol)
         rec = self.gate.records[plan.id]
@@ -323,6 +339,9 @@ class TradeDesk:
         avg = next((p.avg_price for p in self.gate.positions() if p.symbol == plan.symbol), rec.fill_price or plan.entry)
         k0 = entry_index(a.candles, rec.opened_at) if rec.opened_at else len(a.candles) - 1
         ltp = a.candles[-1].close if a.candles else avg
+        if plan.entry_model == breakout.MODEL:
+            opened = (rec.opened_at or datetime.now(timezone.utc)).astimezone(breakout.IST).date()
+            return breakout.manage(plan, a.candles, opened, held, qty0, avg, ltp, self.against(plan.symbol))
         call = manage_position(plan, a.candles, k0, held, qty0, avg, ltp, a.external.swings, a.external.events,
                                plan.rules.trail_buffer_pct)
         if rec.adopted:

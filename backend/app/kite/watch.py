@@ -6,9 +6,9 @@
   the app are adopted; then every open position's management call from the chart becomes an alert when it asks for
   a change: move the stop-loss (breakeven at T1, trail under a new higher low), book the partial, or exit. The app
   never changes the stop-loss or GTT on Kite itself; the alert says what to change. Each alert is sent once.
-- sync_price_alerts(): after the evening scan, Kite price alerts at each Radar stock's buy zone ("LTP <= top of the
-  zone"), so Kite itself pings the phone when price arrives. Only alerts named "algo …" are touched; Piyush's own
-  alerts are left alone and counted against the 500-alert limit.
+- sync_price_alerts(): after the evening scan, deletes the price alerts the app set on Kite for the old buy zones. The live
+  rules decide on the day's close, so no price during the day asks for a buy. It still sets one for a Radar row with a buy
+  zone (`zone_high`), which no row has now. Only alerts named "algo …" are touched; Piyush's own alerts are left alone.
 """
 from __future__ import annotations
 
@@ -117,8 +117,14 @@ def poll(store: Store, desk, now: datetime | None = None) -> dict:
     for sym in res.closed_outside:
         store.add_alert("closed_outside", f"{sym} is no longer on Kite", "Booked out at the last price. Add a note in the journal.",
                         symbol=sym, dedupe=f"closed#{sym}#{day}")
+    return {"new_fills": res.new_fills, "adopted": len(res.adopted), "closed_outside": len(res.closed_outside),
+            "management_alerts": management_alerts(store, desk.calls())}
+
+
+def management_alerts(store: Store, calls: list) -> int:
+    """An alert for every open trade whose call asks for something, once each."""
     mgmt = 0
-    for c in desk.calls():
+    for c in calls:
         if not c.plan_id or c.action in ("hold", "no_plan"):
             continue
         if c.action == "move_stop":
@@ -130,7 +136,8 @@ def poll(store: Store, desk, now: datetime | None = None) -> dict:
         else:  # exit
             title, key = f"{c.symbol}: {c.headline}", f"exit#{c.plan_id}#{c.exit_reason}"
             body = f"{c.detail} Sell on Kite and cancel the open SL or GTT order."
+            if c.exit_reason == "average":  # the headline says "at the next open" only on the evening it is met
+                body = f"{c.detail} Sell at the market open on Kite, then cancel the open SL or GTT order."
         if store.add_alert(f"manage_{c.action}", title, body, symbol=c.symbol, dedupe=key):
             mgmt += 1
-    return {"new_fills": res.new_fills, "adopted": len(res.adopted), "closed_outside": len(res.closed_outside),
-            "management_alerts": mgmt}
+    return mgmt

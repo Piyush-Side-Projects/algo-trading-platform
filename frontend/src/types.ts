@@ -341,6 +341,23 @@ export interface PositionCall {
   entry: number | null; stop: number | null; initial_stop: number | null; t1: number | null; target: number | null; t1_hit: boolean;
   action: CallAction; headline: string; detail: string; book_quantity: number | null; exit_reason: string | null; as_of: string | null;
   adopted: boolean; kite_avg_price: number | null;
+  rule: "breakout" | "old" | null; // bought on the live rules, or managed by the plan it had before them
+  average: number | null; // breakout: the 50-day average it is sold under
+}
+
+// ---- The live rules (backend app/calls/breakout.py) ----
+export interface MarketCheck { date: string | null; nifty: number | null; average: number | null; rising: boolean | null }
+export type BuyState = "buy" | "login" | "spare" | "held" | "blocked" | "skip" | "no_money" | "over";
+export interface BuyOrder {
+  symbol: string; rank: number; state: BuyState; why: string; session: string; close: number; price: number; stop: number; highest: number;
+  shares: number | null; amount: number | null; risk: number | null; risk_pct: number | null; risk_money: number | null; cut: string;
+}
+export interface Buys { as_of: string | null; market: MarketCheck | null; note: string; orders: BuyOrder[] }
+export interface RuleGroup { title: string; rules: string[] }
+export interface Strategy {
+  rule: string; base: RuleGroup; on_top: RuleGroup[];
+  evidence: { trades: number; return_pct: number; first_year_pct: number; second_year_pct: number; fall_pct: number | null;
+    random_low: number | null; random_middle: number | null; random_high: number | null; tried: number } | null;
 }
 export type Phase = "before" | "during" | "after";
 export interface CheckIn { id: string; plan_id: string | null; symbol: string; phase: Phase; side: Side; quantity: number; price: number; ts: string | null; message: string }

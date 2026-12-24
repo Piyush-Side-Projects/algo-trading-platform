@@ -185,11 +185,13 @@ def test_fills_are_saved_and_management_alerts_say_what_to_change_on_kite():
                     "average_price": 3901.5, "product": "CNC", "fill_timestamp": "2026-12-16 10:15:03"}]
     fake.positions = {"net": [{"tradingsymbol": "TCS", "product": "CNC", "quantity": 10, "average_price": 3901.5, "last_price": 4120.0}]}
     now = datetime(2026, 12, 18, 11, 0, tzinfo=IST)
+    store.add_call({"symbol": "TCS", "kind": "entry", "model": "breakout", "as_of": "2026-12-15", "rule": "lead.weak50.nifty50", "exit_rule": "weak50",
+                    "buy": {"rank": 1, "price": 3900.0, "stop": 3800.0, "highest": 4166.0, "final": 4900.0, "t1": 4100.0, "day": "2026-12-15"}})
     out = watch.poll(store, _desk(store, fake), now)
-    assert out == {"new_fills": 1, "adopted": 0, "closed_outside": 0, "management_alerts": 1}
+    assert out == {"new_fills": 1, "adopted": 0, "closed_outside": 0, "management_alerts": 0}
     by = {a["kind"]: a for a in store.alerts()}
     assert "stop-loss (SL or GTT) at ₹3,800.00" in by["fill"]["body"]
-    assert "manage_book_partial" in by and "change the stop-loss to ₹3,900.00" in by["manage_book_partial"]["body"]
+    assert [k for k in by if k.startswith("manage_")] == []  # up 2x the risk: nothing is sold and the stop-loss stays
     assert not any(m == "POST" and p.startswith(("/orders", "/gtt")) for m, p, _ in fake.calls)  # nothing changed on Kite
 
     # risk % is measured against the real account: 958,800 cash + 10 shares bought today at 4,120 = 10 lakh
@@ -201,6 +203,17 @@ def test_fills_are_saved_and_management_alerts_say_what_to_change_on_kite():
     assert d2.gate.held("TCS") == 10 and d2.gate.open_plan_for("TCS").stop == 3800.0 and len(d2.pending) == 1
     again = watch.poll(store, d2, now)
     assert again["new_fills"] == 0 and again["management_alerts"] == 0
+
+
+def test_old_trades_still_ask_to_book_half_and_move_the_stop():
+    from app.calls.manage import PositionCall
+    c = PositionCall(symbol="TCS", quantity=10, entry_quantity=10, avg_price=3900, ltp=4120, open_r=1, plan_id="p", stop=3900.0, action="book_partial",
+                     headline="Book 5 shares at T1", detail="T1 traded.", book_quantity=5, rule="old")
+    sold = c.model_copy(update={"action": "exit", "headline": "Sell all 10 shares at the next open", "exit_reason": "average", "rule": "breakout", "plan_id": "q"})
+    store = MemoryStore()
+    assert watch.management_alerts(store, [c, sold]) == 2 and watch.management_alerts(store, [c, sold]) == 0
+    by = {a["kind"]: a["body"] for a in store.alerts()}
+    assert "change the stop-loss to ₹3,900.00" in by["manage_book_partial"] and "Sell at the market open" in by["manage_exit"]
 
 
 def test_market_hours():

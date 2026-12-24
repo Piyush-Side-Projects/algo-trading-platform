@@ -68,6 +68,8 @@ MIN_SECTOR = 3  # stocks a sector needs
 
 MIN_BARS = 64
 STOP_ATR, MAX_RISK = 2.0, 0.12
+# lead, the setup live calls use (calls/breakout.py): strongest share of stocks, days of the high, volume, close in the day's range
+LEAD_RS, HIGH_DAYS, LEAD_VOLUME, LEAD_CLOSE = 0.8, 20, 1.5, 0.7
 T1_R, FINAL_R = 2, 10
 MOM_BUY, MOM_KEEP, MOM_STOP = 10, 20, 0.80
 HALF_YEAR, YEAR = 126, 245
@@ -153,16 +155,24 @@ def enrich(stocks: dict[str, dict], nifty: dict[str, float], sectors: dict[str, 
         if d in over50 and over50[d][0] * 2 > over50[d][1]:
             market[d] |= OVER50
     rising, moves = _sectors(stocks, sectors or {})
-    index = {d: (nc[i] / nc[i - AGAINST_DAYS], nc[i] < n50[i]) for i, d in enumerate(nd) if n50[i] is not None}
+    index = index_moves(nifty)
     for k, s in stocks.items():
         s["prints"] = footprints.read(s, nifty, (daily or {}).get(s["symbol"], {}))
         s["signs"], s["strong"] = _read(k, s, avg20[k], r3, m1, month, market, rising.get((sectors or {}).get(k, ""), set()))
         s["score"] = _scores(s, market)
-        s["against"] = _against(s, index, moves.get((sectors or {}).get(k, ""), {}))
+        s["against"] = against(s, index, moves.get((sectors or {}).get(k, ""), {}))
     return market
 
 
-def _against(s: dict, index: dict[str, tuple[float, bool]], sector: dict[str, float]) -> list[int]:
+def index_moves(nifty: dict[str, float]) -> dict[str, tuple[float, bool]]:
+    """Day -> (the Nifty 50's change over AGAINST_DAYS, under its 50-day average)."""
+    days = sorted(nifty)
+    c = [nifty[d] for d in days]
+    return {d: (c[i] / c[i - AGAINST_DAYS], c[i] < a) for i, (d, a) in enumerate(zip(days, average(c, 50))) if a is not None}
+
+
+def against(s: dict, index: dict[str, tuple[float, bool]], sector: dict[str, float]) -> list[int]:
+    """`sector`: day -> its change over AGAINST_DAYS; without one the Nifty 50 stands in for it."""
     out = [0] * min(AGAINST_DAYS, len(s["c"]))
     for i in range(AGAINST_DAYS, len(s["c"])):
         nifty = index.get(s["days"][i])
@@ -264,21 +274,21 @@ def _read(k: str, s: dict, a20: list, r3: dict, m1: dict, month: dict[str, float
             signs.append(0)
             continue
         top, rs = max(h[max(0, i - 249):i + 1]), r3[d][k]
-        new_high, vol = c[i] > max(h[i - 20:i]), v[i] / v20[i - 1] if v20[i - 1] else 0.0
+        new_high, vol = c[i] > max(h[i - HIGH_DAYS:i]), v[i] / v20[i - 1] if v20[i - 1] else 0.0
         fresh = c[i] > max(h[i - 50:i])
         first, last_high = fresh and i - last_high > 20, i if fresh else last_high
         rising = a50[i] > a50[i - 10]
-        yes = {"rs3": rs >= 0.8, "rs1": d in month and m1[d][k] > month[d], "above50": c[i] > a50[i], "rising50": rising,
-               "near_high": c[i] >= 0.9 * top, "fallen": c[i] <= 0.8 * top, "new_high": new_high, "volume": vol >= 1.5,
+        yes = {"rs3": rs >= LEAD_RS, "rs1": d in month and m1[d][k] > month[d], "above50": c[i] > a50[i], "rising50": rising,
+               "near_high": c[i] >= 0.9 * top, "fallen": c[i] <= 0.8 * top, "new_high": new_high, "volume": vol >= LEAD_VOLUME,
                "quiet": atr10[i] < 0.75 * atr50[i], "jump": any(c[j] >= 1.05 * c[j - 1] for j in range(i - 4, i + 1)), "sector": d in sector}
         ok = d not in thin
         signs.append(sum(BIT[x] for x, y in yes.items() if y) | market.get(d, 0) & (KNOWN - 1) | (KNOWN if ok else 0))
         risk = STOP_ATR * atr[i]
         if not ok or risk <= 0 or risk > MAX_RISK * c[i]:
             continue
-        up = h[i] > lo[i] and (c[i] - lo[i]) / (h[i] - lo[i]) >= 0.7
+        up = h[i] > lo[i] and (c[i] - lo[i]) / (h[i] - lo[i]) >= LEAD_CLOSE
         found = []
-        if yes["rs3"] and new_high and vol >= 1.5 and up and yes["above50"]:
+        if yes["rs3"] and new_high and yes["volume"] and up and yes["above50"]:
             found.append("lead")
         if rs >= 0.9 and first and yes["near_high"] and vol >= 1.5 and up:
             found.append("top")
