@@ -123,15 +123,53 @@ def market(event, context):
     return result
 
 
+def _self_invoke(name: str, deadline: float):
+    """(call this function with an event and wait for its result, how many at a time). At most half of the account's
+    parallel Lambdas, so the app and the other jobs always have room."""
+    import json
+    import time
+
+    import boto3
+    from botocore.config import Config
+
+    client = boto3.client("lambda", config=Config(read_timeout=900, retries={"max_attempts": 0}, max_pool_connections=20))
+    limit = client.get_account_settings()["AccountLimit"]["ConcurrentExecutions"]
+
+    def invoke(event: dict) -> dict:
+        while True:
+            try:
+                r = client.invoke(FunctionName=name, Payload=json.dumps(event))
+                break
+            except client.exceptions.TooManyRequestsException:
+                if time.monotonic() > deadline - 180:
+                    raise
+                time.sleep(5)
+        body = json.loads(r["Payload"].read())
+        if r.get("FunctionError"):
+            raise RuntimeError(str(body.get("errorMessage", body)))
+        return body
+
+    from app.jobs.backtest import PARTS
+
+    return invoke, max(1, min(PARTS, limit // 2))
+
+
 def backtest(event, context):
     import time
 
     from app.backtest.store import get_bundle_store
     from app.cloud.candles import get_candle_store
     from app.cloud.store import get_store
-    from app.jobs.backtest import run
+    from app.jobs.backtest import run, run_lab, run_part
 
-    deadline = time.monotonic() + context.get_remaining_time_in_millis() / 1000 if context else None
-    result = run(get_store(), get_candle_store(), get_bundle_store(), deadline=deadline)
+    left = context.get_remaining_time_in_millis() / 1000 if context else None
+    if event and "lab" in event:  # the combinations for one index
+        return run_lab(event, get_bundle_store())
+    if event and "part" in event:  # one share of the stocks, called by the run below
+        left = min(x for x in (left, event.get("seconds")) if x is not None)
+        return run_part(event, get_candle_store(), get_bundle_store(), time.monotonic() + left)
+    deadline = time.monotonic() + left if left else None
+    invoke, parallel = _self_invoke(context.function_name, deadline) if context else (None, 1)
+    result = run(get_store(), get_candle_store(), get_bundle_store(), deadline=deadline, invoke=invoke, parallel=parallel)
     logging.info("backtest signals: %s", result)
     return result

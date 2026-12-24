@@ -1,6 +1,7 @@
 """Where the worked-out calls live: one gzipped JSON bundle on S3 beside the candles (in memory for tests and local
-runs). "ready" is what the Test tab reads; "building" is the next one while the job is still working through the stocks,
-so a change to the rules never leaves the tab empty."""
+runs). "ready" is what the Test tab reads. The job keeps its work in "part-00" ... "part-19", a share of the stocks each,
+and puts them together as "ready" once every stock is done, so a change to the rules never leaves the tab empty.
+"building" only says how far it is."""
 from __future__ import annotations
 
 import gzip
@@ -22,7 +23,8 @@ class BundleStore:
     def _put(self, name: str, raw: bytes) -> None:
         self.data[name] = raw
 
-    def load(self, name: str) -> dict | None:
+    def load(self, name: str, fresh: bool = False) -> dict | None:
+        """`fresh`: never a copy read earlier (the job, which writes back what it reads)."""
         raw = self._get(name)
         return json.loads(gzip.decompress(raw)) if raw else None
 
@@ -49,8 +51,10 @@ class S3BundleStore(BundleStore):
         self.s3.put_object(Bucket=self.bucket, Key=f"backtest/{name}.json.gz", Body=raw)
         self._cache.pop(name, None)
 
-    def load(self, name: str) -> dict | None:
+    def load(self, name: str, fresh: bool = False) -> dict | None:
         """Per warm Lambda: the job writes from another function, so reads look again after CACHE_SECONDS."""
+        if fresh:
+            return super().load(name)
         hit = self._cache.get(name)
         if hit and hit[1] is not None and time.monotonic() - hit[0] < CACHE_SECONDS:
             return hit[1]

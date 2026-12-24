@@ -23,9 +23,9 @@ from pathlib import Path
 
 from app.analysis.pipeline import AnalysisRequest, DecisionBase
 from app.analysis.resample import IST, STEP, weekly
-from app.analysis.structure import analyze_structure, htf_lookup
-from app.backtest.rules import RULES, RuleSet, breakout
-from app.calls.sizing import buy_order
+from app.backtest.rules import BY_KEY, CALLED, RuleSet, breakout
+from app.backtest.strong import ENTRIES
+from app.calls.sizing import MIN_RR, buy_order
 from app.config import settings
 from app.core.models import Candle
 from app.scan.scanner import classify
@@ -45,11 +45,11 @@ def filter_rules() -> FilterRules:
 
 @lru_cache
 def version() -> str:
-    """Changes whenever the code or filters behind a call change, so stored signals are worked out again."""
+    """Changes whenever the shared code or filters behind the calls change, so stored signals are worked out again. The
+    rule sets have their own version (rules.py)."""
     root = Path(__file__).resolve().parents[1]
     files = sorted((root / "analysis").glob("*.py")) + [root / "scan" / "scanner.py", root / "scan" / "universe.py",
-                                                         root / "calls" / "sizing.py", Path(__file__).resolve(),
-                                                         root / "backtest" / "rules.py"]
+                                                         root / "calls" / "sizing.py", Path(__file__).resolve()]
     h = hashlib.sha1(repr(vars(filter_rules())).encode())
     for f in files:
         h.update(f.name.encode() + f.read_bytes())
@@ -65,12 +65,17 @@ def _bias_code(s) -> str | None:
     return s.bias_missing if s.first_failed == "bias" or s.direction != "bullish" else None
 
 
-def _call(res) -> tuple[list | None, list | None]:
+def _call(res, min_rr: float = MIN_RR) -> tuple[list | None, list | None]:
     """(signal, setup) of one rule set's decision for the evening."""
     if res.seven_stage is None:
         return None, None
-    row, order, s = classify(res), buy_order(res), res.seven_stage.current
-    setup_day = ist_day(res.candles[s.sweep_index]).isoformat()
+    s = res.seven_stage.current
+    setup_day, bias = ist_day(res.candles[s.sweep_index]).isoformat(), _bias_code(s)
+    if bias:  # a dip in a falling Weekly trend counts as stopped by the trend, whatever a sell setup did with it
+        return None, [setup_day, 0, bias]
+    if s.first_failed not in (None, "entry"):  # the 7 steps come first; phase and zone only stop a setup that got there
+        return None, [setup_day, s.passed, s.first_failed]
+    row, order = classify(res), buy_order(res, min_rr)
     if res.zone_read is not None and res.zone_read.hold_buy:
         blocked = "zone"
     elif res.phase.buy_block:
@@ -79,18 +84,13 @@ def _call(res) -> tuple[list | None, list | None]:
         blocked = s.first_failed or "late"
     else:
         blocked = ""
-    if s.first_failed not in (None, "entry"):  # the 7 steps come first; phase and zone only stop a setup that got there
-        blocked = s.first_failed
-    passed, bias = s.passed, _bias_code(s)
-    if bias:  # a dip in a falling Weekly trend counts as stopped by the trend, whatever a sell setup did with it
-        passed, blocked = 0, bias
     if blocked:
-        return None, [setup_day, passed, blocked]
+        return None, [setup_day, s.passed, blocked]
     final = s.final if s.final is not None and s.final > order["price"] else s.t1
     if final is None or final <= order["price"]:
-        return None, [setup_day, passed, "risk"]
+        return None, [setup_day, s.passed, "risk"]
     t1 = s.t1 if s.t1 is not None and order["price"] < s.t1 < final else None
-    return [order["action"], order["price"], s.stop, t1, final, setup_day], [setup_day, passed, ""]
+    return [order["action"], order["price"], s.stop, t1, final, setup_day], [setup_day, s.passed, ""]
 
 
 def tradable(daily: list[Candle], t: int) -> bool:
@@ -122,38 +122,59 @@ def read_day(symbol: str, daily: list[Candle], t: int, req: AnalysisRequest | No
             s = max(lows, key=lambda x: x.confirmed_index)
             event = ["bos", round(s.price, 2), ist_day(known[s.index]).isoformat()]
     out = {}
-    for r in (RULES if rules is None else rules) if ok else []:
-        sig, setup = _breakout(known, weeks, req) if r.key == "breakout" else _call(base.decide(r.ote, r.tweaks))
+    for r in (CALLED if rules is None else rules) if ok else []:
+        sig, setup = _breakout(base) if r.key == "breakout" else _call(
+            base.decide(r.ote, r.tweaks, r.stages, r.liquidity, full=False), r.min_rr)
         if sig or setup:
             out[r.key] = (sig, setup)
     return out, event, ok
 
 
-def _breakout(known: list[Candle], weeks: list[Candle], req: AnalysisRequest) -> tuple[list | None, list | None]:
-    b = breakout(known)
+def _breakout(base: DecisionBase) -> tuple[list | None, list | None]:
+    b = breakout(base.candles)
     if b is None:
         return None, None
-    s = req.structure
-    h = analyze_structure(weeks, s.resolved_swing_length("1w"), s.choch_to_reverse, s.intermediate_min_candles, s.major_min_candles, req.choch, req.bos)
-    day = ist_day(known[-1]).isoformat()
-    if htf_lookup(h, weeks, STEP["1w"])(known[-1].ts) == "bearish":
+    day = ist_day(base.candles[-1]).isoformat()
+    if base.trend_at(base.candles[-1].ts) == "bearish":
         return None, [day, 0, "down"]
     return ["buy", *b, day], [day, 7, ""]
 
 
 def blank(symbol: str) -> dict:
-    """first = the first stored candle; days / o / h / l / c = the bars from the last KEEP_DAYS, for the replay; thin = the
-    days it was under the price or turnover filter. signals / setups are kept per rule set, see `view`."""
-    return {"symbol": symbol, "first": None, "days": [], "o": [], "h": [], "l": [], "c": [], "done": [], "thin": [], "events": {},
-            "rules": {r.key: {"signals": {}, "setups": {}} for r in RULES}}
+    """first = the first stored candle; days / o / h / l / c / v = the bars from the last KEEP_DAYS, for the replay; done = the
+    days worked out; thin = the days it was under the price or turnover filter. signals / setups are kept per rule set,
+    see `view`; a rule set with `before` has still to be worked out for the done days before that one."""
+    return {"symbol": symbol, "version": version(), "first": None, "days": [], "o": [], "h": [], "l": [], "c": [], "v": [], "done": [], "thin": [], "events": {},
+            "rules": {r.key: _new_rule(r) for r in CALLED}}
 
 
-def view(entry: dict, rule: str = "now") -> dict:
-    """The entry as one rule set sees it: with its `signals` and `setups`. Bundles from before the rule sets only have
-    today's rules, at the top level."""
-    if "rules" in entry:
-        return {**entry, **entry["rules"][rule]}
+def _new_rule(r: RuleSet) -> dict:
+    return {"version": r.version, "signals": {}, "setups": {}}
+
+
+def update_rules(entry: dict) -> dict:
+    """Rule sets that are new or changed start over; the others keep their calls. All of them do when the shared code
+    changed."""
+    if entry.get("version") != version():
+        return blank(entry["symbol"])
+    kept = entry["rules"]
+    entry["rules"] = {r.key: kept[r.key] if kept.get(r.key, {}).get("version") == r.version else {**_new_rule(r), "before": "9999"} for r in CALLED}
     return entry
+
+
+def view(entry: dict, rule: str = "now", since: str = "9999") -> dict | None:
+    """The entry as one rule set sees it: with its `signals` and `setups`; None when that set isn't worked out yet
+    for the days from `since` on.
+    Bundles from before the rule sets only have today's rules, at the top level."""
+    if "rules" not in entry:
+        return entry if rule == "now" else None
+    source = BY_KEY[rule].calls_from or rule
+    if source in ENTRIES:
+        return {**entry, "signals": entry["strong"][source], "setups": {}} if "strong" in entry else None
+    kept = entry["rules"].get(source)
+    if not kept or kept.get("before", "") > since:
+        return None
+    return {**entry, "signals": kept["signals"], "setups": kept["setups"]}
 
 
 def refresh_bars(entry: dict, daily: list[Candle]) -> dict:
@@ -167,43 +188,60 @@ def refresh_bars(entry: dict, daily: list[Candle]) -> dict:
     same = entry["first"] == first and all(now.get(d) == x for d, x in old)
     out = entry if same else blank(entry["symbol"])
     out.update(first=first, days=[d for d, _ in bars], o=[c.open for _, c in bars], h=[c.high for _, c in bars],
-               l=[c.low for _, c in bars], c=[c.close for _, c in bars])
+               l=[c.low for _, c in bars], c=[c.close for _, c in bars], v=[c.volume for _, c in bars])
     return out
+
+
+def missing(entry: dict, since: date) -> bool:
+    """Is any stored day from `since` on not worked out yet, for any rule set?"""
+    start, done = since.isoformat(), entry["done"]
+    lag = max((k["before"] for k in entry["rules"].values() if "before" in k), default="")
+    return bool({d for d in entry["days"] if d >= start} - set(done)) or any(start <= d < lag for d in done)
 
 
 def fill(entry: dict, daily: list[Candle], since: date, stop=lambda: False) -> bool:
     """Work out every missing day from `since` on, newest first. False when `stop()` ended it early."""
     done = set(entry["done"])
     start = max(since.isoformat(), entry["days"][0]) if entry["days"] else since.isoformat()
-    todo = [t for t, c in enumerate(daily) if (d := ist_day(c).isoformat()) >= start and d not in done]
+    behind = {k: v for k, v in entry["rules"].items() if "before" in v}
+    lag = max((v["before"] for v in behind.values()), default="")
+    todo = [(t, d) for t, c in enumerate(daily) if (d := ist_day(c).isoformat()) >= start and (d not in done or d < lag)]
     req = AnalysisRequest(symbol=entry["symbol"], interval="1d", bars=WINDOW)
     base: tuple[date | None, list[Candle], int] = (None, [], 0)  # complete weeks before the week being read
-    ok = True
-    for t in reversed(todo):
+    finished = True
+    for t, key in reversed(todo):
         if stop():
-            ok = False
+            finished = False
             break
-        d = ist_day(daily[t])
+        new = key not in done
+        rules = CALLED if new else [r for r in CALLED if r.key in behind and key < behind[r.key]["before"]]
+        d = date.fromisoformat(key)
         monday = d - timedelta(days=d.weekday())
         if base[0] != monday:
             k = t
             while k > 0 and ist_day(daily[k - 1]) >= monday:
                 k -= 1
             base = (monday, weekly(daily[:k]), k)
-        calls, ev, liquid = read_day(entry["symbol"], daily, t, req, base[1] + weekly(daily[base[2]:t + 1]))
-        key = d.isoformat()
-        if ev:
-            entry["events"][key] = ev
-        if not liquid:
-            entry["thin"].append(key)
-        for name, (sig, setup) in calls.items():
-            kept = entry["rules"][name]
+        calls, ev, liquid = read_day(entry["symbol"], daily, t, req, base[1] + weekly(daily[base[2]:t + 1]), rules)
+        if new:
+            if ev:
+                entry["events"][key] = ev
+            if not liquid:
+                entry["thin"].append(key)
+            done.add(key)
+        for r in rules:
+            kept = entry["rules"][r.key]
+            sig, setup = calls.get(r.key, (None, None))
             if sig:
                 kept["signals"][key] = sig
             if setup:
                 old = kept["setups"].get(setup[0])
                 if old is None or not setup[2] or (old[1] and setup[1] > old[0]):
                     kept["setups"][setup[0]] = setup[1:]
-        done.add(key)
+            if not new:
+                kept["before"] = key
     entry["done"] = sorted(done)
-    return ok
+    for v in behind.values():
+        if not entry["done"] or v["before"] <= entry["done"][0]:
+            del v["before"]
+    return finished

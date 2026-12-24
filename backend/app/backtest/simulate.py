@@ -15,6 +15,8 @@ In the session (Daily candles, so when one candle touches both the stop and a ta
 - on the day a limit buy fills during the session only the stop is checked: a Daily candle can't show if the high came
   before the fill.
 
+Other ways to sell (rules.EXITS) replace the second evening step and both targets.
+
 Account rules as in the app: new trades a day, weekly loss limit in R, half risk after losses in a row.
 Not modelled: slippage, income tax, dividends, and rules that need your input (feelings, notes, cooling-off minutes).
 """
@@ -30,7 +32,7 @@ from app.risk.rules import RiskParams
 
 PARTIAL = 0.5
 TRAIL_BUFFER_PCT = 0.05  # ManagementRules.trail_buffer_pct
-EXITS = ("stop", "breakeven", "trail", "target", "choch")
+TARGET_R, TRAIL_ATR = 3, 3  # the ways to sell "three" and "atr3"
 
 
 @dataclass
@@ -97,9 +99,10 @@ def fit(cash: float, price: float) -> int:
     return max(0, math.floor(cash / (price + buy_charges(price).total) + 1e-9))
 
 
-def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams | None = None) -> Result:
+def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams | None = None,
+             min_rr: float = MIN_RR, exit: str = "today") -> Result:
     """`stocks`: entries from signals.py. `days`: the sessions to trade, oldest first; calls from the evening before the
-    first one are used too, if stored."""
+    first one are used too, if stored. `min_rr`, `exit`: see rules.py."""
     p = p or RiskParams()
     risk_pct = risk_pct_of(p)
     by = {s["symbol"]: s for s in stocks}
@@ -145,7 +148,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
     def session(t: Trade, d: str, bar: tuple[float, float, float, float], stop_only: bool = False) -> None:
         o, h, lo, _ = bar
         if lo <= t.stop:
-            why = "stop" if t.stop == t.stop0 else "breakeven" if t.stop <= t.entry else "trail"
+            why = "stop" if t.stop == t.stop0 else "breakeven" if t.stop <= t.entry and t.t1_hit else "trail"
             sell(t, d, t.left, min(t.stop, o), why)
             return
         if stop_only:
@@ -158,6 +161,18 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             t.stop = max(t.stop, t.entry)
         if h >= t.final:
             sell(t, d, t.left, max(t.final, o), "target")
+
+    def follow(t: Trade, d: str) -> None:
+        """The evening of an open trade under one of the other ways to sell."""
+        s, i = by[t.symbol], at[t.symbol][d]
+        if exit in ("avg20", "avg50"):
+            closes = s["c"][max(0, i + 1 - int(exit[3:])):i + 1]
+            t.exit_next_open = s["c"][i] < sum(closes) / len(closes)
+        elif exit == "atr3":
+            a = max(0, i - 13)
+            ranges = [max(s["h"][j], s["c"][j - 1]) - min(s["l"][j], s["c"][j - 1]) if j else s["h"][j] - s["l"][j] for j in range(a, i + 1)]
+            top = max(s["h"][at[t.symbol][t.opened]:i + 1])
+            t.stop = max(t.stop, round(top - TRAIL_ATR * sum(ranges) / len(ranges), 2))
 
     def bar_of(sym: str, d: str) -> tuple[float, float, float, float] | None:
         i = at[sym].get(d)
@@ -172,8 +187,8 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
         eq, free = equity(), cash
         factor = 0.5 if p.halve_after_losses and streak >= p.halve_after_losses else 1.0
         out = []
-        ranked = sorted(calls_on.get(d, []), key=lambda x: (-(x[1][4] - x[1][1]) / (x[1][1] - x[1][2]), x[0]))
-        for sym, (action, price, stop, t1, final, setup) in ranked:
+        ranked = sorted(calls_on.get(d, []), key=lambda x: (-(x[1][6] if len(x[1]) > 6 else (x[1][4] - x[1][1]) / (x[1][1] - x[1][2])), x[0]))
+        for sym, (action, price, stop, t1, final, setup, *_) in ranked:
             key = (sym, setup)
             if sym in held or state.get(key) == "filled":
                 continue
@@ -199,7 +214,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             if b is None:
                 continue
             if t.exit_next_open:
-                sell(t, d, t.left, b[0], "choch")
+                sell(t, d, t.left, b[0], "choch" if exit == "today" else "average")
             else:
                 session(t, d, b)
         opened = 0
@@ -213,7 +228,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             if not at_open and lo > od.price:
                 continue
             price = o if at_open else od.price
-            if od.action == "buy" and (od.final - price) / (price - od.stop) < MIN_RR:
+            if od.action == "buy" and (od.final - price) / (price - od.stop) < min_rr:
                 continue
             if (p.max_new_trades_day and opened >= p.max_new_trades_day) or week_r.get(week(d), 0.0) <= -p.weekly_limit_r:
                 note(key, "blocked")
@@ -227,7 +242,10 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             ch = buy_charges(n * price)
             cash -= n * price + ch.total
             total = total + ch
-            t = Trade(od.symbol, d, price, od.stop, od.t1 if od.t1 and od.t1 > price else None, od.final, n, (price - od.stop) * n,
+            t1, final = od.t1 if od.t1 and od.t1 > price else None, od.final
+            if exit != "today":
+                t1, final = None, price + TARGET_R * (price - od.stop) if exit == "three" else math.inf
+            t = Trade(od.symbol, d, price, od.stop, t1, final, n, (price - od.stop) * n,
                       stop=od.stop, left=n, charges=ch)
             held[od.symbol] = t
             trades.append(t)
@@ -240,6 +258,9 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             if b is None:
                 continue
             marks[t.symbol] = b[3]
+            if exit != "today":
+                follow(t, d)
+                continue
             ev = by[t.symbol]["events"].get(d)
             if not ev or t.opened == d:  # the plan is managed from the candle after the entry (calls/manage.py)
                 continue

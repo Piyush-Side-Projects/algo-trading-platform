@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { SutraLoader } from "../brand/SutraMark";
 import { useTheme } from "../theme";
-import type { ExitReason, TestRally, TestRallies, TestResult, TestRuleRow, TestTrade } from "../types";
+import type { ExitReason, TestLab, TestRally, TestRallies, TestResult, TestRuleRow, TestSign, TestTrade, TestTradeSign } from "../types";
 import { Empty, KV, Metric, Panel, ZeroChart } from "./ReportView";
 
 const TIMES: [number, string][] = [[3, "3 months"], [6, "6 months"], [12, "1 year"], [24, "2 years"]];
@@ -23,6 +23,8 @@ const paise = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDi
 const pc = (n: number, signed = true) => `${signed ? sign(n) : n < 0 ? "−" : ""}${Math.abs(n).toFixed(2)}%`;
 const rr = (n: number) => `${sign(n)}${Math.abs(n).toFixed(2)}R`;
 const px = (n: number | null) => (n == null ? "–" : n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const whole = (n: number | null) => (n == null ? "–" : `${n.toFixed(0)}%`);
+const share = (n: number, of: number) => (of ? (n / of) * 100 : null);
 const day = (s: string) => new Date(s).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "2-digit" });
 const toneOf = (n: number | null | undefined) => (n == null || n === 0 ? undefined : n > 0 ? "text-bull" : "text-bear");
 
@@ -145,9 +147,12 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
 
       <div className="mb-4">
         <Panel title="Compare rules">
+          {r.updating && <p role="status" className="border-b border-hairline px-3 py-2 text-[12px] text-warn">{r.updating}</p>}
           {r.compare.length > 0 ? <Compare r={r} onRules={onRules} /> : <Empty h={72}>The other rules and the missed rallies are still being worked out for each stock.</Empty>}
         </Panel>
       </div>
+      {r.lab && <div className="mb-4"><Panel title="Best combinations"><Combos x={r.lab} r={r} onRules={onRules} /></Panel></div>}
+      {r.lab && <Common x={r.lab} />}
       {r.rallies && <RallyPanels x={r.rallies} />}
 
       <div className="mb-4 grid gap-4 min-[1180px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
@@ -185,6 +190,7 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
         <Panel title="Calls"><Calls r={r} /></Panel>
         <Panel title="Month by month"><Months r={r} /></Panel>
       </div>
+      {r.common.length > 0 && <div className="mb-4"><Panel title="What winning and losing trades had in common"><TradeSigns r={r} /></Panel></div>}
 
       <Panel title="Trades">
         <DataTable className="min-w-[860px]" data={r.rows} columns={columns} rowKey={(t) => `${t.symbol}${t.opened}`} initialSort={[{ id: "opened", desc: true }]}
@@ -274,30 +280,114 @@ function Bars({ rows }: { rows: { label: string; count: number }[] }) {
   );
 }
 
-// Every rule set over the same period, stocks and amount. Picking one shows its full result; live calls don't change.
-function Compare({ r, onRules }: { r: TestResult; onRules: (rules: string) => void }) {
+// One row per rule set or combination, with the maths that decides whether it can make money: the win rate it had against
+// the win rate its average win and loss need. Picking one shows its full result; live calls don't change.
+function RuleTable({ rows, header, total, picked, onRules, empty }: { rows: TestRuleRow[]; header: string; total: number; picked: string; onRules: (rules: string) => void; empty?: string }) {
+  const half = (key: "first_half_pct" | "second_half_pct", name: string) =>
+    rc.accessor(key, { header: name, meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{pc(c.getValue())}</span> });
   const cols = [
-    rc.accessor("label", { header: "Rules", enableSorting: false, meta: { wrap: true, width: 290 }, cell: (c) => (
+    rc.accessor("label", { header, enableSorting: false, meta: { wrap: true, width: 270 }, cell: (c) => (
       <span className="block py-1">
-        <button type="button" aria-pressed={c.row.original.key === r.rules} className={cn("text-left font-medium", c.row.original.key === r.rules ? "text-fg" : "text-cta")}>{c.getValue()}</button>
+        <button type="button" aria-pressed={c.row.original.key === picked} className={cn("text-left font-medium", c.row.original.key === picked ? "text-fg" : "text-cta")}>{c.getValue()}</button>
         <span className="mt-0.5 block leading-snug text-fg-2">{c.row.original.about}</span>
       </span>
     ) }),
     rc.accessor("trades", { header: "Trades", meta: { numeric: true } }),
-    rc.accessor("rallies_bought", { header: "Rallies", meta: { numeric: true }, cell: (c) => `${c.getValue()} of ${r.rallies?.total ?? 0}` }),
-    rc.accessor("win_rate_pct", { header: "Win rate", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : `${c.getValue()!.toFixed(0)}%`) }),
+    rc.accessor("rallies_bought", { header: "Rises caught", meta: { numeric: true }, cell: (c) => whole(share(c.getValue(), total)) }),
+    rc.accessor("late_pct", { header: "Already risen", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    rc.accessor("rallies_traded", { header: "Bought", meta: { numeric: true }, cell: (c) => whole(share(c.getValue(), total)) }),
+    rc.accessor("win_rate_pct", { header: "Win rate", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    rc.accessor("needed_win_pct", { header: "Needs", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    rc.accessor("avg_win_r", { header: "Win / loss", enableSorting: false, meta: { numeric: true }, cell: (c) => {
+      const x = c.row.original;
+      return `${x.avg_win_r == null ? "–" : rr(x.avg_win_r)} / ${x.avg_loss_r == null ? "–" : rr(x.avg_loss_r)}`;
+    } }),
     rc.accessor("net_profit", { header: "Profit", meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{inr(c.getValue(), true)}</span> }),
-    rc.accessor("first_half_pct", { header: "1st half", meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{pc(c.getValue())}</span> }),
-    rc.accessor("second_half_pct", { header: "2nd half", meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{pc(c.getValue())}</span> }),
+    half("first_half_pct", "1st half"), half("second_half_pct", "2nd half"),
     rc.accessor("max_drawdown_pct", { header: "Drawdown", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : pc(c.getValue()!)) }),
-    rc.accessor("expectancy_r", { header: "Per trade", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : <span className={toneOf(c.getValue())}>{rr(c.getValue()!)}</span>) }),
   ];
+  return <DataTable className="min-w-[1120px]" data={rows} columns={cols} rowKey={(x) => x.key} selectedKey={picked} onRowClick={(x) => onRules(x.key)} empty={empty} />;
+}
+
+function Compare({ r, onRules }: { r: TestResult; onRules: (rules: string) => void }) {
   return (
     <>
-      <DataTable className="min-w-[880px]" data={r.compare} columns={cols} rowKey={(x) => x.key} selectedKey={r.rules} onRowClick={(x) => onRules(x.key)} />
-      <p className="px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">Pick a row to see its full result. Trust a change only if both halves are positive and it has 30 or more trades. Your live calls keep today's rules.</p>
+      <RuleTable rows={r.compare} header="Rules" total={r.rallies?.total ?? 0} picked={r.rules} onRules={onRules} />
+      <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
+        Rises caught: a buy order would have filled during the rise. Already risen: how much of the rise was over at that buy. Bought: with your money and limits. Needs: the win rate at which wins this size pay for losses this size, so a win rate below it loses money.
+        Pick a row to see its full result. Your live calls keep today's rules.
+      </p>
     </>
   );
+}
+
+// lab.py, worked out by the evening job: every way to buy x way to sell x market, best weaker half first.
+function Combos({ x, r, onRules }: { x: TestLab; r: TestResult; onRules: (rules: string) => void }) {
+  const total = r.rallies?.total ?? 0;
+  const line = (title: string, row: TestRuleRow | null, text: (row: TestRuleRow) => React.ReactNode, none: string) => (
+    <li className="px-4 py-2.5">
+      <span className="block text-fg-2">{title}</span>
+      {row ? <><button type="button" onClick={() => onRules(row.key)} className="mt-0.5 text-left font-medium text-cta">{row.label}</button><span className="mt-0.5 block text-fg">{text(row)}</span></>
+        : <span className="mt-0.5 block text-fg">{none}</span>}
+    </li>
+  );
+  const gain = (n: number) => <span className={cn("num", toneOf(n))}>{pc(n)}</span>;
+  return (
+    <>
+      <ul className="grid border-b border-hairline text-[12px] leading-snug max-[699px]:divide-y min-[700px]:grid-cols-3 min-[700px]:divide-x divide-hairline">
+        <li className="px-4 py-2.5">
+          <span className="block text-fg-2">Made money in both halves, 30 trades or more</span>
+          <span className="mt-0.5 block font-medium text-fg"><span className="num">{x.passed}</span> of <span className="num">{x.tried}</span> combinations</span>
+        </li>
+        {line("Of those, caught the most rises", x.widest, (w) => <><span className="num">{whole(share(w.rallies_bought, total))}</span> caught, profit {gain(w.return_pct)}</>, "None made money in both halves.")}
+        {line("Best of the 1st half, then left alone", x.picked, (w) => <>{gain(w.first_half_pct)} in the 1st half, {gain(w.second_half_pct)} in the 2nd</>, "Too few trades in the 1st half.")}
+      </ul>
+      <RuleTable rows={x.combos} header={`Best ${x.combos.length}`} total={total} picked={r.rules} onRules={onRules} />
+      <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
+        Every row starts with {inr(x.amount)} and is ranked by its weaker half. With {x.tried} tries some look good by luck: trust the best ones only if the one picked on the 1st half also made money in the 2nd.
+      </p>
+    </>
+  );
+}
+
+function SignTable({ rows, header, any }: { rows: TestSign[]; header: string; any: number | null }) {
+  const cols = [
+    sc.accessor("label", { header, enableSorting: false, meta: { wrap: true, width: 330 }, cell: (c) => <span className="text-fg">{c.getValue()}</span> }),
+    sc.accessor("rallies_pct", { header: "Rises with it", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    sc.accessor("all_pct", { header: "Any evening", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    sc.accessor("up_pct", { header: "Rose 20% next", meta: { numeric: true }, cell: (c) => <span className={any != null && c.getValue() != null ? toneOf(Math.round(c.getValue()!) - Math.round(any)) : undefined}>{whole(c.getValue())}</span> }),
+    sc.accessor("first_half_pct", { header: "1st half", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    sc.accessor("second_half_pct", { header: "2nd half", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+  ];
+  return <DataTable className="min-w-[720px]" data={rows} columns={cols} rowKey={(x) => x.label} />;
+}
+
+function Common({ x }: { x: TestLab }) {
+  return (
+    <div className="mb-4 grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]">
+      <Panel title="What the big rises had in common">
+        <SignTable rows={x.signs} header="Sign" any={x.up_pct} />
+        {x.groups.length > 0 && <div className="border-t border-hairline"><SignTable rows={x.groups} header="Signs together" any={x.up_pct} /></div>}
+        <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
+          Rises with it: share of {x.rallies} rises that showed the sign on the first evening they closed 5% above their low. Rose 20% next: of all evenings with the sign, how often the stock then rose 20% before it fell 10%.
+          On any evening that was {whole(x.up_pct)}, so a sign only helps when it is clearly higher in both halves.
+        </p>
+      </Panel>
+      <Panel title="When the big rises began">
+        <div className="px-4 py-2 text-[12px]"><Bars rows={x.started.map((m) => ({ label: new Date(`${m.label}-01`).toLocaleDateString("en-IN", { month: "short", year: "2-digit" }), count: m.count }))} /></div>
+      </Panel>
+    </div>
+  );
+}
+
+// The signs on the evening before the buy, winners against losers, widest gap first.
+function TradeSigns({ r }: { r: TestResult }) {
+  const cols = [
+    tc.accessor("label", { header: "Sign before the buy", enableSorting: false, meta: { wrap: true }, cell: (c) => <span className="text-fg">{c.getValue()}</span> }),
+    tc.accessor("winners_pct", { header: `Winners (${r.wins})`, meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+    tc.accessor("losers_pct", { header: `Losers (${r.losses})`, meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
+  ];
+  return <DataTable data={r.common} columns={cols} rowKey={(x) => x.label} />;
 }
 
 function RallyPanels({ x }: { x: TestRallies }) {
@@ -331,11 +421,11 @@ function RallyPanels({ x }: { x: TestRallies }) {
 
 // From every dip below a key level to a trade: how many became a buy call, what happened to the calls, where the rest stopped.
 function Calls({ r }: { r: TestResult }) {
-  const breakout = r.rules === "breakout";
+  const dips = ["now", "trend"].includes(r.rules.split(".")[0]);
   return (
     <div className="px-4 py-3 text-[12px]">
       <dl className="flex flex-col gap-1.5">
-        <KV k={breakout ? "Breakouts checked" : "Dips below a key level checked"} v={String(r.dips)} />
+        {r.dips > 0 && <KV k={dips ? "Dips below a key level checked" : "Breakouts checked"} v={String(r.dips)} />}
         <KV k="Became a buy call" v={String(r.calls)} strong />
         <KV k="Bought" v={String(r.trades)} />
         {r.unfilled > 0 && <KV k="Price never reached the buy price" v={String(r.unfilled)} />}
@@ -344,7 +434,7 @@ function Calls({ r }: { r: TestResult }) {
       </dl>
       {r.stopped_at.length > 0 && (
         <>
-          <h4 className="mt-3 border-t border-hairline pt-3 text-fg-2">Why the other {breakout ? "breakouts" : "dips"} were not a buy</h4>
+          <h4 className="mt-3 border-t border-hairline pt-3 text-fg-2">Why the other {dips ? "dips" : "breakouts"} were not a buy</h4>
           <Bars rows={r.stopped_at} />
         </>
       )}
@@ -373,9 +463,11 @@ function Months({ r }: { r: TestResult }) {
 }
 
 const REASON: Record<ExitReason, string> = {
-  stop: "Stop-loss", breakeven: "Stop at buy price", trail: "Trailed stop", target: "Final target", choch: "Trend turned", open: "Still open",
+  stop: "Stop-loss", breakeven: "Stop at buy price", trail: "Trailed stop", target: "Final target", choch: "Trend turned", average: "Closed under its average", open: "Still open",
 };
 const rc = columnHelper<TestRuleRow>();
+const sc = columnHelper<TestSign>();
+const tc = columnHelper<TestTradeSign>();
 const yc = columnHelper<TestRally>();
 const rallyColumns = [
   yc.accessor("symbol", { header: "Stock", cell: (c) => <span className="font-medium text-fg">{c.getValue()}</span> }),

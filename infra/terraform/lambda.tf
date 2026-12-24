@@ -73,6 +73,16 @@ data "aws_iam_policy_document" "jobs" {
     actions   = ["s3:PutObject", "s3:DeleteObject"]
     resources = ["${aws_s3_bucket.candles.arn}/*"]
   }
+  statement {
+    sid       = "BacktestShares" # the backtest job runs its shares of the stocks as Lambdas of its own
+    actions   = ["lambda:InvokeFunction"]
+    resources = ["arn:aws:lambda:${var.region}:${local.account_id}:function:${var.name}-backtest"]
+  }
+  statement {
+    sid       = "ParallelLimit"
+    actions   = ["lambda:GetAccountSettings"]
+    resources = ["*"]
+  }
 }
 
 resource "aws_iam_role_policy" "api" {

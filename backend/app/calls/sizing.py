@@ -43,7 +43,7 @@ def read_balance(account: BrokerAccount) -> KiteBalance | None:
     return KiteBalance(account_value(funds, holdings, positions), max(0.0, funds.cash), held)
 
 
-def buy_order(res: AnalysisResult) -> dict:
+def buy_order(res: AnalysisResult, min_rr: float = MIN_RR) -> dict:
     """{"action": "buy" | "limit" | "wait", "price", "why"}: `why` says what is missing when it is not a buy."""
     s, last = res.seven_stage.current, res.candles[-1].close
     wait = lambda why: {"action": "wait", "price": None, "why": why}
@@ -55,8 +55,8 @@ def buy_order(res: AnalysisResult) -> dict:
         target = s.final if s.final is not None else s.t1
         if last <= s.stop:
             return wait("Price is below the stop.")
-        if target is not None and (target - last) / (last - s.stop) < MIN_RR:
-            return wait(f"Price ran up: reward is under {MIN_RR:g}x the risk.")
+        if target is not None and (target - last) / (last - s.stop) < min_rr:
+            return wait(f"Price ran up: reward is under {min_rr:g}x the risk.")
         return {"action": "buy", "price": round(last, 2), "why": ""}
     if s.plan_ready and s.limit_entry is not None and s.limit_entry > s.stop:
         return {"action": "limit", "price": round(s.limit_entry, 2), "why": ""}

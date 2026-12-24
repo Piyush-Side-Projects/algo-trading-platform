@@ -20,18 +20,22 @@ HTF_LOOKBACK_BARS = 300  # HTF candles before the chart starts, so its structure
 def weekly(daily: list[Candle]) -> list[Candle]:
     """Group daily candles into Monday-start weeks (IST dates)."""
     out: list[Candle] = []
-    key = None
+    key, days = None, []
+
+    def close_week() -> None:
+        if days:
+            start = datetime(key.year, key.month, key.day, tzinfo=IST).astimezone(timezone.utc)
+            out.append(Candle(ts=start, open=days[0].open, high=max(c.high for c in days), low=min(c.low for c in days),
+                              close=days[-1].close, volume=sum(c.volume for c in days)))
+
     for c in daily:
         d = c.ts.astimezone(IST).date()
         monday = d - timedelta(days=d.weekday())
         if monday != key:
-            key = monday
-            start = datetime(monday.year, monday.month, monday.day, tzinfo=IST).astimezone(timezone.utc)
-            out.append(Candle(ts=start, open=c.open, high=c.high, low=c.low, close=c.close, volume=c.volume))
-        else:
-            w = out[-1]
-            out[-1] = w.model_copy(update={"high": max(w.high, c.high), "low": min(w.low, c.low),
-                                           "close": c.close, "volume": w.volume + c.volume})
+            close_week()
+            key, days = monday, []
+        days.append(c)
+    close_week()
     return out
 
 

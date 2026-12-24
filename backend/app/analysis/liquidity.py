@@ -145,7 +145,7 @@ def analyze_liquidity(candles: list[Candle], swings: list[Swing], p: LiquidityPa
             # Beyond the tolerance band, so a new equal high doesn't "take" the one it matches.
             if not (c.high > pool.level * (1 + tol) if buy else c.low < pool.level * (1 - tol)):
                 continue
-            active.remove(pool)
+            active = [q for q in active if q is not pool]
             pool.end_index, pool.end_ts = t, c.ts
             rng = c.high - c.low
             close_loc = (c.close - c.low) / rng if rng > 0 else 0.5
@@ -181,7 +181,7 @@ def analyze_liquidity(candles: list[Candle], swings: list[Swing], p: LiquidityPa
                         level=level, swing_indexes=members, touches=len(members), significance=sig,
                         start_index=t, start_ts=c.ts, status="active")
             for q in peers:
-                active.remove(q)
+                active = [x for x in active if x is not q]
                 q.status, q.end_index, q.end_ts, q.merged_into = "merged", t, c.ts, pool.id
             pools.append(pool)
             active.append(pool)
