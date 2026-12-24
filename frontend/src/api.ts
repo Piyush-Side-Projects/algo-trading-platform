@@ -66,7 +66,7 @@ export const api = {
 };
 
 // The evening job's scan (AWS): every stock that passes the numbers on its list, and "own" = held, or on the older Multibagger list.
-export interface PickCheck { key: string; ok: boolean | null; text: string; link?: string | null; look?: string; by?: "you" } // ok null = open: not answered yet, never a pass
+export interface PickCheck { key: string; ok: boolean | null; text: string; link?: string | null; look?: string; by?: "you"; sites?: { site: string; state: "blocked" | "failed" }[] } // ok null = open: not answered yet, never a pass; sites = where the app looked and got nothing
 export interface StoredScanRow {
   symbol: string; list: "opportunity" | "radar" | "universe" | "own"; close?: number; change_pct?: number; name?: string; theme?: string | null;
   reason?: string; notice?: string; // "bonus shares" or "a stock split": a short trade, apart from the company picks
