@@ -1,7 +1,7 @@
 """What the big rises had in common, and which way of buying and selling would have worked best.
 
 Worked out by the backtest job for every period and index with AMOUNT to start with (it is too much work for the API), and
-shown on the Test tab. Three guards against a result that only fits the past:
+printed in its log (jobs/backtest.py _headline): this is where a setup proves itself before it is shown on the Test tab. Three guards against a result that only fits the past:
 - a sign is judged on every evening a stock had it, not only on those before a rise (`up_pct`), in both halves of the period;
 - combinations are ranked by their weaker half;
 - the combination that was best in the first half is shown with what it made in the second half, which it was not picked on.
@@ -20,11 +20,12 @@ from statistics import quantiles
 from pydantic import BaseModel
 
 from app.backtest import footprints, rallies, stay
-from app.backtest.report import SLIPPAGE_PCT, Count, RuleRow, period, rule_row, views_of
+from app.backtest.report import COMPARED, SLIPPAGE_PCT, Count, RuleRow, period, rule_row, views_of
 from app.backtest.rules import BUYS, BY_KEY, COMBOS, RANKED, RANKINGS
 from app.backtest.setups import ENTRIES, FALLEN, UNDER, dips
 from app.backtest.simulate import simulate
 from app.backtest.strong import BIT, BULLISH, EARLY, KNOWN, SIGNS, WEEK, ahead
+from app.config import settings
 from app.report.report import max_drawdown_pct
 from app.risk.rules import RiskParams
 
@@ -35,6 +36,7 @@ MIN_TRADES = 30
 MOST_DIPS, REBOUND = 6, 1.20
 MIN_DAYS = 200  # evenings in each half a set of signs needs to be judged
 ROWS, GROUPS = 12, 8
+QUICK = 15  # sessions: a buy stopped out this soon was a failed breakout
 TRIES, MISSED, LUCK_ROWS = 50, 0.2, 3
 WATCHED = ("lead.avg50.nifty50", "lead.weak50.nifty50", "lead.week40.nifty50", "mom.rank.all", "mom.cash200.all", "momw.cash200.all")  # the setups being considered: always in the luck check
 # side by side: each of these buys with every market check and cash rule, always with the same way to sell
@@ -123,6 +125,13 @@ class BottomRow(BaseModel):
     left_pct: float | None  # and how much the stock still rose after it
 
 
+class WhyRow(BaseModel):
+    """One figure for each half of the period."""
+    label: str
+    first: float | None
+    second: float | None
+
+
 class Lab(BaseModel):
     amount: float = AMOUNT
     rallies: int = 0  # rises that could be looked at as they started
@@ -155,6 +164,8 @@ class Lab(BaseModel):
     amounts: tuple[float, ...] = AMOUNTS
     extra: float = EXTRA
     early: list[RuleRow] = []  # EARLY and the 20-day high they are compared with, for each market check
+    why: list[WhyRow] = []  # the live setup half by half: the market, the trades, and each rule changed alone
+    compared: list[RuleRow] = []  # the live setup and what the Test tab shows next to it
     checks: list[RuleRow] = []  # CHECKED with every market check and cash rule
 
 
@@ -193,7 +204,9 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
     _luck(out, stocks, days, p, bundle["market"], rows)
     _losses(out, stocks, days, p, bundle["market"])
     _money(out, stocks, days, p, bundle["market"])
+    _why(out, stocks, days, p, bundle["market"], bundle.get("nifty") or {}, rows)
     out.early = [r for r in rows if r.key.split(".")[0] in ("wide", *EARLY) and r.key.split(".")[1:] in (["avg50", "all"], ["avg50", "nifty20"], ["avg50", "breadth"])]
+    out.compared = [r for r in rows if r.key in (settings.live_rule, *(k for k, _, _ in COMPARED))]
     out.checks = [r for r in rows for b, x, _ in [r.key.split(".")] if x == CHECKED.get(b) or b in RANKINGS and x in RANKED]
     return out
 
@@ -218,6 +231,68 @@ def _luck(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: 
         out.luck.append(LuckRow(key=r.key, label=r.label, return_pct=r.return_pct,
                                 order=_spread([replay(lambda x: [*x[:6], rnd.random()]) for _ in range(TRIES)]),
                                 missed=_spread([replay(lambda x: x if rnd.random() >= MISSED else None) for _ in range(TRIES)])))
+
+
+def _why(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: dict[str, int], nifty: dict[str, float], rows: list[RuleRow]) -> None:
+    """Why one half was better than the other for the live setup."""
+    rule, mid = BY_KEY[settings.live_rule], len(days) // 2
+    halves = (days[:mid], days[mid:])
+    views = views_of(stocks, rule, days[0], market)
+    if None in views:
+        return
+    run = lambda v, params=p: simulate(v, days, AMOUNT, params, rule.min_rr, rule.exit, SLIPPAGE_PCT, rule.slots)
+    both = lambda r: [(b / a - 1) * 100 for v in ([x for _, x in r.curve],) for a, b in ((AMOUNT, v[mid - 1]), (v[mid - 1], v[-1]))]
+    show = lambda label, xs: out.why.append(WhyRow(label=label, first=None if xs[0] is None else round(xs[0], 1), second=None if xs[1] is None else round(xs[1], 1)))
+    mean = lambda xs: sum(xs) / len(xs) if xs else None
+
+    res = run(views)
+    show("live setup %", both(res))
+    known = sorted(nifty)
+    at = lambda d: nifty[known[max(0, bisect_left(known, d) - 1)]]  # the close before d
+    show("Nifty 50 %", [(b / a - 1) * 100 if a and b else None for a, b in ((at(days[0]), at(days[mid])), (at(days[mid]), nifty.get(days[-1])))] if nifty else [None, None])
+    moves = []
+    for h in halves:
+        spans = [(max(0, bisect_left(s["days"], h[0]) - 1), bisect_left(s["days"], h[-1])) for s in stocks]
+        moves.append(sorted((s["c"][b] / s["c"][a] - 1) * 100 for s, (a, b) in zip(stocks, spans) if b < len(s["days"]) and s["days"][a] <= h[0] and a < b and s["c"][a]))
+    show("stocks, average %", [mean(x) for x in moves])
+    show("stocks, middle %", [x[len(x) // 2] if x else None for x in moves])
+    show("stocks that rose %", [mean([100.0 * (y > 0) for y in x]) for x in moves])
+    show("evenings that allow buying %", [mean([100.0 * bool(market.get(d, 0) & BIT["nifty50"]) for d in h]) for h in halves])
+
+    index = {d: i for i, d in enumerate(days)}
+    by = {s["symbol"]: s for s in stocks}
+    held = [0.0, 0.0]
+    trades: tuple[list, list] = ([], [])
+    for t in res.trades:
+        trades[index[t.opened] >= mid].append(t)
+        s, sold = by[t.symbol], {x["date"]: x["shares"] for x in t.exits}
+        n = t.shares
+        for d in days[index[t.opened]:index[t.closed] if t.closed else None]:
+            n -= sold.get(d, 0)
+            i = bisect_left(s["days"], d)
+            if i < len(s["days"]) and s["days"][i] == d:
+                held[index[d] >= mid] += n * s["c"][i] / res.curve[index[d]][1] * 100
+    show("money in stocks %", [x / len(h) for x, h in zip(held, halves)])
+    show("trades", [float(len(x)) for x in trades])
+    gain = lambda t: (t.gross(res.marks.get(t.symbol, 0.0)) - t.charges.total) / AMOUNT * 100
+    show("trades that won %", [mean([100.0 * (gain(t) > 0) for t in x if t.closed]) for x in trades])
+    quick = lambda t: t.closed and t.reason == "stop" and index[t.closed] - index[t.opened] <= QUICK
+    show(f"stopped out within {QUICK} sessions, share of trades %", [mean([100.0 * bool(quick(t)) for t in x]) for x in trades])
+    show("lost on those, % of the start", [sum(gain(t) for t in x if quick(t)) for x in trades])
+    show("lost on all other losers", [sum(g for t in x if not quick(t) and (g := gain(t)) <= 0) for x in trades])
+    show("made on the 5 best trades", [sum(sorted((gain(t) for t in x), reverse=True)[:5]) for x in trades])
+    show("made on the other winners", [sum(sorted((g for t in x if (g := gain(t)) > 0), reverse=True)[5:]) for x in trades])
+    show("charges", [-sum(t.charges.total for t in x) / AMOUNT * 100 for x in trades])
+
+    show("full risk after losses %", both(run(views, p.model_copy(update={"halve_after_losses": 0}))))
+    rnd = random.Random(rule.key)
+    order = [both(run([{**v, "signals": {d: [*x[:6], rnd.random()] for d, x in v["signals"].items()}} for v in views])) for _ in range(TRIES)]
+    show("calls bought in a random order, middle %", [sorted(x[i] for x in order)[TRIES // 2] for i in (0, 1)])
+    buy, exit, check = rule.key.split(".")
+    for r in rows:
+        b, x, m = r.key.split(".")
+        if (b, m) == (buy, check) and x != exit or (b, x) == (buy, exit) and m != check or (x, m) == (exit, check) and b != buy:
+            show(f"{r.key} %", [r.first_half_pct, r.second_half_pct])
 
 
 def _money(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: dict[str, int]) -> None:

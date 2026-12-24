@@ -95,6 +95,7 @@ class Result:
     blocked: int  # stopped by an account rule (trades a day, weekly loss limit)
     exposure_pct: float  # average share of the account in stocks
     flows: dict[str, float] = field(default_factory=dict)  # extra money paid in (+) or out (-) after the close
+    traded: dict[str, float] = field(default_factory=dict)  # per day: sales (+) and buys (-), charges taken out
 
 
 def fit(cash: float, price: float) -> int:
@@ -144,6 +145,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
     streak, exposure = 0, 0.0
     marks: dict[str, float] = {}
     flows: dict[str, float] = {}
+    traded: dict[str, float] = {}
     added = 0.0  # extra money still in the account
 
     def note(key: tuple[str, str], what: str) -> None:
@@ -159,6 +161,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
         t.last_sell_day = d
         t.charges, total = t.charges + ch, total + ch
         cash += n * price - ch.total
+        traded[d] = traded.get(d, 0.0) + n * price - ch.total
         t.proceeds += n * price
         t.left -= n
         t.exits.append({"date": d, "shares": n, "price": round(price, 2), "reason": reason})
@@ -294,6 +297,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
                 continue
             ch = buy_charges(n * price)
             cash -= n * price + ch.total
+            traded[d] = traded.get(d, 0.0) - n * price - ch.total
             total = total + ch
             t1, final = od.t1 if od.t1 and od.t1 > price else None, od.final
             if exit != "today":
@@ -336,4 +340,4 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
     outcomes = [v for k, v in state.items() if not (k in waiting and v == "unfilled")]
     return Result(start=amount, curve=curve, trades=trades, marks={t.symbol: marks[t.symbol] for t in held.values()}, charges=total,
                   calls=len(outcomes), unfilled=outcomes.count("unfilled"), no_money=outcomes.count("no_money"),
-                  blocked=outcomes.count("blocked"), exposure_pct=round(exposure / len(days) * 100, 1) if days else 0.0, flows=flows)
+                  blocked=outcomes.count("blocked"), exposure_pct=round(exposure / len(days) * 100, 1) if days else 0.0, flows=flows, traded=traded)
