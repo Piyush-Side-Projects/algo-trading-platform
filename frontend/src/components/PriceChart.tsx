@@ -1,11 +1,12 @@
-// Candlestick chart drawn with TradingView's open-source Lightweight Charts library: candles, today's live candle and the
-// price lines of the call. Nothing else is drawn on it.
+// Candlestick chart drawn with TradingView's open-source Lightweight Charts library: candles with today's live one, the
+// price lines of the call, and the indicators the live rules read (indicators.ts), each switched on or off by the parent.
 import { useEffect, useRef } from "react";
 import {
-  CandlestickSeries, ColorType, CrosshairMode, LineSeries, createChart, createSeriesMarkers,
+  CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineType, createChart, createSeriesMarkers,
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import { chartColors } from "./chartTheme";
+import { LEAD_VOLUME, average, highBefore, niftyFrom, usualVolume, type Point } from "./indicators";
 import { ZonesPrimitive } from "./zones";
 import type { Candle } from "../types";
 
@@ -18,7 +19,6 @@ export interface ChartCallLine { price: number; label: string; sub?: string; ton
 export interface ChartCall {
   kind: "position" | "live" | "watch";
   lines: ChartCallLine[];
-  average?: boolean; // draw the 50-day average the trade is sold under (Daily only)
 }
 
 // The stored candles with today's on top: it replaces a stored one of the same time, or follows the last.
@@ -29,23 +29,27 @@ export function withToday(candles: Candle[], today: Candle[]): Candle[] {
     : [...candles.filter((c) => Date.parse(c.ts) < from), ...today];
 }
 
+export interface Shown { volume: boolean; average: number | null; high: boolean; nifty: Candle[] | null } // average: candles in it
+
 interface Props {
   candles: Candle[]; // from the evening job; a new array resets the view, so keep it stable while prices move
   today: Candle[]; // today's candle, updated in place
   interval: string;
   call: ChartCall | null;
+  shown: Shown;
   selected: number | null; // indexes into withToday(candles, today)
   onHover: (index: number | null) => void;
   onSelect: (index: number) => void;
   initialBars: number; // show only the last N candles at first (the rest stays scrollable)
 }
 
-export default function PriceChart({ candles, today, interval, call, selected, onHover, onSelect, initialBars }: Props) {
+export default function PriceChart({ candles, today, interval, call, shown, selected, onHover, onSelect, initialBars }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const series = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const markers = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
-  const average = useRef<ISeriesApi<"Line"> | null>(null);
+  const lines = useRef<Record<"average" | "high" | "nifty" | "usual", ISeriesApi<"Line">> | null>(null);
+  const volume = useRef<ISeriesApi<"Histogram"> | null>(null);
   const priceLines = useRef<IPriceLine[]>([]);
   const zones = useRef<ZonesPrimitive | null>(null);
   const colors = useRef(chartColors());
@@ -67,7 +71,14 @@ export default function PriceChart({ candles, today, interval, call, selected, o
     series.current = c.addSeries(CandlestickSeries, {
       upColor: k.bull, downColor: k.bear, borderUpColor: k.bull, borderDownColor: k.bear, wickUpColor: k.bull, wickDownColor: k.bear,
     });
-    average.current = c.addSeries(LineSeries, { color: k.text, lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+    volume.current = c.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
+    c.priceScale("vol").applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+    const line = (color: string, extra = {}) => c.addSeries(LineSeries, { color, lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, ...extra });
+    lines.current = {
+      average: line(k.average), high: line(k.warn, { lineType: LineType.WithSteps }),
+      nifty: line(k.nifty, { autoscaleInfoProvider: () => null }), // never squeezes the candles
+      usual: line(k.muted, { priceScaleId: "vol" }),
+    };
     markers.current = createSeriesMarkers(series.current, []);
     zones.current = new ZonesPrimitive();
     zones.current.labelBg = k.canvas;
@@ -107,11 +118,6 @@ export default function PriceChart({ candles, today, interval, call, selected, o
     const k = colors.current, tone = { buy: k.accent, stop: k.bear, target: k.bull, watch: k.warn };
     priceLines.current.forEach((l) => series.current!.removePriceLine(l));
     priceLines.current = [];
-    let sum = 0;
-    average.current!.setData(call?.average && interval === "1d" ? candles.flatMap((c, i) => {
-      sum += c.close - (i >= 50 ? candles[i - 50].close : 0);
-      return i >= 49 ? [{ time: toTime(c.ts), value: sum / 50 }] : [];
-    }) : []);
     if (!call || !candles.length) { zones.current!.setZones([]); return; }
     const to = toTime(candles[candles.length - 1].ts), from = toTime(candles[Math.max(0, candles.length - 41)].ts), dash = call.kind === "watch";
     zones.current!.setZones(call.lines.map((l) => ({
@@ -122,7 +128,23 @@ export default function PriceChart({ candles, today, interval, call, selected, o
       if (l.main || l.tone === "stop")
         priceLines.current.push(series.current!.createPriceLine({ price: l.price, color: tone[l.tone], lineVisible: false, axisLabelVisible: true, title: "" }));
     }
-  }, [candles, interval, call]);
+  }, [candles, call]);
+
+  useEffect(() => {
+    const all = withToday(candles, today), k = colors.current, l = lines.current!;
+    const put = (line: ISeriesApi<"Line">, points: Point[]) => line.setData(points.map((p) => ({ time: toTime(p.ts), value: p.value })));
+    put(l.average, shown.average ? average(all, shown.average) : []);
+    put(l.high, shown.high ? highBefore(all) : []);
+    put(l.nifty, shown.nifty ? niftyFrom(all, shown.nifty) : []);
+    series.current!.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: shown.volume ? 0.2 : 0.08 } }); // the candles stand clear of the bars
+    const usual = shown.volume ? usualVolume(all) : [];
+    put(l.usual, usual.flatMap((v, i) => (v === null ? [] : [{ ts: all[i].ts, value: v }])));
+    // Full colour = the volume a breakout needs; pale = less.
+    volume.current!.setData(!shown.volume ? [] : all.map((c, i) => ({
+      time: toTime(c.ts), value: c.volume,
+      color: (c.close >= c.open ? k.bull : k.bear) + (usual[i] && c.volume >= LEAD_VOLUME * usual[i]! ? "d9" : "4d"),
+    })));
+  }, [candles, today, shown]);
 
   return <div ref={box} className="h-full" />;
 }
