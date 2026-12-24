@@ -1,13 +1,13 @@
-// Small shared marks: 7-stage readiness bars and the call action tag.
+// Small shared marks: bars for the checks passed and the call action tag.
 import { cn } from "@/lib/utils";
 import type { CallAction, MarketPhase } from "../types";
 
 export function Readiness({ score }: { score: number }) {
   return (
-    <span className="inline-flex items-center gap-1" aria-label={`${score} of 7 stages`}>
+    <span className="inline-flex items-center gap-1" aria-label={`${score} of 7 checks passed`}>
       <span className="flex gap-[2px]" aria-hidden>
         {Array.from({ length: 7 }, (_, i) => (
-          <span key={i} className={cn("h-2.5 w-[3px] rounded-[1px]", i < score ? (score >= 6 ? "bg-bull" : score >= 4 ? "bg-warn" : "bg-fg-2") : "bg-fg-3/25")} />
+          <span key={i} className={cn("h-2.5 w-[3px] rounded-[1px]", i < score ? (score === 7 ? "bg-bull" : score >= 5 ? "bg-warn" : "bg-fg-2") : "bg-fg-3/25")} />
         ))}
       </span>
       <span className="text-fg-2">{score}</span>

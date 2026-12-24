@@ -332,7 +332,7 @@ function Compare({ r, onRules }: { r: TestResult; onRules: (rules: string) => vo
       <RuleTable rows={r.compare} header="Rules" total={r.rallies?.total ?? 0} halves={halvesOf(r)} picked={r.rules} onRules={onRules} />
       <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
         No money: calls that came while all your money was in other stocks. Rises caught: a buy order would have filled during the rise. Already risen: how much of the rise was over at that buy. Bought: with your money and limits. Needs: the win rate at which the average win pays for the average loss, on closed trades. Still open: the part of the profit in trades not sold yet.
-        Pick a row to see its full result. Your live calls keep today's rules.
+        Pick a row to see its full result. This never changes your live calls: the Rules tab shows what they follow.
       </p>
     </>
   );
@@ -596,7 +596,7 @@ function Luck({ x, picked, onRules }: { x: TestLab; picked: string; onRules: (ru
     <>
       <DataTable className="min-w-[980px]" data={x.luck} columns={cols} rowKey={(r) => r.key} selectedKey={picked} onRowClick={(r) => onRules(r.key)} />
       <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
-        A setup gives far more calls than your money can buy. As tested, the stock that rose most over 3 months is bought first (for today's rules and fallen stocks: the best reward for its risk).
+        A setup gives far more calls than your money can buy. As tested, the stock that rose most over 3 months is bought first (for the old 7-step rules and fallen stocks: the best reward for its risk).
         Random picks: the same calls bought in a random order, 50 times. 1 in 5 calls missed: the usual order, with some calls left out at random, 50 times.
         The range leaves out the best and the worst tenth. Trust a setup when both ranges stay above zero.
       </p>

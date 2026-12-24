@@ -30,9 +30,10 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from app.backtest.charges import Charges, buy_charges, sell_charges
-from app.backtest.strong import LAGS_NIFTY, LAGS_SECTOR, MOM_KEEP, NIFTY_DOWN
+from app.backtest.exits import AVERAGE, LAGS, average_exit, is_under
+from app.backtest.strong import MOM_KEEP
 from app.calls.sizing import MIN_RR
-from app.risk.rules import RiskParams
+from app.risk.rules import RiskParams, risk_pct_of
 
 PARTIAL = 0.5
 TRAIL_BUFFER_PCT = 0.05  # ManagementRules.trail_buffer_pct
@@ -94,16 +95,22 @@ class Result:
     flows: dict[str, float] = field(default_factory=dict)  # extra money paid in (+) or out (-) after the close
 
 
-def risk_pct_of(p: RiskParams) -> float:
-    """What live calls risk now: 7-stage trades stay at the rollout risk (risk/gate.py, model_status)."""
-    return min(p.risk_pct, p.rollout_risk_pct) if p.live_rollout else p.risk_pct
-
-
 def fit(cash: float, price: float) -> int:
     """Whole shares `cash` pays for with the buy charges on top."""
     if price <= 0 or cash <= 0:
         return 0
     return max(0, math.floor(cash / (price + buy_charges(price).total) + 1e-9))
+
+
+def shares_for(equity: float, free: float, risk_money: float, max_position_pct: float, price: float, stop: float) -> tuple[int, int]:
+    """(whole shares the rules ask for, how many of them the free cash pays for). Live calls use it too."""
+    full = min(math.floor(risk_money / (price - stop)), math.floor(equity * max_position_pct / 100 / price))
+    return full, min(full, fit(free, price))
+
+
+def highest_buy(stop: float, final: float, min_rr: float) -> float:
+    """Above this price the reward is under min_rr x the risk, so a buy at the open is skipped."""
+    return (final + min_rr * stop) / (1 + min_rr)
 
 
 def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams | None = None,
@@ -179,25 +186,12 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
     def follow(t: Trade, d: str) -> None:
         """The evening of an open trade under one of the other ways to sell."""
         s, i = by[t.symbol], at[t.symbol][d]
-        def is_under(j: int, n: int = 20 if exit == "avg20" else 50) -> bool:
-            closes = s["c"][max(0, j + 1 - n):j + 1]
-            return s["c"][j] < sum(closes) / len(closes)
-
-        def lags() -> bool:
-            return s["against"][i] & (LAGS_NIFTY | LAGS_SECTOR) == LAGS_NIFTY | LAGS_SECTOR
-
-        if exit in ("avg20", "avg50", "weak50", "alone50"):
-            under = is_under(i)
-            if t.opened == d:
-                t.above = i > 0 and not is_under(i - 1)
-            # a fallen stock is bought under its average: that counts only once it has closed above
-            out = lags() if exit == "weak50" else not s["against"][i] & NIFTY_DOWN if exit == "alone50" else True
-            t.exit_next_open = under and t.above and out
-            t.above = t.above or not under
+        if exit in AVERAGE:
+            t.exit_next_open, t.above = average_exit(exit, s["c"], i, t.opened == d, t.above, s["against"][i] if "against" in s else 0)
         elif slots:
             place = s["rank"].get(d)  # only on the evenings of a ranking
             t.exit_next_open, t.why = place is not None and not 0 < place <= MOM_KEEP, "cash" if place == -1 else "rank"
-            if exit == "weak" and not t.exit_next_open and is_under(i) and lags():
+            if exit == "weak" and not t.exit_next_open and is_under(s["c"], i, 50) and s["against"][i] & LAGS == LAGS:
                 t.exit_next_open, t.why = True, "weak"
         elif exit == "atr3":
             a = max(0, i - 13)
@@ -231,12 +225,12 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
                 break
             note(key, "unfilled")
             if slots:
-                n = math.floor(eq / slots / price)
-                risk_money = n * (price - stop) * 1.05  # a slightly higher open doesn't cost a share
+                full = math.floor(eq / slots / price)
+                risk_money = full * (price - stop) * 1.05  # a slightly higher open doesn't cost a share
+                n = min(full, fit(free, price))
             else:
                 risk_money = eq * risk_pct / 100 * factor
-                n = min(math.floor(risk_money / (price - stop)), math.floor(eq * p.max_position_pct / 100 / price))
-            full, n = n, min(n, fit(free, price))
+                full, n = shares_for(eq, free, risk_money, p.max_position_pct, price, stop)
             if n <= 0 or n * 2 < full:
                 note(key, "no_money")
                 continue

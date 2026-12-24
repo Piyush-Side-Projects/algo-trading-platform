@@ -15,7 +15,8 @@ Definitions (also in the PR description and the UI tooltips):
 - Allocation by sector: value of each open position grouped by its NSE sector (from the universe), share of the total.
 - Call scorecard: for every entry call the evening scan issued, the daily bars after the call decide it: a hit when
   price reaches T1 (or the final target when there is no T1) before the stop, a miss when the low reaches the stop
-  first (both on the same day counts as a miss), open otherwise. Hit rate = hits / (hits + misses); miss rate is
+  first (both on the same day counts as a miss), open otherwise. Breakout calls have no target: 2x the risk is their T1
+  here, only to score them. Hit rate = hits / (hits + misses); miss rate is
   the rest. Open calls are not in either rate.
 """
 from __future__ import annotations

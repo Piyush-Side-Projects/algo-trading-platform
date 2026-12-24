@@ -2,7 +2,7 @@
 
 api      the FastAPI app behind the Lambda function URL (the Pages Function forwards /api/* here)
 evening  the 6:30 PM IST scan; invoke by hand with {"refresh_universe": true} to re-run the weekly filters now.
-         Afterwards, Kite price alerts are synced to the Radar buy zones (when Kite is logged in today).
+         Afterwards, alerts for the open trades the sell rule wants sold at the next open.
 morning  8:30 AM IST: the Kite login link alert
 market   every 5 minutes, 9:15-15:35 IST: new fills booked (saved in DynamoDB) with a check-in alert, holdings
          from before the app adopted, and alerts when a management call asks to change the stop-loss, book or exit
@@ -20,6 +20,7 @@ api = Mangum(app, lifespan="off")
 
 
 def evening(event, context):
+    from app.backtest.store import get_bundle_store
     from app.cloud.candles import get_candle_store
     from app.cloud.store import get_store
     from app.jobs.evening import EveningJob
@@ -32,30 +33,46 @@ def evening(event, context):
     # stop starting downloads RESERVE_S before the Lambda limit, so the scan is still saved ("partial": true)
     left = context.get_remaining_time_in_millis() / 1000 if context else None
     deadline = time.monotonic() + max(left - RESERVE_S, 30) if left else None
-    result = EveningJob(store, get_candle_store(), deadline=deadline, sizer=_sizer()).run(
+    result = EveningJob(store, get_candle_store(), deadline=deadline, bundles=get_bundle_store(), held=_held, orders=_orders).run(
         refresh_universe=bool((event or {}).get("refresh_universe")))
+    result["sell_alerts"] = _sell_alerts(store)
     result["kite_alerts"] = _sync_kite_alerts(store)
     result["delivered"] = _deliver(store)
     logging.info("evening scan: %s", result)
     return result
 
 
-def _sizer():
-    """Share counts for the buy alerts, from the real Kite balance; read once, when the first buy call needs it."""
-    from functools import lru_cache
+def _orders(rows: list[dict]) -> list:
+    """Tonight's buys with their share counts, from the real Kite balance."""
+    from datetime import datetime, timezone
 
     from app.api.deps import account, fresh_gate
-    from app.calls.sizing import read_balance, size_buy
+    from app.calls.breakout import plan_orders
+    from app.calls.sizing import read_balance
 
-    @lru_cache
-    def state():
-        return fresh_gate(), read_balance(account())
+    return plan_orders(rows, fresh_gate(), read_balance(account()), datetime.now(timezone.utc))
 
-    def size(symbol: str, price: float, stop: float):
-        gate, balance = state()
-        return size_buy(gate, symbol, price, stop, balance)
 
-    return size
+def _held() -> list[str]:
+    from app.api.deps import fresh_gate
+
+    try:
+        return [p.symbol for p in fresh_gate().positions()]
+    except Exception:  # the scan goes on without them; the next evening tries again
+        logging.exception("open trades could not be read")
+        return []
+
+
+def _sell_alerts(store) -> int | str:
+    """The sell rule is met at the close: say so tonight, so the sale is ready for the next open."""
+    from app.api.deps import desk
+    from app.kite.watch import management_alerts
+
+    try:
+        return management_alerts(store, desk().breakout_calls())
+    except Exception as e:  # the market job sends them the next morning
+        logging.exception("sell alerts failed")
+        return f"failed: {e}"
 
 
 def _deliver(store) -> dict:

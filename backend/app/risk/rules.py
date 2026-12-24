@@ -57,6 +57,11 @@ class RiskParams(BaseModel):
     inducement_rule: int = Field(1, ge=0, le=1, description="1 = refuse a buy at or above the plan's inducement level (not swept into the real zone yet).")
 
 
+def risk_pct_of(p: RiskParams) -> float:
+    """% of the account a trade risks now, in the test and in live calls: the rollout risk while the rollout is on."""
+    return min(p.risk_pct, p.rollout_risk_pct) if p.live_rollout else p.risk_pct
+
+
 # ---------- position size ----------
 
 class SizeResult(BaseModel):

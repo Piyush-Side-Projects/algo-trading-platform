@@ -8,12 +8,12 @@
    reached, Upstox's daily bar is used and flagged.
 3. 1h candles from Upstox for universe members only (about 8 months on first load, then the last few days); 4H is
    built from them (9:15-13:15 and 13:15-15:30).
-4. Daily analysis (Weekly as the higher timeframe) and the 7-stage model -> Universe / Basing / Radar / Opportunity. Radar and
-   Opportunity stocks also get a 4H read; with no 4H data the row says "Daily-only". Badges: sector, results soon,
-   F&O ban.
+4. The live rules (app/calls/breakout.py) on all index stocks at once -> Opportunity (a buy for the next open) / Radar (one step
+   away) / Universe. The Daily analysis adds the market phase, and Basing for a Universe stock near its range low; neither
+   changes a buy. Badges: sector, results soon, F&O ban.
 5. Nifty 50 daily closes (NSE index files, Upstox if they fail) for the Report benchmark.
-6. Save the scan; write a call + alert for each new Opportunity (de-duplicated per stock and setup, so a retried job
-   never alerts twice); a digest alert; a data alert when sources failed.
+6. Save the scan; write a call for every Opportunity and an alert for each buy the account has room for (once per stock and
+   evening, so a retried job never alerts twice); a digest alert; a data alert when sources failed.
 
 Candles are stored per ISIN as Parquet (S3); everything else is state in DynamoDB.
 
@@ -35,7 +35,11 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
 from app.analysis.pipeline import AnalysisRequest
-from app.calls.sizing import LOG_IN, buy_order, rupees
+from app.backtest.signals import ist_day
+from app.backtest.store import BundleStore
+from app.calls import breakout
+from app.calls.breakout import BuyOrder
+from app.calls.sizing import rupees
 from app.cloud.candles import CandleStore
 from app.cloud.store import Store
 from app.config import settings
@@ -44,7 +48,7 @@ from app.data import instruments, nse_eod, upstox
 from app.data.nse_eod import BhavRow
 from app.data.stored import StoredDataProvider
 from app.scan import universe as uni
-from app.scan.scanner import LISTS, classify
+from app.scan.scanner import LISTS, SETUP_FIELDS, classify
 
 log = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -58,7 +62,6 @@ HISTORY_DAYS = 760          # calendar days of NSE daily files to load (~2 years
 HISTORY_TARGET = 500        # sessions (~2 years) a stock should have before the NSE backfill stops for it
 SOFT_SOURCES = {"results_calendar"}  # badge-only data (results soon)
 BACKFILL_BELOW = 500        # stored daily bars (~2 years) under which Upstox is asked for the full adjusted history (4 years)
-WEEKLY_TREND_SESSIONS = 130  # about 6 months: fewer Daily bars than this rarely form a Weekly trend
 
 
 class _Serialized:
@@ -125,10 +128,13 @@ def _try(fn, *args, label: str, notes: dict[str, str]):
 class EveningJob:
     def __init__(self, store: Store, candles: CandleStore, today: date | None = None, sources: Sources | None = None,
                  deadline: float | None = None, workers: int = WORKERS,
-                 sizer: Callable[[str, float, float], tuple[int | None, str]] | None = None) -> None:
+                 bundles: BundleStore | None = None, held: Callable[[], list[str]] = list,
+                 orders: Callable[[list[dict]], list[BuyOrder]] | None = None) -> None:
         """deadline: time.monotonic() value after which no new downloads start (None = no limit).
-        sizer(symbol, buy price, stop) -> (shares, why): the share count for a buy alert (app/calls/sizing.py)."""
-        self.sizer = sizer or (lambda *_: (None, LOG_IN))
+        bundles: where the evening's comparison with the market is kept for the sell rule (breakout.BUNDLE).
+        held: symbols of the open trades, kept up to date also when they left the index.
+        orders(scan rows) -> tonight's buys with their share counts (breakout.plan_orders on the real account)."""
+        self.bundles, self.held, self.orders = bundles or BundleStore(), held, orders
         self.store, self.candles, self.src = _Serialized(store), candles, sources or Sources()
         self.deadline, self.workers = deadline, workers
         self._hist_fails, self._hist_off, self._lock = 0, "", threading.Lock()
@@ -192,7 +198,7 @@ class EveningJob:
         filtered. ISIN from today's bhavcopy, else the stored lookup; one that can't be found yet waits a day."""
         have = {c["symbol"] for c in cands}
         out = []
-        for sym in self.store.extras():
+        for sym in dict.fromkeys([*self.store.extras(), *self.held()]):
             if sym in have:
                 continue
             isin = self._isin_for(sym)
@@ -432,30 +438,31 @@ class EveningJob:
         from app.api.routes import analysis  # the same code path as the UI's /api/analysis
         return analysis(AnalysisRequest(symbol=sym, interval=interval, bars=250), self.provider)
 
-    def scan_member(self, m: dict, dq: dict, results, fo_ban, hq: dict | None = None) -> dict:
+    def read_breakouts(self, cands: list[dict], extras: list[dict], excluded: list[dict], as_of: str) -> dict:
+        """The live rules on every index stock, also those under this week's filters: "strongest" is read against all of them, as in
+        the test, which checks price and turnover on the evening itself."""
+        from app.report.report import NIFTY
+        load = lambda c: breakout.entry(c["symbol"], self.candles.load(c["isin"], "1d"))
+        stocks = {c["isin"]: e for c, e in zip(cands, self._parallel(load, cands))}
+        nifty = {ist_day(c).isoformat(): c.close for c in self.candles.load(NIFTY, "1d")}
+        barred = {e["symbol"] for e in excluded if any(w.startswith(("series", "under ASM")) for w in e.get("reasons", []))}
+        out = breakout.read_market(stocks, nifty, {c["isin"]: c.get("sector") or "" for c in cands}, as_of, [load(c) for c in extras], barred)
+        old = self.bundles.load(breakout.BUNDLE, fresh=True)
+        self.bundles.save(breakout.BUNDLE, {"as_of": as_of, "against": breakout.keep_past(old, out["against"])})
+        return out
+
+    def scan_member(self, m: dict, dq: dict, results, fo_ban, hq: dict, read: dict | None) -> dict:
+        """`read`: the stock's row from the live rules. The chart analysis only adds context."""
         sym = m["symbol"]
-        hq = hq if hq is not None else self.update_hourly(m, dq.get("last"))
         base = {"isin": m["isin"], "sector": m.get("sector"), "badges": uni.badges(sym, m.get("sector"), self.today, results, fo_ban)}
-        if dq["status"] == "missing":
+        if dq["status"] == "missing" or read is None:
             return {"symbol": sym, "list": "universe", "reason": "No daily data.", "data": {"1d": dq, "4h": hq}, **base}
-        res = self.analyse(sym, "1d")
-        row = {**classify(res), **base, "data": {"1d": dq, "4h": hq}}
-        if row["list"] == "universe" and len(res.candles) < WEEKLY_TREND_SESSIONS and res.htf_trend not in ("bullish", "bearish"):
-            row["reason"] = (f"New listing: {len(res.candles)} sessions of history. The Weekly trend needs about "
-                             f"{WEEKLY_TREND_SESSIONS // 5} weeks before a call.")
-            row["new_listing"] = True
-        if row["list"] == "opportunity":
-            row["order"] = buy_order(res)
-        if row["list"] != "universe":
-            if hq["status"] == "missing":
-                row["h4"] = {"note": "4H data missing: Daily-only call."}
-            else:
-                try:
-                    cur = self.analyse(sym, "4h").seven_stage.current
-                    row["h4"] = {"passed": cur.passed if cur else 0, "first_failed": cur.first_failed if cur else None,
-                                 "note": (cur.note if cur else "No 4H sweep yet.") + (" (4H data stale)" if hq["status"] == "stale" else "")}
-                except Exception as e:  # a bad 4H series must not drop the Daily call
-                    row["h4"] = {"note": f"4H read failed ({e}): Daily-only call."}
+        chart = classify(self.analyse(sym, "1d"))
+        for k in (*SETUP_FIELDS, "zone_state", "zone_label"):  # the old setup's levels: not part of the live rules
+            chart.pop(k, None)
+        row = {**chart, **read, **base, "data": {"1d": dq, "4h": hq}}
+        if read["list"] == "universe" and chart["list"] == "basing":
+            row["list"], row["reason"] = "basing", chart["reason"]
         return row
 
     def _daily(self, c: dict) -> dict:
@@ -483,24 +490,14 @@ class EveningJob:
             log.exception("hourly update failed for %s", m["symbol"])
             return {"status": "missing", "source": "upstox", "last": None, "note": f"error: {e}"}
 
-    def buy_text(self, r: dict) -> tuple[str, str]:
-        """Title and first sentence of a buy-zone alert: how many rupees of stock to buy and how many
-        shares that is, or why not to. Both are kept on the row for the digest only (`shares`, `amount`), after the scan is saved: it depends on that evening's Kite balance."""
-        o, sym = r.get("order") or {}, r["symbol"]
-        if o.get("action") not in ("buy", "limit"):
-            return f"{sym} in the buy zone, not a buy yet", o.get("why") or "The setup is not complete."
-        try:
-            n, why = self.sizer(sym, o["price"], r["stop"])
-        except Exception:  # the alert still goes out, without a count
-            log.exception("sizing failed for %s", sym)
-            n, why = None, "The Kite balance could not be read: open the app for the share count."
-        verb, at = "Limit buy" if o["action"] == "limit" else "Buy", f"₹{o['price']:,.2f}"
-        if n is None:
-            return f"{verb} {sym} at {at}", why
-        if n == 0:
-            return f"{sym}: don't buy now", why
-        r["shares"], r["amount"] = n, rupees(n * o["price"])
-        return f"{verb} {r['amount']} of {sym}: {n:,} {'share' if n == 1 else 'shares'} at {at}", f"Then set the stop-loss at ₹{r['stop']:,.2f} on Kite."
+    def buy_text(self, o: BuyOrder) -> tuple[str, str]:
+        """Title and body of a buy alert: how many rupees of stock, how many shares, when, and when not to."""
+        day = f"{date.fromisoformat(o.session):%d %b}"
+        rules = (f"Buy it at the market open on {day}, then set the stop-loss at ₹{o.stop:,.2f} on Kite. "
+                 f"Skip it if it opens at or under ₹{o.stop:,.2f} or above ₹{o.highest:,.2f}. Last close ₹{o.close:,.2f}.")
+        if o.shares is None:
+            return f"Buy {o.symbol} at the open on {day}", f"{o.why} {rules}"
+        return f"Buy {rupees(o.amount)} of {o.symbol} at the open: {o.shares:,} {'share' if o.shares == 1 else 'shares'}", rules
 
     # ---------- run ----------
     def run(self, refresh_universe: bool = False) -> dict:
@@ -518,21 +515,24 @@ class EveningJob:
         if fo_ban is None and self.notes["fo_ban"].startswith("not published"):
             fo_ban = set()  # no file = no stocks in ban (holiday / none listed)
 
-        members = uni_state["members"]
+        # The session the daily bars end on, not the clock date: a rerun after midnight (or before 6 PM, ahead of the
+        # bhavcopy) must not take the next session's date, or that evening's digest would be deduped away.
+        as_of = max((q["last"] for q in dq.values() if q.get("last")), default=None) or self.today.isoformat()
+        read = self.read_breakouts(cands, extras, uni_state["excluded"], as_of)
+        # a stock under this week's filters that passes them tonight and broke out is a buy too, as in the test
+        have = {m["symbol"] for m in uni_state["members"]}
+        members = uni_state["members"] + [c for c in cands if c["symbol"] not in have and read["rows"].get(c["symbol"], {}).get("list") == "opportunity"]
         hqs = dict(zip([m["isin"] for m in members],
                        self._parallel(lambda m: self._hourly(m, dq.get(m["isin"], {}).get("last")), members)))
         rows: list[dict] = []
         for m in members:
             try:
-                rows.append(self.scan_member(m, dq.get(m["isin"], {"status": "missing"}), results, fo_ban, hqs.get(m["isin"])))
+                rows.append(self.scan_member(m, dq.get(m["isin"], {"status": "missing"}), results, fo_ban, hqs.get(m["isin"], {}), read["rows"].get(m["symbol"])))
             except Exception as e:
                 log.exception("scan failed for %s", m["symbol"])
                 rows.append({"symbol": m["symbol"], "isin": m["isin"], "list": "universe", "reason": f"Scan error: {e}"})
         counts = {k: sum(1 for r in rows if r.get("list") == k) for k in LISTS}
         bad = [r["symbol"] for r in rows if any((q or {}).get("status") != "ok" for q in (r.get("data") or {}).values())]
-        # The session the daily bars end on, not the clock date: a rerun after midnight (or before 6 PM, ahead of the
-        # bhavcopy) must not take the next session's date, or that evening's digest would be deduped away.
-        as_of = max((q["last"] for q in dq.values() if q.get("last")), default=None) or self.today.isoformat()
         issue_notes: dict[str, int] = {}  # why the data is not ok, grouped ("4h stale: 1h bars end #, daily ends #")
         for r in rows:
             for tf, q in (r.get("data") or {}).items():
@@ -547,36 +547,47 @@ class EveningJob:
             if r.get("list") == "universe":
                 k = re.sub(r"₹?[\d][\d,.]*(?:–[\d,.]+)?", "#", (r.get("reason") or "no reason").split(":")[0])[:80]
                 reasons[k] = reasons.get(k, 0) + 1
-        summary = {"partial": partial, "counts": counts, "universe_index": settings.universe_index,
+        if read["note"]:
+            self.notes["live_rules"] = f"no buys tonight: {read['note']}"
+        summary = {"partial": partial, "market": read["market"], "rule": breakout.live_rule().key, "counts": counts, "universe_index": settings.universe_index,
                    "universe_reasons": dict(sorted(reasons.items(), key=lambda kv: -kv[1])[:8]), "sources": self.notes, "data_issues": len(bad),
                    "data_issue_notes": dict(sorted(issue_notes.items(), key=lambda kv: -kv[1])[:6]), "members": len(uni_state["members"]),
                    "excluded": len(uni_state["excluded"]), "universe_refreshed": uni_state["refreshed"],
                    "finished": datetime.now(IST).isoformat(timespec="seconds")}
         self.store.save_scan(as_of, rows, summary)
 
-        for r in rows:
-            if r.get("list") != "opportunity":
-                continue
-            title, first = self.buy_text(r)
-            key = f"opportunity#{r['isin']}#{r.get('entry')}#{r.get('stop')}"  # one alert per setup, however often it's seen
-            is_buy = (r.get("order") or {}).get("action") in ("buy", "limit")
-            alert = self.store.add_alert(  # a setup first seen as "not yet" alerts once more when it becomes a buy
-                "opportunity", title,
-                f"{first} Zone ₹{r['zone_low']:,.2f}–{r['zone_high']:,.2f}, stop ₹{r['stop']:,.2f}, T1 ₹{r['t1']:,.2f}"
-                + (f", final ₹{r['final']:,.2f} ({(r['final_tag'] + ', ') if r.get('final_tag') else ''}{r['r_final']}R)" if r.get("final") else "") + "."
-                + "".join(f" {b['label']}." for b in r.get("badges", []) if b.get("level") == "warn"),
-                symbol=r["symbol"], dedupe=key + ("#buy" if is_buy else ""))
-            # the scorecard counts each setup once: a buy alert takes the plain key too, unless the setup already has it
-            if alert and (not is_buy or self.store.once(f"alert#{key}")):
-                call = {k: r.get(k) for k in ("symbol", "isin", "entry", "zone_low", "zone_high", "stop", "t1", "final", "final_tag", "r_final", "reason")}
-                self.store.add_call({**call, "kind": "entry", "as_of": as_of, "h4": (r.get("h4") or {}).get("note")})
-        opp = [r["symbol"] for r in rows if r.get("list") == "opportunity"]
-        opp_text = [r["symbol"] + (f" (buy {r['amount']}, {r['shares']:,} {'share' if r['shares'] == 1 else 'shares'})" if r.get("shares") else "") for r in rows if r.get("list") == "opportunity"]
-        radar = [r["symbol"] for r in rows if r.get("list") == "radar"]
-        self.store.add_alert("digest", f"Evening scan {as_of}: {counts['opportunity']} in buy zone, {counts['radar']} on radar",
-                             " ".join(([f"Buy zone: {', '.join(opp_text)}."] if opp else []) + ([f"Radar: {', '.join(radar)}."] if radar else [])
-                                      + ([] if opp or radar else ["No setups today."])
-                                      + ([f"{counts['basing']} basing near a low."] if counts["basing"] else [])),
+        buys = [r for r in rows if r.get("buy")]
+        for r in buys:
+            if self.store.once(f"call#{r['isin']}#{as_of}"):
+                b = r["buy"]
+                # `t1` only scores the call in the Report (up 2x the risk before the stop); nothing is sold there
+                self.store.add_call({"symbol": r["symbol"], "isin": r["isin"], "kind": "entry", "model": breakout.MODEL, "as_of": as_of, "rule": breakout.live_rule().key,
+                                     "exit_rule": breakout.live_rule().exit, "entry": b["price"], "stop": b["stop"], "t1": b["t1"], "buy": b, "reason": r["reason"]})
+        orders, sized = [], True
+        if buys and self.orders:
+            try:
+                orders = self.orders(rows)
+            except Exception:  # the alerts still go out, without a count
+                log.exception("sizing failed")
+                sized = False
+        if buys and not orders:
+            why = "Open the app to see how much to buy." if self.orders and not sized else breakout.LOG_IN
+            session = breakout.next_session(date.fromisoformat(as_of)).isoformat()
+            orders = [BuyOrder(symbol=r["symbol"], rank=r["buy"]["rank"], state="login", why=why, session=session, close=r["buy"]["price"], price=r["buy"]["price"],
+                               stop=r["buy"]["stop"], highest=r["buy"]["highest"]) for r in sorted(buys, key=lambda r: r["buy"]["rank"])]
+        warn = {r["symbol"]: "".join(f" {b['label']}." for b in r.get("badges", []) if b.get("level") == "warn") for r in rows}
+        isin = {r["symbol"]: r.get("isin") for r in rows}
+        for o in orders:
+            if o.state in ("buy", "login"):
+                title, body = self.buy_text(o)
+                self.store.add_alert("opportunity", title, body + warn[o.symbol], symbol=o.symbol, dedupe=f"breakout#{isin[o.symbol]}#{as_of}")
+        go = [o.symbol + (f" ({rupees(o.amount)}, {o.shares:,} {'share' if o.shares == 1 else 'shares'})" if o.shares else "") for o in orders if o.state in ("buy", "login")]
+        left = [f"{o.symbol}: {o.why}" for o in orders if o.state not in ("buy", "login")]
+        rising = read["market"]["rising"]
+        paused = read["note"] or ("The Nifty 50 is under its 50-day average, so there are no new buys." if rising is False else "")
+        self.store.add_alert("digest", f"Evening scan {as_of}: {len(go)} to buy at the next open, {counts['radar']} close to it",
+                             " ".join(([f"Buy: {', '.join(go)}."] if go else []) + ([f"Not bought: {' '.join(left)}"] if left else [])
+                                      + ([paused] if paused else ["No stock broke out today."] if not buys else [])),
                              dedupe=f"digest#session#{as_of}")
         # Soft sources only feed badges, which already say "not checked": they don't raise a data alert.
         failed = {k: v for k, v in self.notes.items() if k not in SOFT_SOURCES and not v.startswith(("ok", "not published"))}

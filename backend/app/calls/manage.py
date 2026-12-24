@@ -1,4 +1,5 @@
-"""Management call for an open position, read from the chart.
+"""Management call for an open position from before the breakout rules (calls/breakout.py): bought on a 7-step call, or adopted
+from Kite. It keeps the plan it was opened with, read from the chart.
 
 The plan comes from the entry call: entry, structural stop, T1 (partial) and the final target, managed on the entry
 timeframe. Walking the candles from the entry candle to now gives the stop and the state the plan says the trade
@@ -49,6 +50,8 @@ class PositionCall(BaseModel):
     as_of: datetime | None = None  # close of the candle the call was read on
     adopted: bool = False  # a holding from before the app, managed from the day it was taken over
     kite_avg_price: float | None = None  # Kite's average buy price of an adopted holding
+    rule: Literal["breakout", "old"] | None = None  # bought on the live rules (calls/breakout.py), or managed by the plan below
+    average: float | None = None  # breakout: the average it is sold under
 
 
 def _fmt(x: float) -> str:
@@ -75,7 +78,7 @@ def manage_position(plan: TradePlan, candles: Sequence[Candle], k0: int, held: i
     risk = (avg_price - stop0) * entry_qty if entry_qty else 0
     open_r = round((ltp - avg_price) * held / risk, 2) if risk > 0 else None
     base = dict(symbol=plan.symbol, quantity=held, entry_quantity=entry_qty, avg_price=avg_price, ltp=ltp, open_r=open_r,
-                plan_id=plan.id, entry=entry, initial_stop=stop0, t1=t1, target=final)
+                plan_id=plan.id, entry=entry, initial_stop=stop0, t1=t1, target=final, rule="old")
     stop, t1_hit, moved_on, why = stop0, False, None, None
     hit_px = None
     for k in range(k0 + 1, len(candles)):

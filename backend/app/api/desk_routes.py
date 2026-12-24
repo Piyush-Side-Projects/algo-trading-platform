@@ -1,16 +1,22 @@
 """The desk: risk gate status and settings, Kite account (read-only), new-trade check-ins, management calls and
 the journal. Nothing here places, modifies or cancels an order."""
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.api import deps
+from app.api.cloud_routes import quotes
 from app.api.routes import _specs
+from app.backtest.store import BundleStore, get_bundle_store
 from app.broker import BrokerAccount, BrokerNotConnected
 from app.broker.base import AccountFunds, AccountStatus, BrokerOrder, BrokerPosition, Fill, Holding, account_value
+from app.calls.breakout import BuyOrder, describe, plan_orders
 from app.calls.desk import CheckIn, CheckInAnswer, SyncResult, TradeDesk
 from app.calls.manage import PositionCall
+from app.calls.sizing import read_balance
+from app.cloud.store import Store, get_store
+from app.market_calendar import is_open
 from app.report import build_report
 from app.report.report import Report
 from app.core.models import ParamSpec
@@ -116,6 +122,65 @@ def answer_check_in(check_in_id: str, a: CheckInAnswer, d: TradeDesk = Depends(d
     return d.answer(check_in_id, a)
 
 
+# ---------- tonight's buys and the live rules ----------
+
+class Buys(BaseModel):
+    as_of: str | None = None  # the evening of the scan
+    market: dict | None = None  # the Nifty 50 against its 50-day average: {"date", "nifty", "average", "rising"}
+    note: str = ""  # why there can be no buys tonight
+    orders: list[BuyOrder] = []
+
+
+@router.get("/calls/buys", response_model=Buys)
+def buys(g: RiskGate = Depends(deps.fresh_gate), a: BrokerAccount = Depends(deps.account), store: Store = Depends(get_store)):
+    """The buys of the last evening scan for the next open, strongest first, sized from the real Kite account."""
+    head, rows = store.latest_scan()
+    if not head or "market" not in head:  # nothing stored, or a scan from before the live rules
+        return Buys(as_of=head.get("as_of") if head else None, note="The new rules start with the next evening scan.")
+    called, live = [r["symbol"] for r in rows if r.get("buy")], {}
+    now = datetime.now(timezone.utc)
+    if called and is_open(now):
+        try:
+            live = {q["symbol"]: q["ltp"] for q in quotes(",".join(called), store)["quotes"]}
+        except HTTPException:  # no live prices: the evening's are shown
+            live = {}
+    orders = plan_orders(rows, g, read_balance(a) if called else None, now, live)
+    return Buys(as_of=head["as_of"], market=head["market"], note=(head.get("sources") or {}).get("live_rules", ""), orders=orders)
+
+
+class Evidence(BaseModel):
+    """What the Test tab measured for the live rules: Nifty 500, 2 years, ₹1 lakh (backtest/lab.py)."""
+    trades: int
+    return_pct: float
+    first_year_pct: float
+    second_year_pct: float
+    fall_pct: float | None = None
+    random_low: float | None = None  # the same calls bought in random order: 1 in 10 did worse, the middle, 1 in 10 did better
+    random_middle: float | None = None
+    random_high: float | None = None
+    tried: int  # how many setups were compared: the best of many always looks better than it is
+
+
+class Strategy(BaseModel):
+    rule: str
+    base: dict
+    on_top: list[dict]
+    evidence: Evidence | None = None
+
+
+@router.get("/strategy", response_model=Strategy)
+def strategy(g: RiskGate = Depends(deps.fresh_gate), bundles: BundleStore = Depends(get_bundle_store)):
+    """The live rules in words, with the numbers the code uses, and what the test measured for them."""
+    out = Strategy(**describe(g.params))
+    lab = ((bundles.load("lab") or {}).get("results") or {}).get("nifty500:24") or {}
+    row = next((x for x in lab.get("stay_exits", []) if x["key"] == out.rule), None)
+    if row:
+        luck = next((x["order"] for x in lab.get("luck", []) if x["key"] == out.rule), {})
+        out.evidence = Evidence(trades=row["trades"], return_pct=row["return_pct"], first_year_pct=row["first_half_pct"], second_year_pct=row["second_half_pct"],
+                                fall_pct=(row.get("fall") or {}).get("pct"), random_low=luck.get("low"), random_middle=luck.get("middle"), random_high=luck.get("high"), tried=lab["tried"])
+    return out
+
+
 # ---------- management calls ----------
 
 @router.get("/calls/positions", response_model=list[PositionCall])
@@ -177,7 +242,6 @@ def journal(g: RiskGate = Depends(deps.fresh_gate)):
 def report(d: TradeDesk = Depends(deps.desk), a: BrokerAccount = Depends(deps.account)):
     """Portfolio value, P&L, CAGR, alpha and drawdown against the Nifty 50, sector allocation and the call scorecard.
     How each number is worked out: app/report/report.py."""
-    from app.cloud.store import get_store
     d.refresh()
     g, store, data = d.gate, get_store(), deps.data_provider()
     kite = None

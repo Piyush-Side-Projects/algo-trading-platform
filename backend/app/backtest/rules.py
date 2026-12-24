@@ -1,5 +1,5 @@
-"""The rule sets the Test tab compares. "now" is what live calls use; the others change one thing each, so a better or
-worse result can be put down to that change. None of them touches live calls.
+"""The rule sets the Test tab compares. "now" is what live calls used before the breakout rules; "trend" and "breakout" change one
+thing each. Live calls follow one of the combinations below: settings.live_rule, run by app/calls/breakout.py.
 
 `breakout` is a different way in: it doesn't wait for a dip. A Daily close above the highest high of the last 20
 sessions, near the day's high, on above-average volume, above the 50-day average and with the Weekly trend not down, is
@@ -57,7 +57,7 @@ class RuleSet:
 
 
 RULES = [
-    RuleSet("now", "Today's rules", "The rules your live calls use."),
+    RuleSet("now", "Old 7-step rules", "The rules your live calls used before the breakout rules."),
     RuleSet("trend", "Weekly trend only", "The trend check asks only for a rising Weekly trend.", tweaks=RuleTweaks(trend_only=True)),
     RuleSet("breakout", "Buy breakouts", "No dip needed: buys a strong close above the last 20 days' high, with the stop under the last 10 days' low."),
 ]
@@ -67,8 +67,8 @@ CALLED = RULES  # the sets the job works out for every stock
 # The combinations the job tries (lab.py): what to buy x how to sell x when the market allows buying.
 FALLEN = "A stock 20% or more below its highest price in a year"
 BUYS = {
-    "now": ("Today's rules", "Today's calls."),
-    "trend": ("Weekly trend only", "Today's calls, with only a rising Weekly trend asked for."),
+    "now": ("Old 7-step rules", "The old 7-step calls."),
+    "trend": ("Weekly trend only", "The old 7-step calls, with only a rising Weekly trend asked for."),
     "lead": ("Strong stock breakout", "One of the strongest 20% of stocks closes above its last 20 days' high on high volume."),
     "top": ("Best breakout", "One of the strongest 10% of stocks, near its highest price in a year, closes above its last 50 days' high for the first time in 20 days, on high volume."),
     "wide": ("Any new high", "Any stock that closes above its last 20 days' high, strong or not."),
@@ -99,7 +99,7 @@ RANKED = {
 }
 AGAINST = ("weak", "weak50", "alone50")  # the ways to sell that need strong.py's `against`
 EXITS = {
-    "today": ("today's selling", "Half is sold at target 1, the rest by the trailed stop or when the trend turns."),
+    "today": ("the old selling", "Half is sold at target 1, the rest by the trailed stop or when the trend turns."),
     "three": ("3x target", "Sold only at the stop-loss or at 3x the risk."),
     "avg20": ("20-day average", "Sold at the stop-loss, or after a close under the 20-day average."),
     "avg50": ("50-day average", "Sold at the stop-loss, or after a close under the 50-day average."),

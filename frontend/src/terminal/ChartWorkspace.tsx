@@ -9,11 +9,11 @@ import { TIMEFRAMES, useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
 import { PhaseMark } from "./bits";
 import { chartCall } from "./chartCall";
-import { ACTION_TAG, readPlan } from "./TradePanel";
+import { TAG_TONE, readCall } from "./call";
 
 type Overlay = "call" | "swings" | "structure" | "retests" | "ob" | "fvg" | "breaker" | "pd" | "ote" | "idm" | "liquidity" | "volume" | "vp";
 const OVERLAYS: { key: Overlay; label: string; title: string }[] = [
-  { key: "call", label: "Call", title: "The Daily call: buy zone, stop, T1 and final target, or the level to wait for. Dashed = not an order yet" },
+  { key: "call", label: "Call", title: "The call: price, stop-loss and the 50-day average it is sold under, or the 20-day high to beat. Dashed = not a buy yet" },
   { key: "swings", label: "Swings", title: "Swing points HH / HL / LH / LL" },
   { key: "structure", label: "BOS/CHoCH", title: "Breaks of structure and changes of character" },
   { key: "retests", label: "Retests", title: "Retest / confirmed / reclaimed markers after each BOS and CHoCH" },
@@ -53,7 +53,7 @@ function layersFor(on: Set<Overlay>): Layers {
 const trendTone = (t: Trend | null | undefined) => (t === "bullish" ? "text-bull" : t === "bearish" ? "text-bear" : "text-fg-2");
 
 export default function ChartWorkspace() {
-  const { analysis, analysisError, analysisLoading, symbol, interval, setInterval, offline, scanning, live, selectedRow: row, calls } = useDesk();
+  const { analysis, analysisError, analysisLoading, symbol, interval, setInterval, offline, scanning, live, selectedRow: row, calls, buys } = useDesk();
   const q = live[symbol];
   const [theme] = useTheme();
   const [on, setOn] = useState<Set<Overlay>>(() => new Set(DEFAULT_ON));
@@ -73,12 +73,12 @@ export default function ChartWorkspace() {
   // The call is read on the Daily and drawn on whichever timeframe is open. Memoised on its parts, not the row: the
   // row is rebuilt with every live price.
   const pos = calls.find((x) => x.symbol === symbol);
-  const setup = row?.setup, phaseDetail = row?.phaseDetail, zoneDetail = row?.zoneDetail;
+  const buy = row?.buy, list = row?.list, beat = row?.beat, phaseDetail = row?.phaseDetail;
   const call = useMemo(() => (analysis?.symbol === symbol ? chartCall(row, pos) : null),
-    [analysis?.symbol, symbol, pos, setup, phaseDetail, zoneDetail]); // eslint-disable-line react-hooks/exhaustive-deps
+    [analysis?.symbol, symbol, pos, buy, list, beat]); // eslint-disable-line react-hooks/exhaustive-deps
   // No order and nothing held: say why, so an empty-looking chart still answers "what is the call?".
-  const plan = data && row && !pos && on.has("call") && (setup || phaseDetail || zoneDetail) ? readPlan(row.setup, row.ltp, row.phaseDetail, row.zoneDetail) : null;
-  const note = plan && (plan.action === "wait" || plan.action === "none") ? plan : null;
+  const said = data && row && !pos && on.has("call") ? readCall(row, buys) : null;
+  const note = said && said.action !== "buy" ? said : null;
   // Phase of the timeframe on screen; 4H shows the Daily phase.
   const phase = interval === "4h" ? phaseDetail?.current ?? data?.phase?.higher : data?.phase?.current;
   const stale = !!analysis && (analysisLoading || analysis.symbol !== symbol || analysis.interval !== interval);
@@ -151,7 +151,7 @@ export default function ChartWorkspace() {
         )}
         {note && !stale && (
           <p className="pointer-events-none absolute top-2 left-2 z-10 flex max-w-[calc(100%-96px)] items-center gap-2 rounded-sm border border-hairline bg-panel px-2 py-1 text-[12px] leading-snug text-fg" role="status">
-            <span className={cn("inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[11px] font-medium", ACTION_TAG[note.action].tone)}>{ACTION_TAG[note.action].label}</span>
+            <span className={cn("inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[11px] font-medium", TAG_TONE[note.action])}>{note.tag}</span>
             {note.say}
           </p>
         )}

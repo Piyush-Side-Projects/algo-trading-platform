@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     # Largest single position as % of equity, enforced by the risk gate. 50 by default; set
     # ALGO_MAX_POSITION_PCT=25 for NSE delivery to limit overnight gap risk. Also editable at runtime (PUT /api/risk).
     max_position_pct: float = 50.0
+    # The setup live calls follow: a rule set of the Test tab, buy.sell.market (app/backtest/rules.py). Only the way to sell can
+    # be swapped: weak50, alone50 (hold while the Nifty 50 is weak) or avg50. A trade keeps the way to sell it was bought with.
+    live_rule: str = "lead.weak50.nifty50"
     currency: str = "INR"
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     watchlist: list[str] = ["RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK", "SBIN"]

@@ -1,9 +1,10 @@
 // Left rail: open positions with their current call, then the scanner lists that drive entry calls.
-// Opportunity = in the buy zone, Radar = in range and waiting, Basing = near a low with no setup yet, Universe = everything watched (sorted by 7-stage readiness).
+// Opportunity = broke out, a buy for the next open, Radar = one step away, Basing = near a low (a watch list), Universe = everything watched (sorted by checks passed).
 import { useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import DataTable, { columnHelper, type ColMeta } from "@/components/DataTable";
 import { cn } from "@/lib/utils";
+import type { SortingState } from "@tanstack/react-table";
 import { useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
 import { ActionTag, PhaseDot, Readiness } from "./bits";
@@ -22,12 +23,11 @@ const columns = [
   col.accessor("symbol", {
     header: "Symbol", meta: { truncate: true },
     // The square is the Daily market phase (blue accumulation, green markup, amber distribution, red markdown);
-    // before a phase is known it falls back to the bias colour.
+    // grey before a phase is known.
     cell: (c) => { const r = c.row.original; return (
       <span className="flex min-w-0 items-center gap-1.5">
         {r.phase ? <PhaseDot phase={r.phase} early={r.phaseEarly} />
-          : <span className={cn("inline-block size-1.5 shrink-0 rounded-[1px]", r.bias === "bullish" ? "bg-bull" : r.bias === "bearish" ? "bg-bear" : "bg-fg-3")}
-            aria-label={`bias ${r.bias}`} />}
+          : <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-[1px] bg-fg-3" />}
         <span className="truncate font-medium text-fg">{c.getValue()}</span>
       </span>
     ); },
@@ -38,15 +38,23 @@ const columns = [
   }),
   col.accessor("ltp", {
     header: "LTP", meta: num(66),
-    cell: (c) => c.getValue().toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    cell: (c) => { const v = c.getValue(), d = v < 10_000 ? 2 : 0; return v.toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }); }, // paise don't fit
   }),
   col.accessor("changePct", {
     header: "Chg", meta: num(48),
     cell: (c) => { const v = c.getValue(); return <span className={v >= 0 ? "text-bull" : "text-bear"}>{v >= 0 ? "+" : ""}{v.toFixed(1)}%</span>; },
   }),
 ];
-// Basing stocks have no setup, so no readiness: the list stays in symbol order.
+// Basing is only a watch list, so no checks: it stays in symbol order.
 const basingColumns = columns.filter((c) => !("accessorKey" in c && c.accessorKey === "score"));
+// A buy passed every check, so its place in the buying order (strongest first) stands there instead.
+const buyColumns = [columns[0], col.accessor((r) => r.buy?.rank ?? 0, { id: "rank", header: "Buy", meta: num(36) }), ...basingColumns.slice(1)];
+const TABLE: Record<List, { columns: typeof columns; sort: SortingState }> = {
+  opportunity: { columns: buyColumns as typeof columns, sort: [{ id: "rank", desc: false }] },
+  radar: { columns, sort: [{ id: "score", desc: true }] },
+  basing: { columns: basingColumns, sort: [{ id: "symbol", desc: false }] },
+  universe: { columns, sort: [{ id: "score", desc: true }] },
+};
 
 // Section open/closed, kept in this browser.
 function useOpen(key: string): [boolean, () => void] {
@@ -67,7 +75,7 @@ function SectionHead({ label, open, onToggle, children }: { label: string; open:
 }
 
 export default function ScannerRail({ onPick }: { onPick?: () => void }) {
-  const { scanner, scanning, scanError, retryScan, symbol, setSymbol, offline } = useDesk();
+  const { scanner, buys, scanning, scanError, retryScan, symbol, setSymbol, offline } = useDesk();
   const [posOpen, togglePos] = useOpen("railPositions");
   const [scanOpen, toggleScan] = useOpen("railScanner");
   const [list, setList] = useState<List>("opportunity");
@@ -106,10 +114,10 @@ export default function ScannerRail({ onPick }: { onPick?: () => void }) {
             <button type="button" onClick={retryScan}
               className="mt-1 h-7 rounded-sm border border-hairline px-3 text-[12px] text-fg transition-colors hover:bg-elevated">Try again</button>
           </div>
-        ) : <DataTable key={list === "basing" ? "basing" : "ready"} className="table-fixed" dense scroll={false} data={rows} columns={list === "basing" ? basingColumns : columns} rowKey={(r) => r.symbol} selectedKey={symbol}
-          initialSort={list === "basing" ? [{ id: "symbol", desc: false }] : [{ id: "score", desc: true }]}
+        ) : <DataTable key={list} className="table-fixed" dense scroll={false} data={rows} columns={TABLE[list].columns} rowKey={(r) => r.symbol} selectedKey={symbol}
+          initialSort={TABLE[list].sort}
           onRowClick={(r) => { setSymbol(r.symbol); onPick?.(); }}
-          empty={offline ? "No symbols" : scanning ? "Scanning…" : list === "opportunity" ? "Nothing has reached the entry zone." : list === "radar" ? "No buy setup is forming." : list === "basing" ? "No stock is basing near a low." : "No symbols watched."} />}
+          empty={offline ? "No symbols" : scanning ? "Scanning…" : list === "opportunity" ? (buys?.market?.rising === false ? "No buys while the Nifty 50 is under its 50-day average." : buys && !buys.market ? "The new rules start with the next evening scan." : "No stock broke out.") : list === "radar" ? "No stock is close to a breakout." : list === "basing" ? "No stock is basing near a low." : "No symbols watched."} />}
       </div>
       </>}
     </aside>
