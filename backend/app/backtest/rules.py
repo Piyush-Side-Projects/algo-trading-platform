@@ -77,7 +77,7 @@ BUYS = {
     "surge": ("Jump on volume", "Any stock that rises 4% or more on twice its usual volume and closes near the day's high."),
     "back20": ("Back above its 20-day average", "A stock closes back above its 20-day average after 5 days or more under it."),
     "prints3": ("3 signs of large buyers", "A quiet stock with 3 signs of large buyers closes above its last 5 days' high."),
-    "prints4": ("4 signs of large buyers", "A quiet stock with 4 signs of large buyers closes above its last 5 days' high."),
+    "held": ("Heavy delivery while the Nifty falls", "A stock near its 20-day low had 3x its usual delivery on a quiet day, and did not fall over 20 days while the Nifty 50 did."),
     "mom": ("Momentum, monthly", "On the first session of each month, the 10 stocks with the best 6 and 12 month rise for how much they swing, a tenth of the money each."),
     "momw": ("Momentum, weekly", "The same ranking on the first session of each week."),
     "bounce": ("Fallen stock, 5% bounce", f"{FALLEN} turns up 5% from its lowest price."),

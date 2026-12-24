@@ -237,7 +237,7 @@ def _headline(bundles: BundleStore) -> dict:
             continue
         row = "key calls no_money trades first_half_pct second_half_pct max_drawdown_pct"
         out[f"{universe} {months}m"] = {
-            "passed": f"{x['passed']}/{x['tried']}", "checks " + row: text(x["checks"], row)}
+            "passed": f"{x['passed']}/{x['tried']}", "checks " + row: text(x["checks"], row), "best " + row: text(x["combos"], row)}
         if universe == "nifty500":
             out[f"{universe} {months}m"] |= {
                 "ideas " + row + " win needs fullrisk": text(x["ideas"], row + " win_rate_pct needed_win_pct full_risk_pct"),

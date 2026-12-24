@@ -535,6 +535,16 @@ def test_signs_of_large_buyers():
     assert footprints.read(s, fell, more)[-1] == 0  # no longer quiet
 
 
+def test_heavy_delivery_while_the_nifty_falls_is_bought_once():
+    s, days = quiet_stock()
+    s["h"], s["l"] = [x + 2 for x in s["c"]], [x - 2 for x in s["c"]]
+    s["v"][150] = 4e6
+    strong.enrich({"I": s}, {d: 100.0 - i * 0.1 for i, d in enumerate(days)}, daily={"X": {d: [40.0, 20_000.0] for d in days}})
+    assert list(s["strong"]["held"]) == [days[150]]
+    strong.enrich({"I": s}, {d: 100.0 + i * 0.1 for i, d in enumerate(days)}, daily={"X": {d: [40.0, 20_000.0] for d in days}})
+    assert not s["strong"]["held"]  # the Nifty rose
+
+
 def test_delivery_file_is_read():
     text = ("SYMBOL, SERIES, DATE1, PREV_CLOSE, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER\n"
             "AAA, EQ, 23-Dec-2026, 10, 50.00, 200, 500, 45.10\nAAA, BE, 23-Dec-2026, 10, 50, 200, 500, 100\nBBB, EQ, 23-Dec-2026, 10, 50, 200, -, -\n")

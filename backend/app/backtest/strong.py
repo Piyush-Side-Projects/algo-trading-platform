@@ -12,8 +12,8 @@ ENTRIES: those of setups.py, and these, all with the stop 2 average day-ranges (
 - high10, base, surge, back20: EARLY ways into a rise, for any stock: a close above its last 10 days' high; the same out of a
   quiet range (moves of the last 2 weeks under 3/4 of the usual); a rise of 4% or more on 2x volume that closes near the
   day's high; a close back above the 20-day average, and above the day before's high, after 5 days under it.
-- prints3, prints4 (EARLY too): 3 or 4 signs of large buyers (footprints.py) on one of the last 5 evenings, then a close above
-  the last 5 days' high.
+- prints3, held (EARLY too), from the signs of large buyers (footprints.py): 3 of them on one of the last 5 evenings, then a
+  close above the last 5 days' high; heavy delivery on a quiet day in a stock that holds up while the Nifty falls.
 - wide: any stock that closes above its last 20 days' high. The widest net, to see what the filters above are worth.
 
 MOMENTUM (`ranking`) is worked out for the tested index, not here: on the first session of each month or week, the MOM_BUY
@@ -55,7 +55,8 @@ SIGNS = [
 ]
 BIT = {k: 1 << i for i, (k, _) in enumerate(SIGNS)}
 KNOWN = 1 << len(SIGNS)  # enough candles to read the signs, and enough trading to buy
-EARLY = ("high10", "base", "surge", "back20", "prints3", "prints4")
+EARLY = ("high10", "base", "surge", "back20", "prints3", "held")
+HELD = footprints.BIT["bigday"] | footprints.BIT["holds"]
 ENTRIES = ("lead", "top", "wide", *EARLY, *setups.ENTRIES)
 # facts about a session, kept in the market's number only
 WEEK, MONTH, OVER200, OVER50 = (KNOWN << n for n in range(1, 5))
@@ -290,8 +291,10 @@ def _read(k: str, s: dict, a20: list, r3: dict, m1: dict, month: dict[str, float
         if c[i] > max(a20[i], h[i - 1]) and all(c[j] < a20[j] for j in range(i - 5, i)):
             found.append("back20")
         if c[i] > max(h[i - 5:i]):
-            most = max(footprints.count(x) for x in s["prints"][i - 4:i + 1])
-            found += [name for name, n in (("prints3", 3), ("prints4", 4)) if most >= n]
+            if max(footprints.count(x) for x in s["prints"][i - 4:i + 1]) >= 3:
+                found.append("prints3")
+        if s["prints"][i] & HELD == HELD and not any(x & HELD == HELD for x in s["prints"][i - 5:i]):
+            found.append("held")
         if found:
             # the last value ranks the day's buys when there isn't money for all of them
             sig = ["buy", c[i], round(c[i] - risk, 2), round(c[i] + T1_R * risk, 2), round(c[i] + FINAL_R * risk, 2), d, round(rs, 3)]
