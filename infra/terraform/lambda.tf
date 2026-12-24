@@ -112,7 +112,7 @@ resource "aws_lambda_function" "api" {
   runtime           = "python3.13"
   architectures     = ["x86_64"]
   handler           = "app.lambda_handler.api"
-  memory_size       = 512
+  memory_size       = 1024 # the Test tab holds 3 years of 500 stocks in memory
   timeout           = 30
   s3_bucket         = aws_s3_object.package.bucket
   s3_key            = aws_s3_object.package.key

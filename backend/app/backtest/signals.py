@@ -32,7 +32,9 @@ from app.scan.scanner import classify
 from app.scan.universe import CRORE, FilterRules, avg_turnover
 
 WINDOW = 250  # Daily bars the evening scan reads (app/jobs/evening.py, analyse)
-KEEP_DAYS = 760  # calendar days of bars and calls kept (~2 years, as much as the evening job loads)
+KEEP_DAYS = 760  # calendar days of calls kept (~2 years)
+HISTORY_YEARS = 3  # years of bars kept: the first one is only read, so a 2 year test starts with a full year behind it
+WEEKS = 104  # weeks the Weekly trend is read from: as much as the live scan has stored
 
 
 def ist_day(c: Candle) -> date:
@@ -57,7 +59,7 @@ def version() -> str:
 
 
 def _weeks_to(daily: list[Candle], t: int) -> list[Candle]:
-    return weekly(daily[:t + 1])
+    return weekly(daily[:t + 1])[-WEEKS:]
 
 
 def _bias_code(s) -> str | None:
@@ -141,7 +143,7 @@ def _breakout(base: DecisionBase) -> tuple[list | None, list | None]:
 
 
 def blank(symbol: str) -> dict:
-    """first = the first stored candle; days / o / h / l / c / v = the bars from the last KEEP_DAYS, for the replay; done = the
+    """first = the first stored candle; days / o / h / l / c / v = the bars of the last HISTORY_YEARS, for the replay; done = the
     days worked out; thin = the days it was under the price or turnover filter. signals / setups are kept per rule set,
     see `view`; a rule set with `before` has still to be worked out for the done days before that one."""
     return {"symbol": symbol, "version": version(), "first": None, "days": [], "o": [], "h": [], "l": [], "c": [], "v": [], "done": [], "thin": [], "events": {},
@@ -181,7 +183,7 @@ def refresh_bars(entry: dict, daily: list[Candle]) -> dict:
     """The stock's entry with today's bars. Worked-out days are kept only if the history they were read from is the
     same: a split refetch or a longer history changes past prices, so everything is worked out again."""
     first = ist_day(daily[0]).isoformat()
-    cut = (ist_day(daily[-1]) - timedelta(days=KEEP_DAYS)).isoformat()
+    cut = (ist_day(daily[-1]) - timedelta(days=HISTORY_YEARS * 366)).isoformat()
     bars = [(d, c) for c in daily if (d := ist_day(c).isoformat()) >= cut]
     now = {d: c.close for d, c in bars}
     old = [(d, x) for d, x in zip(entry["days"], entry["c"]) if d >= cut]
@@ -222,7 +224,7 @@ def fill(entry: dict, daily: list[Candle], since: date, stop=lambda: False) -> b
             while k > 0 and ist_day(daily[k - 1]) >= monday:
                 k -= 1
             base = (monday, weekly(daily[:k]), k)
-        calls, ev, liquid = read_day(entry["symbol"], daily, t, req, base[1] + weekly(daily[base[2]:t + 1]), rules)
+        calls, ev, liquid = read_day(entry["symbol"], daily, t, req, (base[1] + weekly(daily[base[2]:t + 1]))[-WEEKS:], rules)
         if new:
             if ev:
                 entry["events"][key] = ev

@@ -50,7 +50,7 @@ class TradeRow(BaseModel):
     net: float
     result_r: float
     days_held: int
-    reason: str  # stop | breakeven | trail | target | choch | average | open
+    reason: str  # stop | breakeven | trail | target | choch | average | rank | open
     exits: list[dict]
 
 
@@ -91,6 +91,7 @@ class RuleRow(BaseModel):
     avg_win: float | None = None  # rupees, closed trades
     avg_loss: float | None = None
     open_profit: float = 0  # part of net_profit that is in trades still open
+    full_risk_pct: float | None = None  # the return without the rule that halves the risk after losses in a row (lab.py)
     needed_win_pct: float | None = None  # the win rate at which these wins and losses cancel out
     first_half_trades: int = 0
 
@@ -249,7 +250,7 @@ def run_test(bundle: dict, months: int, universe: str, amount: float, params: Ri
     rule, views = BY_KEY[rules], views_of(stocks, BY_KEY[rules], days[0], market)
     if None in views:
         raise ValueError(f"{rule.label} is still being worked out for each stock.")
-    r = simulate(views, days, amount, p, rule.min_rr, rule.exit, SLIPPAGE_PCT)
+    r = simulate(views, days, amount, p, rule.min_rr, rule.exit, SLIPPAGE_PCT, rule.slots)
     out = TestResult(as_of=bundle.get("as_of"), start=days[0], end=days[-1], days=(end - date.fromisoformat(days[0])).days, universe=universe,
                      stocks=len(stocks), amount=amount, risk_pct=risk_pct_of(p), warnings=warnings, charges=Charges(**{k: round(v, 2) for k, v in r.charges.model_dump().items()}),
                      charges_total=round(r.charges.total, 2), calls=r.calls, unfilled=r.unfilled, no_money=r.no_money, blocked=r.blocked,
@@ -309,7 +310,7 @@ def rule_row(rule: RuleSet, stocks: list[dict], days: list[str], amount: float, 
     if None in views:  # not worked out yet
         return None
     signals = {v["symbol"]: v["signals"] for v in views}
-    r = simulate(views, days, amount, p, rule.min_rr, rule.exit, SLIPPAGE_PCT)
+    r = simulate(views, days, amount, p, rule.min_rr, rule.exit, SLIPPAGE_PCT, rule.slots)
     values = [v for _, v in r.curve]
     t = TestResult(rows=[_row(x, r.marks.get(x.symbol) if x.closed is None else None, days[-1]) for x in r.trades])
     _trade_stats(t)

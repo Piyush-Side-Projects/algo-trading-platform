@@ -11,11 +11,16 @@ ENTRIES: those of setups.py, and these, all with the stop 2 average day-ranges (
 - turn: a stock in the better half of the last month closes back above its 20-day average and its last 5 days' high, on
   more volume than usual. No longer trend needed: this is how a rise starts after a market fall.
 - any: any of the three.
+- mom: on the first session of each month, the MOM_BUY stocks with the best rise over 6 and 12 months for how much they
+  swing (the average of both z-scores, as in NSE's momentum indices). They are held until a later ranking puts them below
+  MOM_KEEP; `rank` keeps each stock's place on those evenings. The stop, 20% below, is only for accidents.
 - wide: any stock that closes above its last 20 days' high. The widest net, to see what the filters above are worth.
 """
 from __future__ import annotations
 
+import math
 from bisect import bisect_left
+from statistics import fmean, pstdev
 
 from app.backtest import setups
 
@@ -35,11 +40,13 @@ SIGNS = [
 ]
 BIT = {k: 1 << i for i, (k, _) in enumerate(SIGNS)}
 KNOWN = 1 << len(SIGNS)  # enough candles to read the signs, and enough trading to buy
-ENTRIES = ("lead", "dip", "turn", "any", "wide", *setups.ENTRIES)
+ENTRIES = ("lead", "dip", "turn", "any", "wide", "mom", *setups.ENTRIES)
 
 MIN_BARS = 64
 STOP_ATR, MAX_RISK = 2.0, 0.12
 T1_R, FINAL_R = 2, 10
+MOM_BUY, MOM_KEEP, MOM_STOP = 10, 20, 0.80
+HALF_YEAR, YEAR = 126, 252
 UP, DOWN = 1.20, 0.90  # `ahead`: which comes first
 
 
@@ -105,7 +112,37 @@ def enrich(stocks: dict[str, dict], nifty: dict[str, float]) -> dict[str, int]:
             market[d] |= BIT["nifty50"]
     for k, s in stocks.items():
         s["signs"], s["strong"] = _read(k, s, avg20[k], r3, r1, m1, month, market)
+    _momentum(stocks, nd)
     return market
+
+
+def _momentum(stocks: dict[str, dict], sessions: list[str]) -> None:
+    days = {d for i, d in enumerate(sessions) if i and d[:7] != sessions[i - 1][:7]}
+    scores: dict[str, dict[str, tuple[float, float]]] = {}
+    for k, s in stocks.items():
+        s["rank"], c, thin = {}, s["c"], set(s["thin"])
+        for i, d in enumerate(s["days"]):
+            if d not in days:
+                continue
+            s["rank"][d] = 0  # not in the ranking, so not held
+            if i < YEAR or d in thin:
+                continue
+            swing = pstdev([math.log(c[j] / c[j - 1]) for j in range(i - YEAR + 1, i + 1)])
+            if swing > 0:
+                scores.setdefault(d, {})[k] = ((c[i] / c[i - HALF_YEAR] - 1) / swing, (c[i] / c[i - YEAR] - 1) / swing)
+    for d, row in scores.items():
+        total = dict.fromkeys(row, 0.0)
+        for x in (0, 1):
+            values = [v[x] for v in row.values()]
+            mean, spread = fmean(values), pstdev(values) or 1.0
+            for k, v in row.items():
+                total[k] += (v[x] - mean) / spread
+        for n, k in enumerate(sorted(total, key=lambda k: (-total[k], k)), 1):
+            s = stocks[k]
+            s["rank"][d] = n
+            if n <= MOM_BUY:
+                c = s["c"][s["days"].index(d)]
+                s["strong"]["mom"][d] = ["buy", c, round(c * MOM_STOP, 2), None, round(c * (1 + FINAL_R * (1 - MOM_STOP)), 2), d, round(total[k], 3)]
 
 
 def _read(k: str, s: dict, a20: list, r3: dict, r1: dict, m1: dict, month: dict[str, float], market: dict[str, int]) -> tuple[list[int], dict]:

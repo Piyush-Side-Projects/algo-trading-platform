@@ -287,7 +287,7 @@ function Bars({ rows }: { rows: { label: string; count: number }[] }) {
 
 // One row per rule set or combination, with the maths that decides whether it can make money: the win rate it had against
 // the win rate its average win and loss need. Picking one shows its full result; live calls don't change.
-function RuleTable({ rows, header, total, halves, picked, onRules, empty }: { rows: TestRuleRow[]; header: string; total: number; halves: Halves; picked: string; onRules: (rules: string) => void; empty?: string }) {
+function RuleTable({ rows, header, total, halves, picked, onRules, fullRisk, empty }: { rows: TestRuleRow[]; header: string; total: number; halves: Halves; picked: string; onRules: (rules: string) => void; fullRisk?: boolean; empty?: string }) {
   const half = (key: "first_half_pct" | "second_half_pct", name: string) =>
     rc.accessor(key, { header: name, meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{pc(c.getValue())}</span> });
   const cols = [
@@ -311,8 +311,9 @@ function RuleTable({ rows, header, total, halves, picked, onRules, empty }: { ro
     rc.accessor("open_profit", { header: "Still open", meta: { numeric: true }, cell: (c) => inr(c.getValue(), true) }),
     half("first_half_pct", halves[0]), half("second_half_pct", halves[1]),
     rc.accessor("max_drawdown_pct", { header: "Drawdown", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : pc(c.getValue()!)) }),
+    ...(fullRisk ? [rc.accessor("full_risk_pct", { header: "Full risk", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : <span className={toneOf(c.getValue())}>{pc(c.getValue()!)}</span>) })] : []),
   ];
-  return <DataTable className="min-w-[1210px]" data={rows} columns={cols} rowKey={(x) => x.key} selectedKey={picked} onRowClick={(x) => onRules(x.key)} empty={empty} />;
+  return <DataTable className="min-w-[1420px]" data={rows} columns={cols} rowKey={(x) => x.key} selectedKey={picked} onRowClick={(x) => onRules(x.key)} empty={empty} />;
 }
 
 function Compare({ r, onRules }: { r: TestResult; onRules: (rules: string) => void }) {
@@ -352,10 +353,11 @@ function Combos({ x, r, onRules }: { x: TestLab; r: TestResult; onRules: (rules:
       </ul>
       <div className="flex px-4 py-3"><Choice label="Show" value={view} options={[["ideas", "Each idea at its best"], ["best", `Best ${x.combos.length}`]]} onChange={setView} /></div>
       <div className="border-t border-hairline">
-        <RuleTable key={view} rows={view === "ideas" ? x.ideas : x.combos} header="Setup" total={total} halves={halves} picked={r.rules} onRules={onRules} />
+        <RuleTable key={view} rows={view === "ideas" ? x.ideas : x.combos} header="Setup" total={total} halves={halves} picked={r.rules} onRules={onRules} fullRisk={view === "ideas"} />
       </div>
       <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
         Every row starts with {inr(x.amount)} and is ranked by its weaker {r.days > 500 ? "year" : "half"}. With {x.tried} tries some look good by luck: trust the best ones only if the one picked on the {halves[0]} also made money in the 2nd.
+        {view === "ideas" && <> Full risk: the return if the risk is not halved after 2 losses in a row, as your risk rules do now.</>}
         Stocks that left the index or were delisted are missing, which flatters the fallen stock setups most.
       </p>
     </>
@@ -497,7 +499,7 @@ function Months({ r }: { r: TestResult }) {
 }
 
 const REASON: Record<ExitReason, string> = {
-  stop: "Stop-loss", breakeven: "Stop at buy price", trail: "Trailed stop", target: "Final target", choch: "Trend turned", average: "Closed under its average", open: "Still open",
+  stop: "Stop-loss", breakeven: "Stop at buy price", trail: "Trailed stop", target: "Final target", choch: "Trend turned", average: "Closed under its average", rank: "Dropped in the ranking", open: "Still open",
 };
 const rc = columnHelper<TestRuleRow>();
 const sc = columnHelper<TestSign>();

@@ -379,7 +379,7 @@ export interface Report { metrics: ReportMetrics; curve: CurvePoint[]; sectors: 
 
 // ---- Strategy test (backend app/backtest/report.py) ----
 export interface TestCharges { brokerage: number; stt: number; exchange: number; sebi: number; gst: number; stamp: number; dp: number }
-export type ExitReason = "stop" | "breakeven" | "trail" | "target" | "choch" | "average" | "open";
+export type ExitReason = "stop" | "breakeven" | "trail" | "target" | "choch" | "average" | "rank" | "open";
 export interface TestTrade {
   symbol: string; opened: string; closed: string | null; entry: number; exit: number | null; shares: number; invested: number;
   gross: number; charges: number; net: number; result_r: number; days_held: number; reason: ExitReason;
@@ -387,7 +387,7 @@ export interface TestTrade {
 export interface TestRuleRow {
   key: string; label: string; about: string; trades: number; win_rate_pct: number | null; net_profit: number; return_pct: number;
   first_half_pct: number; second_half_pct: number; max_drawdown_pct: number | null; expectancy_r: number | null; rallies_bought: number;
-  late_pct: number | null; rallies_traded: number; avg_win: number | null; avg_loss: number | null; open_profit: number; needed_win_pct: number | null; first_half_trades: number;
+  late_pct: number | null; rallies_traded: number; avg_win: number | null; avg_loss: number | null; open_profit: number; needed_win_pct: number | null; full_risk_pct: number | null; first_half_trades: number;
 }
 export interface TestSign { label: string; rallies_pct: number; all_pct: number; up_pct: number | null; first_half_pct: number | null; second_half_pct: number | null }
 export interface TestTradeSign { label: string; winners_pct: number; losers_pct: number }
