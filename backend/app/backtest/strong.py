@@ -62,7 +62,7 @@ ENTRIES = ("lead", "top", "wide", *EARLY, *setups.ENTRIES)
 WEEK, MONTH, OVER200, OVER50 = (KNOWN << n for n in range(1, 5))
 CASH = {"cash200": OVER200, "cash50": OVER50}  # the way to sell -> what has to hold for the money to stay in stocks
 BULLISH = OVER200 | OVER50 | BIT["nifty50"]  # all of them: the market in which extra money may go in (lab.py)
-LAGS_NIFTY, LAGS_SECTOR, SECTOR_DOWN, NIFTY_DOWN = (1 << n for n in range(4))  # `against`; down = under its 50-day average
+LAGS_NIFTY, LAGS_SECTOR, NIFTY_DOWN = (1 << n for n in range(3))  # `against`; down = under its 50-day average
 AGAINST_DAYS = 20
 MIN_SECTOR = 3  # stocks a sector needs
 
@@ -162,27 +162,27 @@ def enrich(stocks: dict[str, dict], nifty: dict[str, float], sectors: dict[str, 
     return market
 
 
-def _against(s: dict, index: dict[str, tuple[float, bool]], sector: dict[str, tuple[float, bool]]) -> list[int]:
+def _against(s: dict, index: dict[str, tuple[float, bool]], sector: dict[str, float]) -> list[int]:
     out = [0] * min(AGAINST_DAYS, len(s["c"]))
     for i in range(AGAINST_DAYS, len(s["c"])):
         nifty = index.get(s["days"][i])
         if nifty is None:
             out.append(0)
             continue
-        own, group = s["c"][i] / s["c"][i - AGAINST_DAYS], sector.get(s["days"][i], nifty)
-        out.append((own < nifty[0]) * LAGS_NIFTY | (own < group[0]) * LAGS_SECTOR | group[1] * SECTOR_DOWN | nifty[1] * NIFTY_DOWN)
+        own, group = s["c"][i] / s["c"][i - AGAINST_DAYS], sector.get(s["days"][i], nifty[0])
+        out.append((own < nifty[0]) * LAGS_NIFTY | (own < group) * LAGS_SECTOR | nifty[1] * NIFTY_DOWN)
     return out
 
 
-def _sectors(stocks: dict[str, dict], sectors: dict[str, str]) -> tuple[dict[str, set[str]], dict[str, dict[str, tuple[float, bool]]]]:
-    """sector -> the days it was rising, and sector -> day -> (change over AGAINST_DAYS, under its 50-day average)."""
+def _sectors(stocks: dict[str, dict], sectors: dict[str, str]) -> tuple[dict[str, set[str]], dict[str, dict[str, float]]]:
+    """sector -> the days it was rising, and sector -> day -> change over AGAINST_DAYS."""
     moves: dict[str, dict[str, list[float]]] = {}
     for k, s in stocks.items():
         if sectors.get(k):
             for i in range(1, len(s["c"])):
                 moves.setdefault(sectors[k], {}).setdefault(s["days"][i], []).append(s["c"][i] / s["c"][i - 1] - 1)
     above: dict[str, set[str]] = {}
-    changes: dict[str, dict[str, tuple[float, bool]]] = {}
+    changes: dict[str, dict[str, float]] = {}
     m3: dict[str, dict[str, float]] = {}
     for name, by_day in moves.items():
         days = sorted(d for d, x in by_day.items() if len(x) >= MIN_SECTOR)
@@ -192,7 +192,7 @@ def _sectors(stocks: dict[str, dict], sectors: dict[str, str]) -> tuple[dict[str
             level.append(v)
         a50 = average(level, 50)
         above[name] = {d for i, d in enumerate(days) if a50[i] is not None and level[i] > a50[i]}
-        changes[name] = {d: (level[i] / level[i - AGAINST_DAYS], level[i] < a50[i]) for i, d in enumerate(days) if a50[i] is not None}
+        changes[name] = {days[i]: level[i] / level[i - AGAINST_DAYS] for i in range(AGAINST_DAYS, len(days))}
         for i in range(63, len(days)):
             m3.setdefault(days[i], {})[name] = level[i] / level[i - 63]
     out: dict[str, set[str]] = {name: set() for name in moves}

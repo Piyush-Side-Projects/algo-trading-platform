@@ -30,7 +30,7 @@ KINDS = [
     ("As strong as both", lambda x: not x & LAGS),
 ]
 # buy and market -> the ways to sell that are compared
-COMPARED = {("lead", "nifty50"): ("avg50", "weak50", "both50"), ("high10", "nifty20"): ("avg50", "weak50", "both50"),
+COMPARED = {("lead", "nifty50"): ("avg50", "weak50", "alone50"), ("high10", "nifty20"): ("avg50", "weak50", "alone50"),
             ("momw", "checks"): ("rank", "weak"), ("momw", "sector"): ("rank", "weak", "cash200", "cash50")}
 
 

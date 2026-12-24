@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from app.backtest.charges import Charges, buy_charges, sell_charges
-from app.backtest.strong import LAGS_NIFTY, LAGS_SECTOR, MOM_KEEP, SECTOR_DOWN
+from app.backtest.strong import LAGS_NIFTY, LAGS_SECTOR, MOM_KEEP, NIFTY_DOWN
 from app.calls.sizing import MIN_RR
 from app.risk.rules import RiskParams
 
@@ -186,12 +186,12 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
         def lags() -> bool:
             return s["against"][i] & (LAGS_NIFTY | LAGS_SECTOR) == LAGS_NIFTY | LAGS_SECTOR
 
-        if exit in ("avg20", "avg50", "weak50", "both50"):
+        if exit in ("avg20", "avg50", "weak50", "alone50"):
             under = is_under(i)
             if t.opened == d:
                 t.above = i > 0 and not is_under(i - 1)
             # a fallen stock is bought under its average: that counts only once it has closed above
-            out = lags() if exit == "weak50" else bool(s["against"][i] & SECTOR_DOWN) if exit == "both50" else True
+            out = lags() if exit == "weak50" else not s["against"][i] & NIFTY_DOWN if exit == "alone50" else True
             t.exit_next_open = under and t.above and out
             t.above = t.above or not under
         elif slots:

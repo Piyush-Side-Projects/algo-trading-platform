@@ -97,14 +97,14 @@ RANKED = {
     "cash200": ("cash when the Nifty is weak", "Sold below 20th place. Everything is sold while the Nifty 50 is under its 200-day average, checked once a week."),
     "cash50": ("cash when most stocks are weak", "Sold below 20th place. Everything is sold while half of the stocks or more are under their 50-day average, checked once a week."),
 }
-AGAINST = ("weak", "weak50", "both50")  # the ways to sell that need strong.py's `against`
+AGAINST = ("weak", "weak50", "alone50")  # the ways to sell that need strong.py's `against`
 EXITS = {
     "today": ("today's selling", "Half is sold at target 1, the rest by the trailed stop or when the trend turns."),
     "three": ("3x target", "Sold only at the stop-loss or at 3x the risk."),
     "avg20": ("20-day average", "Sold at the stop-loss, or after a close under the 20-day average."),
     "avg50": ("50-day average", "Sold at the stop-loss, or after a close under the 50-day average."),
     "weak50": ("50-day average if weaker than market and sector", "Sold at the stop-loss, or under the 50-day average only while it did worse than the Nifty 50 and its sector over 20 days. A fall with the market is held."),
-    "both50": ("50-day average with its sector", "Sold at the stop-loss, or when the stock and its sector are both under their 50-day averages."),
+    "alone50": ("50-day average unless the Nifty is weak", "Sold at the stop-loss, or under the 50-day average only while the Nifty 50 is above its own. A fall of the whole market is held."),
     "atr3": ("trailing stop", "The stop follows 3 average day-ranges under the highest price. No target."),
 }
 MARKETS = {
@@ -133,7 +133,7 @@ def _tried(b: str) -> tuple:
     if b in GOALS:  # the Nifty's 20-day average is the early one: a fallen stock turns before the slower checks do
         return ("three", "avg20", "avg50", "atr3", "goal"), ("all", "nifty20", "breadth")
     if b in EARLY:
-        return ("three", "avg20", "avg50", "weak50", "both50", "atr3"), ("all", "nifty20", "breadth")
+        return ("three", "avg20", "avg50", "weak50", "alone50", "atr3"), ("all", "nifty20", "breadth")
     if b in ("now", "trend"):
         return tuple(x for x in EXITS if x not in AGAINST), ("all", "nifty50", "breadth", "sector", "checks")
     return tuple(EXITS), (*(("nifty20",) if b == "wide" else ()), "all", "nifty50", "breadth", "sector", "checks")

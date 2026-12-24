@@ -589,7 +589,7 @@ def test_other_ways_to_sell():
     down = [(160 - 6 * i, 161 - 6 * i, 153 - 6 * i, 154 - 6 * i) for i in range(8)]
     e, days = stock([(100, 101, 99, 100)] * 60 + up + down, {60: ["buy", 102.0, 92.0, 122.0, 202.0, "s"]}, {70: ["choch"]})
     lags = strong.LAGS_NIFTY | strong.LAGS_SECTOR
-    e["against"] = [lags | strong.SECTOR_DOWN] * len(days)
+    e["against"] = [lags] * len(days)
     got = {x: simulate([e], days[60:], 100_000, FLAT, exit=x).trades[0] for x in EXITS}
     assert got["today"].reason == "choch" and got["today"].closed == days[71]  # the others don't look at the trend turning
     t = got["three"]
@@ -608,9 +608,9 @@ def test_a_fall_with_the_market_is_held_and_a_weak_stock_is_sold():
     run = lambda x, against: simulate([{**e, "against": [against] * len(days)}], days[60:], 100_000, FLAT, exit=x).trades[0]
     sold = run("avg50", 0)
     assert sold.reason == "average"
-    assert run("weak50", strong.LAGS_NIFTY | strong.SECTOR_DOWN).closed is None  # its sector fell as much
+    assert run("weak50", strong.LAGS_NIFTY).closed is None  # its sector fell as much
     assert run("weak50", lags).closed == sold.closed
-    assert run("both50", lags).closed is None and run("both50", strong.SECTOR_DOWN).closed == sold.closed
+    assert run("alone50", lags | strong.NIFTY_DOWN).closed is None and run("alone50", 0).closed == sold.closed
     assert run("weak50", 0).stop == sold.stop  # the stop stays
     n, back_up, fell, stayed = stay.after_sales([sold], {"X": e})
     assert (n, back_up, fell) == (1, 1, 0) and stayed > 0
@@ -632,7 +632,7 @@ def test_a_stock_against_the_market_and_its_sector():
 
 def test_the_largest_fall_is_shown_next_to_the_nifty():
     curve = [("a", 110.0), ("b", 99.0), ("c", 88.0), ("d", 120.0), ("e", 110.0)]
-    f = report.largest_fall(100, curve, {"a": 200.0, "c": 150.0})
+    f = report.largest_fall(100, curve, {"a": 200.0, "bb": 150.0})  # no Nifty close on c
     assert (f.pct, f.start, f.end, f.nifty_pct) == (-20.0, "a", "c", -25.0)
     assert report.largest_fall(100, [("a", 101.0)], {}) is None
 
