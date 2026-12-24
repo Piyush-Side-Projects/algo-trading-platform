@@ -292,13 +292,22 @@ def _symbols(payload: object) -> set[str]:
 
 
 def parse_surveillance(raw_csv: str) -> set[str]:
-    """Symbols under GSM, long-term or short-term ASM from NSE's daily surveillance indicator file (REG1_IND). 100 or blank
-    = not under it; every other value is a stage, 0 included."""
+    """Symbols under GSM, long-term or short-term ASM."""
+    return _flagged(raw_csv, ("gsm", "long term additional surv", "short term additional surv"))
+
+
+def parse_pledged(raw_csv: str) -> set[str]:
+    """Symbols NSE lists for a very high pledge: under its pledge measures, or over half of the company's shares locked by the promoters."""
+    return _flagged(raw_csv, ("pledge", "total pledge", "the overall encumbered share"))
+
+
+def _flagged(raw_csv: str, names: tuple[str, ...]) -> set[str]:
+    """From NSE's daily surveillance indicator file (REG1_IND). 100 or blank = not under it; every other value is a stage, 0 included."""
     rows = csv.reader(io.StringIO(raw_csv))
     head = [h.strip().lower().replace("_", " ") for h in next(rows, [])]
     try:
         sym = head.index("symbol")
-        cols = [next(i for i, h in enumerate(head) if h.startswith(name)) for name in ("gsm", "long term additional surv", "short term additional surv")]
+        cols = [next(i for i, h in enumerate(head) if h.startswith(name)) for name in names]
     except (ValueError, StopIteration):  # never read a changed file as "nothing is under surveillance"
         raise NseError("surveillance file: its columns have changed")
     out, seen = set(), 0
@@ -313,24 +322,36 @@ def parse_surveillance(raw_csv: str) -> set[str]:
     return out
 
 
-def fetch_surveillance(today: date | None = None) -> set[str]:
-    """Stocks under ASM (long + short term) or GSM: the newest daily file of the past week. The website's own lists refuse
-    cloud servers (403), so they are only the fallback."""
+def _surveillance_file(today: date | None) -> str:
+    """The newest daily file of the past week."""
     today, why = today or datetime.now(IST).date(), "none published in the past week"
     for back in range(7):
         try:
-            return parse_surveillance(_get(SURVEILLANCE_URL.format(d=today - timedelta(days=back))).decode("utf-8", "replace"))
+            return _get(SURVEILLANCE_URL.format(d=today - timedelta(days=back))).decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             why = str(e)
             if e.code != 404:
                 break
-        except (urllib.error.URLError, TimeoutError, NseError) as e:
+        except (urllib.error.URLError, TimeoutError) as e:
             why = str(e)
             break
+    raise NseError(f"surveillance file: {why}")
+
+
+def fetch_surveillance(today: date | None = None) -> set[str]:
+    """Stocks under ASM (long + short term) or GSM. The website's own lists refuse cloud servers (403), so they are only the fallback."""
+    try:
+        return parse_surveillance(_surveillance_file(today))
+    except NseError as e:
+        why = e
     try:
         return _symbols(nse_api("reportASM")) | _symbols(nse_api("reportGSM"))
     except NseError as e:
-        raise NseError(f"surveillance file: {why}; {e}")
+        raise NseError(f"{why}; {e}")
+
+
+def fetch_pledged(today: date | None = None) -> set[str]:
+    return parse_pledged(_surveillance_file(today))
 
 
 BOARD_MEETINGS_RSS = "https://nsearchives.nseindia.com/content/RSS/Board_Meetings.xml"

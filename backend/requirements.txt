@@ -1,5 +1,5 @@
 # Runtime: what the AWS Lambda functions need (infra/build-lambda.sh bundles exactly this file). boto3 ships with the Lambda runtime;
-# duckdb reads and writes the Parquet candle files (no pandas / pyarrow, so the package stays small).
+# pypdfium2 reads the yearly reports; duckdb reads and writes the Parquet candle files (no pandas / pyarrow, so the package stays small).
 fastapi>=0.115
 pydantic>=2.7
 pydantic-settings>=2.3
@@ -7,3 +7,4 @@ mangum>=0.19
 PyJWT[crypto]>=2.8
 duckdb>=1.1
 pywebpush>=2.0
+pypdfium2>=4.30
