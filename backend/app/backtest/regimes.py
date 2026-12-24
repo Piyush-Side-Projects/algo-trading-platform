@@ -43,6 +43,15 @@ PLANS = {  # (share of the usual risk on a good evening, on a bad one); 0 = no b
     "both": (2.0, 0.5),
 }
 GAUGED = ("lead.weak50.nifty50", "lead.week40.nifty50")  # the live setup, and the same buys held longer
+YEAR = 250
+START_EVERY = 21  # sessions
+ORDERS = 5
+# way -> (sessions a breakout counts as recent, share of the usual risk on a good evening, on a bad one). The first ones have no gauge or a wrong one:
+# if they do as well as the rule, its gain comes from the size of the buys and not from the timing.
+WAYS = {
+    "live": (0, 1.0, 1.0), "always 1.25x": (0, 1.25, 1.25), "always 2x": (0, 2.0, 2.0), "the wrong way round": (20, 0.5, 2.0),
+    "rule 2x / half": (20, 2.0, 0.5), "rule 1.5x / half": (20, 1.5, 0.5), "rule, last 10 days": (10, 2.0, 0.5), "rule, last 40 days": (40, 2.0, 0.5),
+}
 FOLLOW = 60  # sessions a breakout is followed
 TRIES = 30
 LEVERS = {
@@ -80,6 +89,18 @@ class GaugeRow(BaseModel):
     up_pct: float | None  # as in KindRow
     stopped_pct: float | None
     wide_stopped_pct: float | None
+
+
+class ProofRow(BaseModel):
+    """One way to size the live setup's buys, over a year from each of many start dates, each with the calls in several orders."""
+    way: str
+    runs: int
+    middle_pct: float
+    worst_pct: float  # the lowest tenth of the runs
+    fall_pct: float  # the middle of the largest falls
+    better_pct: float  # how often it beat the live setup from the same date with the same order
+    gain_pct: float  # the middle of the differences
+    by_start: list[float]  # the middle difference for each start date, oldest first
 
 
 class KindRow(BaseModel):
@@ -208,8 +229,9 @@ def followed(stocks: list[dict], days: list[str], market: dict[str, int], nifty:
     return out
 
 
-def gauges(stocks: list[dict], days: list[str], market: dict[str, int], nifty: dict[str, float]) -> dict[str, dict[str, bool]]:
-    """gauge -> evening -> good. Read from closes up to that evening. An evening it can't be read on is left out, and counts as good."""
+def gauges(stocks: list[dict], days: list[str], market: dict[str, int], nifty: dict[str, float], recent: int = GAUGE_DAYS) -> dict[str, dict[str, bool]]:
+    """gauge -> evening -> good. Read from closes up to that evening. An evening it can't be read on is left out, and counts as good.
+    recent: how many sessions back a breakout still counts for `working`."""
     known = sorted(nifty)
     moves = [nifty[b] / nifty[a] - 1 for a, b in zip(known, known[1:])]
     size = [pstdev(moves[max(0, i - GAUGE_DAYS + 1):i + 1]) if i >= GAUGE_DAYS - 1 else None for i in range(len(moves))]
@@ -218,7 +240,7 @@ def gauges(stocks: list[dict], days: list[str], market: dict[str, int], nifty: d
         year = [y for y in size[max(0, i - 250):i] if y is not None]
         if x is not None and len(year) >= 60:
             quiet[known[i + 1]] = x < median(year)
-    since = (date.fromisoformat(days[0]) - timedelta(days=60)).isoformat()
+    since = (date.fromisoformat(days[0]) - timedelta(days=20 + 2 * recent)).isoformat()
     views = views_of(stocks, BY_KEY["lead.weak50.all"], since, market)
     place = {d: i for i, d in enumerate(d for d in known if d >= since)}
     sums: dict[str, list[float]] = {}
@@ -227,7 +249,7 @@ def gauges(stocks: list[dict], days: list[str], market: dict[str, int], nifty: d
             i = bisect_right(v["days"], d)
             for j in range(i, len(v["days"])):  # from the day of the buy, for as long as the call is one of the recent ones
                 day = v["days"][j]
-                if d not in place or place.get(day, math.inf) - place[d] > GAUGE_DAYS:
+                if d not in place or place.get(day, math.inf) - place[d] > recent:
                     break
                 sums.setdefault(day, []).append(v["c"][j] / v["o"][i] - 1)
     return {"working": {d: median(x) > 0 for d, x in sums.items()}, "quiet": quiet}
@@ -283,3 +305,32 @@ def gauge_rows(stocks: list[dict], days: list[str], market: dict[str, int], nift
         for k, name in enumerate(("calm", "middle", "jumpy")):
             out.append(row("stock", name, half, None, [c for c in calls if c[1] == half and (c[2] >= cut[0]) + (c[2] >= cut[1]) == k]))
     return out
+
+
+def proof(stocks: list[dict], days: list[str], amount: float, p: RiskParams, market: dict[str, int], nifty: dict[str, float], rule: RuleSet, orders: int = ORDERS) -> list[ProofRow]:
+    """WAYS on the live buys, from a new start date every START_EVERY sessions. The years overlap, so the runs are not independent."""
+    views = views_of(stocks, rule, days[0], market)
+    starts = range(0, len(days) - YEAR + 1, START_EVERY)
+    if None in views or not starts:
+        return []
+    read = {n: gauges(stocks, days, market, nifty, n)["working"] for n in {n for n, *_ in WAYS.values()} if n}
+    rnd = random.Random(5)
+    shuffled = [views, *([{**v, "signals": {d: [*x[:6], rnd.random()] for d, x in v["signals"].items()}} for v in views] for _ in range(orders))]
+    made: dict[str, list[list[tuple[float, float]]]] = {}
+    for way, (n, up, down) in WAYS.items():
+        risk = {d: (up if read[n].get(d, True) else down) if n else up for d in days}
+        scale = (risk, {d: min(1.0, x) for d, x in risk.items()}, set())
+        made[way] = [[_year(vs, days[a:a + YEAR], amount, p, rule, scale) for vs in shuffled] for a in starts]
+    out = []
+    for way, rows in made.items():
+        results = sorted(x for row in rows for x, _ in row)
+        apart = [[x - base for (x, _), (base, _) in zip(row, live)] for row, live in zip(rows, made["live"])]
+        every = [x for row in apart for x in row]
+        out.append(ProofRow(way=way, runs=len(results), middle_pct=round(median(results), 1), worst_pct=round(results[len(results) // 10], 1), fall_pct=round(median(f for row in rows for _, f in row), 1),
+                            better_pct=round(100 * sum(x > 0 for x in every) / len(every)), gain_pct=round(median(every), 1), by_start=[round(median(row), 1) for row in apart]))
+    return out
+
+
+def _year(views: list[dict], days: list[str], amount: float, p: RiskParams, rule: RuleSet, scale: tuple) -> tuple[float, float]:
+    values = [v for _, v in simulate(views, days, amount, p, rule.min_rr, rule.exit, SLIPPAGE_PCT, rule.slots, scale=scale).curve]
+    return (values[-1] / amount - 1) * 100, max_drawdown_pct([amount, *values]) or 0.0
