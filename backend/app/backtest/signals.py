@@ -190,11 +190,11 @@ def fill(entry: dict, daily: list[Candle], since: date, stop=lambda: False) -> b
             while k > 0 and ist_day(daily[k - 1]) >= monday:
                 k -= 1
             base = (monday, weekly(daily[:k]), k)
-        calls, ev, ok = read_day(entry["symbol"], daily, t, req, base[1] + weekly(daily[base[2]:t + 1]))
+        calls, ev, liquid = read_day(entry["symbol"], daily, t, req, base[1] + weekly(daily[base[2]:t + 1]))
         key = d.isoformat()
         if ev:
             entry["events"][key] = ev
-        if not ok:
+        if not liquid:
             entry["thin"].append(key)
         for name, (sig, setup) in calls.items():
             kept = entry["rules"][name]

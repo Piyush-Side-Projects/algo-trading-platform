@@ -110,6 +110,15 @@ def test_a_changed_history_is_worked_out_again():
     assert signals.refresh_bars(e, halved)["done"] == []  # split-adjusted history: start over
 
 
+def test_a_stock_under_the_filters_does_not_end_the_run():
+    """fill() returns False only when time ran out; the job stops there and leaves the other stocks for the next run."""
+    daily = [c.model_copy(update={"volume": 10}) for c in walk(5)]
+    e = signals.refresh_bars(signals.blank("X"), daily)
+    assert signals.fill(e, daily, signals.ist_day(daily[-5]))
+    assert e["thin"] and sorted(e["thin"]) == e["done"]
+    assert not signals.fill(signals.refresh_bars(signals.blank("X"), daily), daily, signals.ist_day(daily[-5]), stop=lambda: True)
+
+
 # ---------- the replay ----------
 
 def stock(bars: list[tuple], sigs: dict[int, list], events: dict[int, list] | None = None, sym: str = "X") -> tuple[dict, list[str]]:
