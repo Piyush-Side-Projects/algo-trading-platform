@@ -533,6 +533,27 @@ def test_combinations_and_signs():
     assert {d for v in seen for d in v["signals"]} <= set(days)
 
 
+def test_luck_check_replays_with_other_picks():
+    # 30 calls on one evening, money for a few: only the strongest stock wins, so random picks do worse
+    stocks = []
+    for k in range(30):
+        end = [(130, 131, 129, 130)] * 30 if k == 29 else [(100, 101, 80, 81)] * 30
+        e, days = stock([(100, 101, 99, 100)] * 70 + end, {60: ["buy", 100.0, 90.0, 120.0, 200.0, "s", k / 30]}, {}, f"S{k:02d}")
+        e["rules"], e["strong"] = {}, {"wide": e["signals"]}
+        stocks.append(e)
+    p = FLAT.model_copy(update={"max_new_trades_day": 1})
+    x = lab.Lab()
+    row = report.rule_row(BY_KEY[lab.WATCHED[0]], stocks, days[50:], lab.AMOUNT, p, [], {d: strong.BIT["breadth"] for d in days})
+    lab._luck(x, stocks, days[50:], p, {d: strong.BIT["breadth"] for d in days}, [row])
+    luck = x.luck[0]
+    assert luck.key == lab.WATCHED[0] and luck.return_pct == row.return_pct > 0
+    assert luck.order.won_pct < 30 and luck.order.low < 0 and luck.order.low <= luck.order.middle <= luck.order.high
+    assert 50 < luck.missed.won_pct < 100  # the winner is among the missed calls about 1 time in 5
+    again = lab.Lab()
+    lab._luck(again, stocks, days[50:], p, {d: strong.BIT["breadth"] for d in days}, [row])
+    assert again.luck == x.luck
+
+
 def test_the_job_tries_the_combinations_only_when_something_changed(monkeypatch):
     monkeypatch.setattr(job, "FIRST_PASS_DAYS", 20)
     monkeypatch.setattr(signals, "KEEP_DAYS", 40)

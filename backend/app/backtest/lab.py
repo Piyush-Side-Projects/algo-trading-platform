@@ -5,18 +5,24 @@ shown on the Test tab. Three guards against a result that only fits the past:
 - a sign is judged on every evening a stock had it, not only on those before a rise (`up_pct`), in both halves of the period;
 - combinations are ranked by their weaker half;
 - the combination that was best in the first half is shown with what it made in the second half, which it was not picked on.
+
+A setup gives far more calls than there is money for, so which ones were bought is partly luck: `_luck` replays the best
+setups with the calls of each evening picked in random order, and again with some calls missed.
 """
 from __future__ import annotations
 
+import random
 from collections import Counter
 from itertools import combinations
+from statistics import quantiles
 
 from pydantic import BaseModel
 
 from app.backtest import rallies
-from app.backtest.report import Count, RuleRow, period, rule_row
+from app.backtest.report import SLIPPAGE_PCT, Count, RuleRow, period, rule_row, views_of
 from app.backtest.rules import BUYS, BY_KEY, COMBOS
 from app.backtest.setups import FALLEN, dips
+from app.backtest.simulate import simulate
 from app.backtest.strong import KNOWN, SIGNS, ahead
 from app.risk.rules import RiskParams
 
@@ -27,6 +33,8 @@ MIN_TRADES = 30
 MOST_DIPS, REBOUND = 6, 1.20
 MIN_DAYS = 200  # evenings in each half a set of signs needs to be judged
 ROWS, GROUPS = 12, 8
+TRIES, MISSED, LUCK_ROWS = 50, 0.2, 3
+WATCHED = ("wide.avg50.breadth", "lead.avg50.nifty50", "mom.rank.all")  # the setups being considered: always in the luck check
 
 
 class SignRow(BaseModel):
@@ -49,6 +57,22 @@ class DipRow(BaseModel):
     share_pct: float | None  # of all falls that turned, how many did at this dip
 
 
+class Spread(BaseModel):
+    """The return of TRIES replays: 1 in 10 was under `low`, 1 in 10 over `high`."""
+    low: float
+    middle: float
+    high: float
+    won_pct: float  # of the replays, how many made money
+
+
+class LuckRow(BaseModel):
+    key: str
+    label: str
+    return_pct: float  # as tested: the setup's own order, no call missed
+    order: Spread  # each evening's calls in random order
+    missed: Spread  # own order, but MISSED of the calls never bought
+
+
 class Lab(BaseModel):
     amount: float = AMOUNT
     rallies: int = 0  # rises that could be looked at as they started
@@ -65,6 +89,7 @@ class Lab(BaseModel):
     today: RuleRow | None = None
     widest: RuleRow | None = None  # of those that passed, the one with buys in the most rises
     picked: RuleRow | None = None  # best of the first half, with MIN_TRADES / 2 trades or more
+    luck: list[LuckRow] = []
 
 
 def _pct(a: int, b: int) -> float | None:
@@ -94,7 +119,30 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
     out.ideas = sorted((max(x, key=lambda r: (r.trades >= MIN_TRADES, r.trades > 0, weaker(r))) for x in of.values() if x), key=lambda r: -weaker(r))
     _full_risk(out, stocks, days, p, bundle["market"])
     out.picked = max((r for r in rows if r.first_half_trades * 2 >= MIN_TRADES), key=lambda r: r.first_half_pct, default=None)
+    _luck(out, stocks, days, p, bundle["market"], rows)
     return out
+
+
+def _spread(returns: list[float]) -> Spread:
+    tenths = quantiles(returns, n=10, method="inclusive")
+    return Spread(low=round(tenths[0], 1), middle=round(tenths[4], 1), high=round(tenths[8], 1), won_pct=round(sum(r > 0 for r in returns) / len(returns) * 100, 0))
+
+
+def _luck(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: dict[str, int], rows: list[RuleRow]) -> None:
+    best = [r for r in out.ideas if r.trades >= MIN_TRADES and r.return_pct > 0][:LUCK_ROWS]
+    for r in best + [r for r in rows if r.key in WATCHED and r not in best]:
+        rule = BY_KEY[r.key]
+        views = views_of(stocks, rule, days[0], market)
+        rnd = random.Random(r.key)  # the same result on every run
+
+        def replay(change) -> float:
+            changed = [{**v, "signals": {d: y for d, x in v["signals"].items() if (y := change(x))}} for v in views]
+            res = simulate(changed, days, AMOUNT, p, rule.min_rr, rule.exit, SLIPPAGE_PCT, rule.slots)
+            return (res.curve[-1][1] / AMOUNT - 1) * 100
+
+        out.luck.append(LuckRow(key=r.key, label=r.label, return_pct=r.return_pct,
+                                order=_spread([replay(lambda x: [*x[:6], rnd.random()]) for _ in range(TRIES)]),
+                                missed=_spread([replay(lambda x: x if rnd.random() >= MISSED else None) for _ in range(TRIES)])))
 
 
 def _full_risk(out: Lab, stocks: list[dict], days: list[str], p: RiskParams, market: dict[str, int]) -> None:
