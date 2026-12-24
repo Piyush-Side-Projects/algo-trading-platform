@@ -7,7 +7,7 @@ morning  8:30 AM IST: the Kite login link alert
 market   every 5 minutes, 9:15-15:35 IST: new fills booked (saved in DynamoDB) with a check-in alert, holdings
          from before the app adopted, and alerts when a management call asks to change the stop-loss, book or exit
 growth   every 30 minutes, 8:25 AM to 11:55 PM IST, every day: exchange filings of the Multibagger list and held stocks, their
-         figures after new results, and the search for new companies after each results season (app/growth)
+         figures after new results, and the search for new companies every Saturday (app/growth)
 backtest every 20 minutes, 7:00-9:40 PM IST: works out past calls for the Test tab; quits at once when up to date
 The evening, morning, market and growth runs end by sending new alerts to Telegram and web push (app/notify/dispatch.py), once each.
 """
@@ -56,14 +56,14 @@ def _orders(rows: list[dict]) -> list:
     return plan_orders(rows, fresh_gate(), read_balance(account()), datetime.now(timezone.utc))
 
 
-def _held() -> list[str]:
+def _held(unread: list[str] | None = []) -> list[str] | None:
     from app.api.deps import fresh_gate
 
     try:
         return [p.symbol for p in fresh_gate().positions()]
     except Exception:  # the scan goes on without them; the next evening tries again
         logging.exception("open trades could not be read")
-        return []
+        return unread
 
 
 def _growth_prices(store) -> dict | str:
@@ -97,7 +97,7 @@ def growth(event, context):
     result["delivered"] = _deliver(store)
     screen = Screen(store, now, deadline=time.monotonic() + left - 60 if left else None)
     try:
-        result["results_read"] = screen.refresh()
+        result["results_read"] = screen.refresh(held=_held(unread=None))
         result["screen"] = screen.run()
     except Stop as e:
         result["screen"] = {"note": str(e)}
