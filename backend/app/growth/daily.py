@@ -45,7 +45,7 @@ def run(store: Store, history: Callable[[str], list[Candle]], held: list[str]) -
     head, _ = store.latest_scan()
     rising, as_of = ((head or {}).get("market") or {}).get("rising"), (head or {}).get("as_of")
     figures, news, out = book.by_symbol(store, book.FIGURES), book.news(store), {"checked": 0, "ready": [], "no_prices": []}
-    rows = book.followed(store)
+    rows, filed = book.followed(store), book.by_symbol(store, book.FILED)
     for sym in dict.fromkeys([*rows, *held]):
         try:
             p = read(history(sym), rising)
@@ -62,7 +62,7 @@ def run(store: Store, history: Callable[[str], list[Candle]], held: list[str]) -
         if sym not in rows:
             continue
         book.save(store, book.PRICE, sym, p)
-        if p["ready"] and fresh and book.checked(rows[sym]) and sym not in held and not book.to_review(news.get(sym, [])):
+        if p["ready"] and fresh and book.checked(rows[sym], filed.get(sym)) and sym not in held and not book.to_review(news.get(sym, [])):
             out["ready"].append(sym)
             _buy(store, sym, p, hold.full_pct((figures.get(sym) or {}).get("market_cap")))
     return out
