@@ -54,7 +54,7 @@ export const api = {
   strategy: () => req<Strategy>("/strategy"),
   journal: () => req<Journal>("/journal"),
   report: () => req<Report>("/report"),
-  backtest: (months: number, universe: string, amount: number, rules = "now") => req<TestResult>(`/backtest?months=${months}&universe=${universe}&amount=${amount}&rules=${rules}`),
+  backtest: (months: number, universe: string, amount: number, rules = "") => req<TestResult>(`/backtest?months=${months}&universe=${universe}&amount=${amount}&rules=${rules}`),
   multibagger: () => req<Multibagger>("/multibagger"),
   addMultibagger: (symbol: string) => req<Multibagger>("/multibagger", { method: "POST", body: JSON.stringify({ symbol }) }),
   changeMultibagger: (symbol: string, change: { stage?: string; hand?: string[] }) => req<Multibagger>(`/multibagger/${encodeURIComponent(symbol)}`, { method: "PUT", body: JSON.stringify(change) }),

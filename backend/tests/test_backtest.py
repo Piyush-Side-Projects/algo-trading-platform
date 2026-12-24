@@ -24,6 +24,7 @@ from app.backtest.store import BundleStore, get_bundle_store
 from app.calls.sizing import buy_order
 from app.cloud.candles import MemoryCandleStore
 from app.cloud.store import MemoryStore
+from app.config import settings
 from app.core.models import Candle
 from app.data import nse_eod
 from app.jobs import backtest as job
@@ -264,16 +265,16 @@ def bundle(n: int = 520, sigs: bool = True) -> dict:
 
 
 def test_report_numbers():
-    r = run_test(bundle(540), 12, "nifty50", 100_000, FLAT)
+    r = run_test(bundle(540), 12, "nifty50", 100_000, FLAT, "now")
     assert r.warnings == [] and r.start > "2025-12-23" and r.end == "2026-12-23"
-    assert (r.trades, r.wins, r.win_rate_pct, r.calls, r.dips) == (1, 1, 100.0, 1, 2)
+    assert (r.trades, r.wins, r.win_rate_pct, r.calls) == (1, 1, 100.0, 1)
     assert r.net_profit == pytest.approx(3000 - r.charges_total, abs=0.02) and r.gross_profit == pytest.approx(3000, abs=0.02)
     assert r.end_value == pytest.approx(100_000 + r.net_profit) and r.rows[0].net == pytest.approx(r.net_profit, abs=0.02)
     assert sum(m.pnl for m in r.months) == pytest.approx(r.net_profit, abs=0.05)
     assert r.cagr_pct == pytest.approx(r.return_pct, abs=0.1) and r.max_drawdown_pct <= 0 and r.nifty_return_pct > 0
-    assert [(c.label, c.count) for c in r.stopped_at] == [("Weekly trend not clear", 1)]
-    now, loose = r.compare[0], next(x for x in r.compare if x.key == "trend")
-    assert (now.trades, now.net_profit, loose.trades, loose.net_profit) == (1, r.net_profit, 0, 0)
+    assert r.xirr_pct is None  # a few good days alone are no yearly return
+    now = next(x for x in r.compare if x.key == "now")
+    assert (now.label, now.trades, now.net_profit, now.xirr_pct) == ("Old 7-step rules", 1, r.net_profit, r.xirr_pct)
     assert (1 + now.first_half_pct / 100) * (1 + now.second_half_pct / 100) == pytest.approx(1 + now.return_pct / 100, abs=2e-4)
 
 
@@ -281,8 +282,8 @@ def test_a_bundle_from_before_the_rule_sets_still_opens():
     b = bundle(540)
     s = b["stocks"]["I1"]
     s.update(s.pop("rules")["now"])
-    r = run_test(b, 12, "nifty50", 100_000, FLAT)
-    assert r.trades == 1 and r.compare == [] and r.rallies is None
+    r = run_test(b, 12, "nifty50", 100_000, FLAT, "now")
+    assert r.trades == 1 and r.compare == []
     with pytest.raises(ValueError):
         run_test(b, 12, "nifty50", 100_000, FLAT, "breakout")
 
@@ -300,19 +301,19 @@ def test_rallies_need_the_rise_before_the_fall():
     assert find(flat) == [] and find([]) == []
 
 
-def test_what_each_rule_set_did_about_a_rally():
+def test_a_buy_in_a_rally():
     bars = [(100, 101, 99, 100)] * 8 + [(p, p + 1, p - 1, p) for p in range(101, 131, 2)] + [(112, 113, 108, 110)]
     s, days = stock(bars, {})
     r = rallies.find(s["h"], s["l"])[0]
-    at = days[r.lo + 8]
-    buy = ["buy", 110.0, 100.0, 120.0, 150.0, "x"]
-    code, day, late = rallies.read(s, {at: buy}, {}, r)
-    assert code == "bought" and day > at and late == round((s["o"][days.index(day)] - r.low) / (r.high - r.low) * 100)
-    assert rallies.read(s, {at: ["limit", 101.0, 95.0, None, 150.0, "x"]}, {}, r)[0] == "unfilled"
-    assert rallies.read(s, {}, {days[r.lo]: [0, "flat"], days[r.lo + 2]: [4, "confirmation"]}, r)[0] == "confirmation"
-    assert rallies.read(s, {}, {}, r)[0] == "no_dip" and rallies.read(s, {}, {}, r, dips=False)[0] == "no_buy"
-    s["thin"] = days
-    assert rallies.read(s, {}, {}, r)[0] == "thin"
+    i = r.lo + 8
+    assert rallies.filled(s, {days[i]: ["buy", 110.0, 100.0, 120.0, 150.0, "x"]}, r) == (i + 1, s["o"][i + 1])
+    assert rallies.filled(s, {days[i]: ["limit", 101.0, 95.0, None, 150.0, "x"]}, r) is None and rallies.filled(s, {}, r) is None
+
+
+def test_xirr():
+    assert report.xirr({"2025-01-01": -100.0, "2026-01-01": 112.0}) == pytest.approx(12.0, abs=0.01)
+    assert report.xirr({"2025-01-01": -100.0, "2025-07-02": -100.0, "2026-01-01": 190.0}) == pytest.approx(-6.7, abs=0.1)
+    assert report.xirr({"2025-01-01": -100.0}) is None and report.xirr({}) is None
 
 
 def test_breakout_rule():
@@ -339,14 +340,14 @@ def test_rule_switches_only_act_when_on():
 
 
 def test_warns_without_a_year_of_candles_before_the_start():
-    assert "needs candles from 23 Dec 2023" in run_test(bundle(540), 24, "nifty50", 100_000).warnings[0]
-    w = run_test(bundle(200, sigs=True), 12, "nifty50", 100_000).warnings
+    assert "needs candles from 23 Dec 2023" in run_test(bundle(540), 24, "nifty50", 100_000, rules="now").warnings[0]
+    w = run_test(bundle(200, sigs=True), 12, "nifty50", 100_000, rules="now").warnings
     assert len(w) == 2 and "the test starts there" in w[1]
-    assert run_test(bundle(540), 3, "nifty50", 100_000).cagr_pct is not None
+    assert run_test(bundle(540), 3, "nifty50", 100_000, rules="now").cagr_pct is not None
 
 
 def test_no_calls_is_a_normal_result():
-    r = run_test(bundle(540, sigs=False), 12, "nifty50", 100_000)
+    r = run_test(bundle(540, sigs=False), 12, "nifty50", 100_000, rules="now")
     assert (r.trades, r.net_profit, r.charges_total, r.win_rate_pct) == (0, 0, 0, None)
 
 
@@ -375,7 +376,7 @@ def test_job_continues_where_it_stopped_and_serves_the_tab(monkeypatch):
         r = job.run(st, cs, bs, today, fetch=fetch)
         assert not r["partial"] and r["stocks_ready"] == 3
         res = client.get("/api/backtest?months=3&universe=nifty50&amount=250000").json()
-        assert [x["key"] for x in res["compare"]] == ["now", "trend", "breakout"] and res["rallies"]["total"] >= res["rallies"]["bought"]
+        assert [x["key"] for x in res["compare"]] == [settings.live_rule, *(k for k, _, _ in report.COMPARED)] and res["rules_label"] == "Live setup"
         assert client.get("/api/backtest?months=3&rules=breakout").json()["rules_label"] == "Buy breakouts"
         assert client.get("/api/backtest?rules=other").status_code == 422
         assert res["status"] == "ok" and res["amount"] == 250000 and res["stocks"] == 3 and res["warnings"]
@@ -688,8 +689,15 @@ def test_combinations_and_signs():
     # the row and the full result of the same combination agree
     top = x.combos[0]
     r = run_test(b, 6, "nifty50", lab.AMOUNT, rules=top.key)
-    assert (r.trades, r.net_profit, r.rallies.bought) == (top.trades, top.net_profit, top.rallies_bought) and r.rules_label == top.label
-    assert r.common and all(0 <= c.winners_pct <= 100 for c in r.common)
+    assert (r.trades, r.net_profit, r.xirr_pct) == (top.trades, top.net_profit, top.xirr_pct)
+    # the tab opens on the live setup, first among the few it is compared with
+    live = run_test(b, 6, "nifty50", lab.AMOUNT)
+    assert live.rules == live.live == live.compare[0].key == settings.live_rule and live.rules_label == live.compare[0].label == "Live setup"
+    assert [r.key for r in live.compare[1:]] == [k for k, _, _ in report.COMPARED] and live.net_profit == live.compare[0].net_profit
+    assert {r.key for r in x.compared} == {settings.live_rule, *(k for k, _, _ in report.COMPARED)} - {"now"}
+    why = {r.label: (r.first, r.second) for r in x.why}
+    assert why["live setup %"] == pytest.approx((live.compare[0].first_half_pct, live.compare[0].second_half_pct), abs=0.06)
+    assert sum(why["trades"]) == live.trades
     # a market filter only takes buys away
     days = [d for d, v in market.items() if v & strong.BIT["breadth"]]
     seen = report.views_of(list(stocks.values()), BY_KEY["wide.atr3.breadth"], "2000-01-01", market)
@@ -740,7 +748,7 @@ def test_the_job_tries_the_combinations_only_when_something_changed(monkeypatch)
     assert first["combinations_updated"] and first["results"] == {}  # only the 3 month period here
     monkeypatch.setattr(lab, "PERIODS", (3, 12))
     bs.save("lab", {})
-    assert set(job.run(st, cs, bs, **kw)["results"]) == {"nifty500 12m"}
+    assert set(job.run(st, cs, bs, **kw)["results"]) >= {"nifty500 12m"}
     monkeypatch.setattr(lab, "PERIODS", (3,))
     bs.save("lab", {})
     job.run(st, cs, bs, **kw)
@@ -748,12 +756,6 @@ def test_the_job_tries_the_combinations_only_when_something_changed(monkeypatch)
     assert not job.run(st, cs, bs, **kw)["combinations_updated"]
     app.dependency_overrides[get_bundle_store] = lambda: bs
     try:
-        res = TestClient(app).get("/api/backtest?months=3").json()
-        assert res["lab"]["tried"] == len(COMBOS)
-        old = bs.load("lab")
-        del old["results"]["nifty50:3"]["dips"]
-        bs.save("lab", old)
-        assert TestClient(app).get("/api/backtest?months=3").json()["lab"] is None
         assert TestClient(app).get("/api/backtest?months=3&rules=wide.atr3.breadth").json()["rules"] == "wide.atr3.breadth"
     finally:
         app.dependency_overrides.pop(get_bundle_store)

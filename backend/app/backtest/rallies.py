@@ -1,10 +1,7 @@
-"""The big rises in a test period, and what each rule set did about them.
+"""The big rises in a test period, and whether a rule set bought into them (lab.py).
 
-A rally is a rise of at least RISE from a low, before any fall of FALL from its highest price. For each one:
-- bought: a buy call filled between the low and the top (fills as in simulate.py, without the account's cash and
-  limits), and how much of the rise was already over at that price;
-- otherwise why not: the order never filled, the first step that stopped the setup that got furthest, too little trading
-  for the filters, or no dip below a key level at all, so there was nothing to check.
+A rally is a rise of at least RISE from a low, before any fall of FALL from its highest price. It counts as
+bought when a buy call filled between the low and the top (fills as in simulate.py, without the account's cash and limits).
 """
 from __future__ import annotations
 
@@ -13,7 +10,6 @@ from dataclasses import dataclass
 from app.calls.sizing import MIN_RR
 
 RISE, FALL = 0.20, 0.10
-BEFORE = 5  # sessions before the low in which a setup still belongs to the rally
 
 
 @dataclass
@@ -60,22 +56,3 @@ def filled(s: dict, signals: dict[str, list], r: Rally, min_rr: float = MIN_RR) 
         elif o <= price or low <= price:
             return i + 1, min(o, price)
     return None
-
-
-def read(s: dict, signals: dict[str, list], setups: dict[str, list], r: Rally, dips: bool = True, min_rr: float = MIN_RR) -> tuple[str, str | None, float | None]:
-    """(outcome code, the day bought, % of the rise already over at the buy). `dips`: the rule set needs a dip first."""
-    got = filled(s, signals, r, min_rr)
-    if got:
-        i, price = got
-        return "bought", s["days"][i], round(min(100.0, max(0.0, (price - r.low) / (r.high - r.low) * 100)), 0)
-    days = s["days"][max(0, r.lo - BEFORE):r.hi + 1]
-    if any(d in signals for d in days):
-        return "unfilled", None, None
-    seen = [setups[d] for d in days if d in setups]
-    if seen:
-        best = max(seen, key=lambda x: x[0])
-        return best[1] or "unfilled", None, None
-    thin = set(s.get("thin", ()))
-    if sum(d in thin for d in days) * 2 > len(days):
-        return "thin", None, None
-    return ("no_dip" if dips else "no_buy"), None, None

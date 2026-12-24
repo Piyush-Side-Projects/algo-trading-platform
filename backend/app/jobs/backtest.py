@@ -30,6 +30,7 @@ from app.data import nse_eod
 from app.report.report import NIFTY
 
 log = logging.getLogger(__name__)
+JUMP = (0.78, 1.25)  # one day's move outside this is listed in the log
 IST = timezone(timedelta(hours=5, minutes=30))
 INDICES = {
     "nifty50": "https://nsearchives.nseindia.com/content/indices/ind_nifty50list.csv",
@@ -227,11 +228,21 @@ def _delivery(bundles: BundleStore, sessions: list[str], symbols: set[str], fetc
     return rows, late
 
 
+def _jumps(stocks: dict[str, dict], since: str) -> list[str]:
+    """Closes far from the one before: a split or demerger the prices were not adjusted for looks like this, and so does a real crash."""
+    return [f"{e['symbol']} {d} {b / a - 1:+.0%}" for e in stocks.values() for d, a, b in zip(e["days"][1:], e["c"], e["c"][1:]) if d >= since and a and not JUMP[0] < b / a < JUMP[1]]
+
+
 def _headline(bundles: BundleStore) -> dict:
     """The Test tab's main numbers, short enough for the job's log."""
     out = {}
     text = lambda rows, keys: [" ".join(str(r[k]) for k in keys.split()) for r in rows]
-    for name, x in ((bundles.load("lab", fresh=True) or {}).get("results", {})).items():
+    results = (bundles.load("lab", fresh=True) or {}).get("results", {})
+    if not any(name.endswith((":12", ":24")) for name in results):
+        return out
+    out["key return half1 half2 fall trades xirr"] = {name: text(x["compared"], "key return_pct first_half_pct second_half_pct max_drawdown_pct trades xirr_pct") for name, x in results.items()}
+    out["why: label, 1st half, 2nd half"] = {name: text(x["why"], "label first second") for name, x in results.items() if name.endswith(":24") or name == "nifty500:12"}
+    for name, x in results.items():
         universe, months = name.split(":")
         if months not in ("12", "24") or universe != "nifty500" and months == "12":
             continue
@@ -306,6 +317,8 @@ def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | 
         bundles.save("building", {"stocks_ready": len(members), "stocks_total": len(members)})
         calls = {r.key: sum(len({s[5] for s in e["rules"][r.key]["signals"].values()}) for e in stocks.values()) for r in CALLED}
         if complete and not waiting:
+            if jumps := _jumps(stocks, (today - timedelta(days=2 * 366)).isoformat()):
+                notes["price jumps"] = f"{len(jumps)}: " + "; ".join(jumps[:80])
             tried = _lab(stocks, indices, nifty, bundles, invoke, deadline, notes, sum(len(v) for v in kept.values()))
             later = tried is None
         later = later or waiting
