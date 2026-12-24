@@ -1,20 +1,25 @@
 """The backtest job (weekday evenings after the scan): works out what the app would have said about every Nifty 500
 stock on each past evening, for the Test tab.
 
-The first run covers two years of evenings for about 500 stocks; the job stops before the Lambda limit, saves, and the
-next run goes on ("partial": true). The last year is done first for every stock, and the Test tab opens once that is
-complete. After that each evening adds one day. When a rule or filter in the code changes, everything is worked out again
-in the background while the tab keeps showing the previous result.
+The stocks are split into PARTS shares. On AWS the function calls itself once per share, several at a time, and puts the
+results together (lambda_handler.backtest); locally the shares run one after the other. A share stops before its time
+limit, saves, and the next run goes on ("partial": true). The last year is done first for every stock, and the Test tab
+gets the new result once that is complete.
+
+Only what is missing is worked out: each evening one day, a new or changed rule set only for itself (backtest/rules.py).
+When code shared by all rule sets changes, everything is worked out again. The tab shows the previous result meanwhile.
 """
 from __future__ import annotations
 
 import logging
 import time
+import zlib
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 
 from app.backtest import signals
-from app.backtest.rules import RULES
+from app.backtest.rules import CALLED
 from app.backtest.store import BundleStore
 from app.cloud.candles import CandleStore
 from app.cloud.store import Store
@@ -31,6 +36,9 @@ INDICES = {
 REFRESH_DAYS = 7
 FIRST_PASS_DAYS = 380  # a year of evenings and a few before it, so a 1 year test starts with its orders in place
 SAVE_RESERVE_S = 45
+PARTS = 20
+MERGE_RESERVE_S = 60  # kept free after the shares for putting them together
+MIN_PART_S = 180  # a share is not started with less time than this left
 
 
 def load_indices(store: Store, today: date, fetch: Callable[[str], list[dict]], notes: dict[str, str]) -> dict[str, list[dict]]:
@@ -52,6 +60,10 @@ def load_indices(store: Store, today: date, fetch: Callable[[str], list[dict]], 
     return out
 
 
+def part_of(isin: str) -> int:
+    return zlib.crc32(isin.encode()) % PARTS
+
+
 def _pass(stocks: dict[str, dict], members: dict[str, str], candles: CandleStore, since: date, new_bars: bool,
           stop: Callable[[], bool], notes: dict[str, str]) -> bool:
     """Work out every missing day from `since` on, for every stock. False when time ran out."""
@@ -59,13 +71,13 @@ def _pass(stocks: dict[str, dict], members: dict[str, str], candles: CandleStore
         if stop():
             return False
         e = stocks.get(isin)
-        if not new_bars and (e is None or {d for d in e["days"] if d >= since.isoformat()} <= set(e["done"])):
+        if not new_bars and (e is None or not signals.missing(e, since)):
             continue
         daily = candles.load(isin, "1d")
         if not daily:
             continue
         try:
-            stocks[isin] = e = signals.refresh_bars(e if e and e["symbol"] == sym else signals.blank(sym), daily)
+            stocks[isin] = e = signals.refresh_bars(signals.update_rules(e) if e and e["symbol"] == sym else signals.blank(sym), daily)
             if not signals.fill(e, daily, since, stop):
                 return False
         except Exception:  # one bad series must not stop the others; it is left out of tests
@@ -75,44 +87,74 @@ def _pass(stocks: dict[str, dict], members: dict[str, str], candles: CandleStore
     return True
 
 
+def run_part(event: dict, candles: CandleStore, bundles: BundleStore, deadline: float | None = None) -> dict:
+    """One share of the stocks. event: part, members {isin: symbol}, today."""
+    name, members, today = f"part-{event['part']:02d}", event["members"], date.fromisoformat(event["today"])
+    stop = (lambda: time.monotonic() > deadline - SAVE_RESERVE_S) if deadline else (lambda: False)
+    notes: dict[str, str] = {}
+    old = (bundles.load(name, fresh=True) or {}).get("stocks", {})
+    stocks = {i: old[i] for i in members if i in old}
+    first = complete = False
+    # One stock's candles at a time: holding all of them would not fit in the Lambda's memory.
+    for days_back in (FIRST_PASS_DAYS, signals.KEEP_DAYS):
+        complete = _pass(stocks, members, candles, today - timedelta(days=days_back), days_back == FIRST_PASS_DAYS, stop, notes)
+        first = first or complete
+        if not complete:
+            break
+    bundles.save(name, {"stocks": stocks})
+    year = today - timedelta(days=FIRST_PASS_DAYS)
+    current = signals.version()
+    return {"part": event["part"], "first": first, "complete": complete, "notes": notes, "stored": len(stocks),
+            "ready": sum(1 for e in stocks.values() if e.get("version") == current and e["done"] and not signals.missing(e, year))}
+
+
 def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | None = None, deadline: float | None = None,
-        fetch: Callable[[str], list[dict]] = nse_eod.fetch_index_list) -> dict:
-    """deadline: time.monotonic() value at which the function would be cut off."""
+        fetch: Callable[[str], list[dict]] = nse_eod.fetch_index_list, invoke: Callable[[dict], dict] | None = None, parallel: int = 1) -> dict:
+    """deadline: time.monotonic() value at which the function would be cut off. invoke: runs one part somewhere else
+    (a Lambda of its own), `parallel` at a time; without it the parts run here, one after the other."""
+    started = time.monotonic()
     today = today or datetime.now(IST).date()
     notes: dict[str, str] = {}
     indices = load_indices(store, today, fetch, notes)
     members = {m["isin"]: m["symbol"] for rows in indices.values() for m in rows}
     if not members:
         return {"error": "no index list yet", "notes": notes}
-    version = signals.version()
-    ready = bundles.load("ready")
-    if ready and ready["version"] == version:
-        name, bundle = "ready", ready
-    else:
-        name, bundle = "building", bundles.load("building")
-        if not bundle or bundle["version"] != version:
-            bundle = {"version": version, "stocks": {}}
-    stop = (lambda: time.monotonic() > deadline - SAVE_RESERVE_S) if deadline else (lambda: False)
+    parts: dict[int, dict[str, str]] = {}
+    for isin, sym in members.items():
+        parts.setdefault(part_of(isin), {})[isin] = sym
+    done: dict[int, dict] = {}
 
-    stocks: dict[str, dict] = bundle["stocks"]
-    first = complete = False
-    # One stock's candles at a time: holding all of them would not fit in the Lambda's memory.
-    for days_back in (FIRST_PASS_DAYS, signals.KEEP_DAYS):
-        complete = _pass(stocks, members, candles, today - timedelta(days=days_back), days_back == FIRST_PASS_DAYS, stop, notes)
-        if days_back == FIRST_PASS_DAYS:
-            first = complete
-        if not complete:
-            break
-    year = (today - timedelta(days=FIRST_PASS_DAYS)).isoformat()
-    ready_n = sum(1 for e in stocks.values() if e["done"] and set(d for d in e["days"] if d >= year) <= set(e["done"]))
-    bundle.update(indices={k: [m["isin"] for m in v] for k, v in indices.items()}, as_of=today.isoformat(), stocks_ready=ready_n,
-                  stocks_total=len(members), nifty={signals.ist_day(c).isoformat(): c.close for c in candles.load(NIFTY, "1d")})
-    if name == "building" and first and stocks:
-        bundles.save("ready", bundle)
-        bundles.save("building", {"version": "", "stocks": {}})
-    else:
-        bundles.save(name, bundle)
-    calls = {r.key: sum(len({s[5] for s in signals.view(e, r.key)["signals"].values()}) for e in stocks.values()) for r in RULES}
-    return {"as_of": today.isoformat(), "partial": not complete, "stocks_ready": ready_n, "stocks_total": len(members),
-            "no_candles": len(members) - len(stocks), "setups_with_a_call": calls["now"],
-            "calls_by_rules": calls, "notes": notes}
+    def one(n: int) -> dict:
+        left = deadline - time.monotonic() if deadline else None
+        if left is not None and left < MIN_PART_S:
+            return {"part": n, "first": False, "complete": False, "ready": 0, "stored": 0, "notes": {}}
+        event = {"part": n, "members": parts[n], "today": today.isoformat()}
+        if invoke is None:
+            return run_part(event, candles, bundles, deadline)
+        try:
+            return invoke({**event, "seconds": left - MERGE_RESERVE_S if left is not None else None})
+        except Exception as e:  # its work so far is saved; the next run goes on
+            log.exception("backtest part %s failed", n)
+            return {"part": n, "first": False, "complete": False, "ready": 0, "stored": 0, "notes": {f"part {n}": str(e)[:200]}}
+
+    with ThreadPoolExecutor(parallel if invoke else 1) as pool:
+        for f in as_completed([pool.submit(one, n) for n in sorted(parts)]):
+            r = f.result()
+            done[r["part"]] = r
+            notes.update(r["notes"])
+            bundles.save("building", {"stocks_ready": sum(x["ready"] for x in done.values()), "stocks_total": len(members)})
+    first, complete = (all(r[k] for r in done.values()) for k in ("first", "complete"))
+    ready = sum(r["ready"] for r in done.values())
+    calls: dict[str, int] = {}
+    if first and any(r["stored"] for r in done.values()):
+        stocks: dict[str, dict] = {}
+        for n in parts:
+            stocks.update((bundles.load(f"part-{n:02d}", fresh=True) or {}).get("stocks", {}))
+        bundles.save("ready", {"stocks": stocks, "indices": {k: [m["isin"] for m in v] for k, v in indices.items()}, "as_of": today.isoformat(),
+                               "stocks_ready": ready, "stocks_total": len(members),
+                               "nifty": {signals.ist_day(c).isoformat(): c.close for c in candles.load(NIFTY, "1d")}})
+        bundles.save("building", {"stocks_ready": len(members), "stocks_total": len(members)})
+        calls = {r.key: sum(len({s[5] for s in e["rules"][r.key]["signals"].values()}) for e in stocks.values()) for r in CALLED}
+    return {"as_of": today.isoformat(), "partial": not complete, "stocks_ready": ready, "stocks_total": len(members),
+            "no_candles": len(members) - sum(r["stored"] for r in done.values()), "setups_with_a_call": calls.get("now", 0),
+            "calls_by_rules": calls, "seconds": round(time.monotonic() - started), "parallel": parallel, "notes": notes}

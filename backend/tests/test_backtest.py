@@ -1,6 +1,7 @@
 """The Test tab: same calls as the live scan with no later prices, fills and exits, charges, metrics, warnings, the job."""
 from __future__ import annotations
 
+import json
 import math
 import random
 import time
@@ -61,6 +62,10 @@ def walk(seed: int, n: int = 520) -> list[Candle]:
 
 # ---------- the calls ----------
 
+def as_read(res) -> dict:
+    return res.seven_stage.current.model_dump(exclude={"id", "ote_id"})
+
+
 def test_fast_path_gives_the_same_call_as_the_full_analysis():
     """build_decision against build_analysis. Looser stages, on days picked because they give buy calls, plus others."""
     req = AnalysisRequest(symbol="X", seven_stage=StageParams(bias_votes=2, min_rr=1.5, require_open_side=0),
@@ -80,7 +85,8 @@ def test_fast_path_gives_the_same_call_as_the_full_analysis():
                 continue
             assert classify(fast) == classify(full)
             assert buy_order(fast) == buy_order(full)
-            assert fast.seven_stage == full.seven_stage
+            # the replay only keeps the recent sweeps, so the current setup has another id
+            assert as_read(fast) == as_read(full)
             assert (fast.zone_read and fast.zone_read.hold_buy) == (full.zone_read and full.zone_read.hold_buy)
             actions.add(buy_order(fast)["action"])
     assert {"buy", "limit"} <= actions
@@ -379,3 +385,63 @@ def test_job_continues_where_it_stopped_and_serves_the_tab(monkeypatch):
         assert set(after["I0"]["done"]) - set(done["I0"]) == {"2026-12-24"} and after["I1"]["done"] == done["I1"]
     finally:
         app.dependency_overrides.pop(get_bundle_store)
+
+
+def three_stocks() -> tuple[MemoryStore, MemoryCandleStore, dict]:
+    st, cs = MemoryStore(), MemoryCandleStore()
+    for i in range(3):
+        cs.save(f"I{i}", "1d", walk(i, 300))
+    cs.save(NIFTY, "1d", walk(99, 300))
+    return st, cs, dict(today=date(2026, 12, 23), fetch=lambda url: [{"symbol": f"S{i}", "isin": f"I{i}"} for i in range(3)])
+
+
+def test_shares_run_elsewhere_give_the_same_result(monkeypatch):
+    monkeypatch.setattr(job, "FIRST_PASS_DAYS", 20)
+    monkeypatch.setattr(signals, "KEEP_DAYS", 40)
+    st, cs, kw = three_stocks()
+    here, there = BundleStore(), BundleStore()
+    job.run(st, cs, here, **kw)
+
+    def invoke(event):  # as a Lambda does: JSON in, JSON out
+        return json.loads(json.dumps(job.run_part(json.loads(json.dumps(event)), cs, there)))
+
+    r = job.run(st, cs, there, invoke=invoke, parallel=3, **kw)
+    assert not r["partial"] and r["stocks_ready"] == 3 and there.load("ready") == here.load("ready")
+
+    def broken(event):
+        raise RuntimeError("out of memory")
+
+    r = job.run(st, cs, there, invoke=broken, parallel=3, **kw)
+    assert r["partial"] and r["notes"] and there.load("ready") == here.load("ready")  # the previous result stays
+
+
+def test_only_a_new_or_changed_rule_set_is_worked_out_again(monkeypatch):
+    monkeypatch.setattr(job, "FIRST_PASS_DAYS", 20)
+    monkeypatch.setattr(signals, "KEEP_DAYS", 40)
+    st, cs, kw = three_stocks()
+    bs = BundleStore()
+    job.run(st, cs, bs, **kw)
+    want = bs.load("ready")["stocks"]
+    names = {f"part-{job.part_of(i):02d}" for i in want}
+    for n in names:
+        b = bs.load(n, fresh=True)
+        for e in b["stocks"].values():
+            del e["rules"]["half"]
+            e["rules"]["breakout"] = {"version": "old", "signals": {"x": 1}, "setups": {}}
+        bs.save(n, b)
+    asked = []
+    read = signals.read_day
+    monkeypatch.setattr(signals, "read_day", lambda *a: asked.append([r.key for r in a[5]]) or read(*a))
+    r = job.run(st, cs, bs, **kw)
+    assert not r["partial"] and bs.load("ready")["stocks"] == want
+    assert asked and all(k == ["half", "breakout"] for k in asked)
+    asked.clear()
+    job.run(st, cs, bs, **kw)
+    assert not asked
+
+
+def test_a_rule_set_still_loading_is_left_out():
+    entry = signals.blank("X")
+    entry["rules"]["half"]["before"] = "2026-06-01"
+    assert signals.view(entry, "half", "2026-01-01") is None and signals.view(entry, "half", "2026-06-01") is not None
+    assert signals.view({**entry, "rules": {}}, "now") is None

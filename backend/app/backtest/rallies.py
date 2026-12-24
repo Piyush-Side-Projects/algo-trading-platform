@@ -44,7 +44,7 @@ def find(h: list[float], lo: list[float]) -> list[Rally]:
     return out
 
 
-def filled(s: dict, signals: dict[str, list], r: Rally) -> tuple[int, float] | None:
+def filled(s: dict, signals: dict[str, list], r: Rally, min_rr: float = MIN_RR) -> tuple[int, float] | None:
     """The first buy call of the rally that filled: (day index, price)."""
     for i in range(r.lo, r.hi):
         sig = signals.get(s["days"][i])
@@ -55,16 +55,16 @@ def filled(s: dict, signals: dict[str, list], r: Rally) -> tuple[int, float] | N
         if o <= stop:
             continue
         if action == "buy":
-            if (final - o) / (o - stop) >= MIN_RR:
+            if (final - o) / (o - stop) >= min_rr:
                 return i + 1, o
         elif o <= price or low <= price:
             return i + 1, min(o, price)
     return None
 
 
-def read(s: dict, signals: dict[str, list], setups: dict[str, list], r: Rally, dips: bool = True) -> tuple[str, str | None, float | None]:
+def read(s: dict, signals: dict[str, list], setups: dict[str, list], r: Rally, dips: bool = True, min_rr: float = MIN_RR) -> tuple[str, str | None, float | None]:
     """(outcome code, the day bought, % of the rise already over at the buy). `dips`: the rule set needs a dip first."""
-    got = filled(s, signals, r)
+    got = filled(s, signals, r, min_rr)
     if got:
         i, price = got
         return "bought", s["days"][i], round(min(100.0, max(0.0, (price - r.low) / (r.high - r.low) * 100)), 0)

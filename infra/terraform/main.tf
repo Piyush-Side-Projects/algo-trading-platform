@@ -50,7 +50,7 @@ locals {
     }
     backtest = {
       handler     = "app.lambda_handler.backtest"
-      description = "Past calls of every Nifty 500 stock for the Test tab; each run continues where the last one stopped."
+      description = "Past calls of every Nifty 500 stock for the Test tab; calls itself for shares of the stocks, several at a time."
       memory      = 1769 # one full vCPU
       timeout     = 900
       schedule    = "cron(0/20 19-21 ? * MON-FRI *)" # after the evening scan; a run with nothing new ends in seconds

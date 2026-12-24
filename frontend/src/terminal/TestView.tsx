@@ -145,6 +145,7 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
 
       <div className="mb-4">
         <Panel title="Compare rules">
+          {r.updating && <p role="status" className="border-b border-hairline px-3 py-2 text-[12px] text-warn">{r.updating}</p>}
           {r.compare.length > 0 ? <Compare r={r} onRules={onRules} /> : <Empty h={72}>The other rules and the missed rallies are still being worked out for each stock.</Empty>}
         </Panel>
       </div>

@@ -8,9 +8,15 @@ bought at the next open. Stop under the low of the last 10 sessions, half sold a
 """
 from __future__ import annotations
 
+import hashlib
+import inspect
+import json
 from dataclasses import dataclass
 
+from app.analysis.liquidity import LiquidityParams
 from app.analysis.ote import OteParams, RuleTweaks
+from app.analysis.seven_stage import StageParams
+from app.calls.sizing import MIN_RR
 from app.core.models import Candle
 
 BREAKOUT_DAYS, STOP_DAYS, AVERAGE_DAYS = 20, 10, 50
@@ -29,6 +35,22 @@ class RuleSet:
     about: str
     ote: OteParams | None = None
     tweaks: RuleTweaks | None = None
+    stages: StageParams | None = None
+    liquidity: LiquidityParams | None = None
+    min_rr: float = MIN_RR
+    # Only the selling differs, so the calls of another rule set are used.
+    calls_from: str | None = None
+    choch_after_t1: bool = False  # a turned trend sells only once target 1 was reached
+
+    @property
+    def version(self) -> str:
+        """Changes when the calls of this rule set would: only this set is then worked out again."""
+        parts = [self.ote, self.tweaks, self.stages, self.liquidity]
+        text = json.dumps([p.model_dump() if p else None for p in parts], sort_keys=True) + str(self.min_rr)
+        if self.key == "breakout":
+            text += inspect.getsource(breakout) + repr((BREAKOUT_DAYS, STOP_DAYS, AVERAGE_DAYS, BREAKOUT_VOLUME, BREAKOUT_CLOSE,
+                                                        BREAKOUT_MAX_RISK, BREAKOUT_T1_R, BREAKOUT_FINAL_R))
+        return hashlib.sha1(text.encode()).hexdigest()[:8]
 
 
 RULES = [
@@ -42,6 +64,7 @@ RULES = [
     RuleSet("breakout", "Buy breakouts", "No dip needed: buys a strong close above the last 20 days' high, with the stop under the last 10 days' low."),
 ]
 BY_KEY = {r.key: r for r in RULES}
+CALLED = [r for r in RULES if r.calls_from is None]  # the sets with calls of their own
 
 
 def breakout(known: list[Candle]) -> tuple[float, float, float, float] | None:

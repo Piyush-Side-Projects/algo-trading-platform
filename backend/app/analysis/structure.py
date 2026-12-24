@@ -177,17 +177,17 @@ class StructureResult(BaseModel):
     pullbacks: list[Pullback] = []
 
 
-def _strength(candles: list[Candle], i: int, kind: str) -> int:
-    val = (lambda c: c.high) if kind == "high" else (lambda c: -c.low)
-    v = val(candles[i])
+def _strength(vals: list[float], i: int) -> int:
+    """`vals`: the highs, or the lows negated, so the swing is the larger value either way."""
+    v = vals[i]
     left = 0
     for j in range(i - 1, max(-1, i - 1 - MAX_STRENGTH), -1):
-        if val(candles[j]) >= v:
+        if vals[j] >= v:
             break
         left += 1
     right = 0
-    for j in range(i + 1, min(len(candles), i + 1 + MAX_STRENGTH)):
-        if val(candles[j]) > v:
+    for j in range(i + 1, min(len(vals), i + 1 + MAX_STRENGTH)):
+        if vals[j] > v:
             break
         right += 1
     return min(left, right)
@@ -202,14 +202,12 @@ def find_swings(candles: list[Candle], n: int, intermediate: int = 3, major: int
     swings: list[Swing] = []
     last: dict[str, float] = {}
     last_idx: dict[str, int] = {}
+    highs, neg_lows = [c.high for c in candles], [-c.low for c in candles]
     for i in range(n, len(candles) - n):
         c = candles[i]
-        left, right = candles[i - n:i], candles[i + 1:i + 1 + n]
-        for kind, is_swing in (
-            ("high", all(x.high < c.high for x in left) and all(x.high <= c.high for x in right)),
-            ("low", all(x.low > c.low for x in left) and all(x.low >= c.low for x in right)),
-        ):
-            if not is_swing:
+        for kind, vals in (("high", highs), ("low", neg_lows)):
+            v = vals[i]
+            if max(vals[i - n:i]) >= v or max(vals[i + 1:i + 1 + n]) > v:
                 continue
             price = c.high if kind == "high" else c.low
             label = None
@@ -221,7 +219,7 @@ def find_swings(candles: list[Candle], n: int, intermediate: int = 3, major: int
                     label = "HL" if price > prev else "LL" if price < prev else "EL"
             clearance = round(price - last[kind], 4) if kind in last else None
             last[kind] = price
-            strength = _strength(candles, i, kind)
+            strength = _strength(vals, i)
             # Move into the swing: from the opposite extreme since the previous opposite swing
             # (or since the start of the candles it holds on its left, if there is none yet).
             other = "low" if kind == "high" else "high"

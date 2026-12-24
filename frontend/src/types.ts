@@ -391,7 +391,7 @@ export interface TestRuleRow {
 export interface TestRally { symbol: string; low_day: string; high_day: string; rise_pct: number; running: boolean; bought: string | null; late_pct: number | null; why: string }
 export interface TestRallies { rise_pct: number; fall_pct: number; total: number; bought: number; late_pct: number | null; missed: { label: string; count: number }[]; rows: TestRally[] }
 export interface TestResult {
-  status: "ok" | "preparing"; message: string; stocks_ready: number; stocks_total: number;
+  status: "ok" | "preparing"; message: string; updating: string; stocks_ready: number; stocks_total: number;
   as_of: string | null; start: string | null; end: string | null; days: number; universe: string; stocks: number; amount: number; risk_pct: number;
   warnings: string[]; end_value: number; net_profit: number; return_pct: number; cagr_pct: number | null;
   max_drawdown_pct: number | null; max_drawdown_rs: number; nifty_return_pct: number | null; gross_profit: number;

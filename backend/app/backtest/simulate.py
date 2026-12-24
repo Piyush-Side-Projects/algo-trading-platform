@@ -97,9 +97,10 @@ def fit(cash: float, price: float) -> int:
     return max(0, math.floor(cash / (price + buy_charges(price).total) + 1e-9))
 
 
-def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams | None = None) -> Result:
+def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams | None = None,
+             min_rr: float = MIN_RR, choch_after_t1: bool = False) -> Result:
     """`stocks`: entries from signals.py. `days`: the sessions to trade, oldest first; calls from the evening before the
-    first one are used too, if stored."""
+    first one are used too, if stored. `min_rr`, `choch_after_t1`: see rules.py."""
     p = p or RiskParams()
     risk_pct = risk_pct_of(p)
     by = {s["symbol"]: s for s in stocks}
@@ -213,7 +214,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             if not at_open and lo > od.price:
                 continue
             price = o if at_open else od.price
-            if od.action == "buy" and (od.final - price) / (price - od.stop) < MIN_RR:
+            if od.action == "buy" and (od.final - price) / (price - od.stop) < min_rr:
                 continue
             if (p.max_new_trades_day and opened >= p.max_new_trades_day) or week_r.get(week(d), 0.0) <= -p.weekly_limit_r:
                 note(key, "blocked")
@@ -244,7 +245,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             if not ev or t.opened == d:  # the plan is managed from the candle after the entry (calls/manage.py)
                 continue
             if ev[0] == "choch":
-                t.exit_next_open = True
+                t.exit_next_open = t.t1_hit or not choch_after_t1
             elif t.t1_hit and ev[2] > t.opened:
                 t.stop = max(t.stop, round(ev[1] * (1 - TRAIL_BUFFER_PCT / 100), 2))
         eq = equity()
