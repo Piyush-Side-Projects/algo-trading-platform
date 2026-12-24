@@ -430,6 +430,9 @@ def test_filters_against_losing_trades():
     live = run_test(b, 6, "nifty500", lab.AMOUNT)
     assert r.calls >= 60 and (r.live.return_pct, r.live.trades, r.live.skipped) == (round(live.return_pct, 1), live.trades, 0)
     assert len(r.usual) == len(avoid.USUAL) and r.learned and all(f.losers + f.winners == f.skipped for f in [*r.learned, *r.usual])
+    # another order buys the same calls, so the first row is the live setup itself
+    assert [o.label for o in r.orders] == ["Live order", *avoid.FIRST] and (r.orders[0].return_pct, r.orders[0].trades) == (r.live.return_pct, r.live.trades)
+    assert all(0 <= x <= 100 for o in r.orders for x in o.beats_pct)
     assert avoid._worst_third([(float(i), 1.0 if i < 40 else -1.0) for i in range(60)]) == (39.0, True)
     assert avoid._worst_third([(float(i), -1.0 if i < 20 else 1.0) for i in range(60)]) == (20.0, False)
 

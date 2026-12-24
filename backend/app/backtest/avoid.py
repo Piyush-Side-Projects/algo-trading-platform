@@ -27,6 +27,11 @@ from app.backtest.strong import average, true_ranges
 ALONE = 1_000_000  # each call bought by itself with this much, so that whole shares don't matter
 DRAWS = 300
 TRIES = 20
+ORDERS = 100  # random orders of the evening's calls that each order is measured against
+FIRST = {  # which of an evening's calls gets the money first when there isn't enough for all: the ones with the highest of these
+    "Closest to the 1-year high first": lambda x: -x["year_high"], "Farthest from the 1-year high first": lambda x: x["year_high"],
+    "Highest MACD first": lambda x: x["macd"], "Highest weekly RSI first": lambda x: x["rsi_week"],
+}
 LABELS = {
     "rsi14": "RSI, 14 days", "rsi_week": "RSI, 14 weeks", "stoch": "Stochastic %K, 14 days", "boll": "Place in the Bollinger Bands (0 lower, 1 upper)",
     "boll_width": "Width of the Bollinger Bands, % of price", "squeeze": "Bollinger width against its last 120 days (0 to 1)", "macd": "MACD histogram, % of price", "adx": "ADX, 14 days",
@@ -68,6 +73,16 @@ class Filter(BaseModel):
     trades: int
 
 
+class Order(BaseModel):
+    label: str
+    first_half_pct: float
+    second_half_pct: float
+    return_pct: float
+    max_drawdown_pct: float
+    trades: int
+    beats_pct: list[int]  # the share of random orders it beats: 1st half, 2nd half, whole period
+
+
 class Losses(BaseModel):
     calls: int = 0
     won_pct: float | None = None
@@ -76,6 +91,7 @@ class Losses(BaseModel):
     live: Filter | None = None
     learned: list[Filter] = []  # each half's result comes from the limit chosen on the other half
     usual: list[Filter] = []
+    orders: list[Order] = []  # the same calls, another one bought first; none is skipped
 
 
 def ema(xs: list[float], n: int) -> list[float]:
@@ -246,4 +262,35 @@ def losses(stocks: list[dict], days: list[str], amount: float, p: RiskParams, ma
             out.learned.append(tried(f"{key} {' / '.join(learned[0])}", learned[1]))
     for label, (key, limit, above) in USUAL.items():
         out.usual.append(tried(label, {k for k, row in read.items() if _skips(row[key], limit, above)}))
+    out.orders = orders(views, days, amount, p, rule, read, ORDERS)
+    return out
+
+
+def orders(views: list[dict], days: list[str], amount: float, p: RiskParams, rule: RuleSet, read: dict[tuple[str, str], dict], draws: int) -> list[Order]:
+    def run(first) -> tuple[float, float, float, float, int]:
+        """1st half, 2nd half, whole period, deepest fall, trades."""
+        vs = views if first is None else [{**v, "signals": {d: [*x[:6], first(v["symbol"], d)] for d, x in v["signals"].items()}} for v in views]
+        r = simulate(vs, days, amount, p, rule.min_rr, rule.exit, SLIPPAGE_PCT, rule.slots)
+        curve = [x for _, x in r.curve]
+        half, peak, fall = curve[len(days) // 2 - 1], amount, 0.0
+        for x in curve:
+            peak = max(peak, x)
+            fall = min(fall, x / peak - 1)
+        return half / amount - 1, curve[-1] / half - 1, curve[-1] / amount - 1, fall, len(r.trades)
+
+    def by(value):
+        def first(symbol: str, d: str) -> float:
+            try:
+                return value(read[symbol, d])
+            except (KeyError, TypeError):  # not known for this call: bought last
+                return float("-inf")
+        return first
+
+    rnd = random.Random(5)
+    chance = [run(lambda *_: rnd.random()) for _ in range(draws)]
+    out = []
+    for label, first in {"Live order": None, **{k: by(f) for k, f in FIRST.items()}}.items():
+        got = run(first)
+        out.append(Order(label=label, first_half_pct=round(got[0] * 100, 1), second_half_pct=round(got[1] * 100, 1), return_pct=round(got[2] * 100, 1), max_drawdown_pct=round(got[3] * 100, 1), trades=got[4],
+                         beats_pct=[round(100 * sum(got[i] > c[i] for c in chance) / len(chance)) if chance else 0 for i in range(3)]))
     return out

@@ -300,9 +300,10 @@ def _headline(bundles: BundleStore) -> dict:
     filters = "label skipped losers winners r luck_pct best trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct"
     for name, x in results.items():
         if (l := x["avoided"]) and l["live"]:
-            out[f"losses {name}: label skipped losers winners r luck best10 trades return half1 half2 fall random"] = [f"{l['calls']} calls, won {l['won_pct']}%, average {l['average_r']} R",
-                                                                                                                  *text([l["live"], *l["learned"], *l["usual"]], filters)]
-            if name == "nifty500:24":
+            out[f"order {name}: label trades return half1 half2 fall beats"] = text(l["orders"], "label trades return_pct first_half_pct second_half_pct max_drawdown_pct beats_pct")
+            if name == "nifty500:24":  # the log has room for one index
+                out[f"losses {name}: label skipped losers winners r luck best10 trades return half1 half2 fall random"] = [f"{l['calls']} calls, won {l['won_pct']}%, average {l['average_r']} R",
+                                                                                                                      *text([l["live"], *l["learned"], *l["usual"]], filters)]
                 out["indicators: key winners losers r won, by half"] = text(l["splits"], "key winners losers r won")
     out["levers: key trades return half1 half2 fall random"] = {name: text(x["levers"], "key trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct") for name, x in results.items() if x["levers"]}
     out["live setup owned on a price jump"] = {name: x["jumped"] for name, x in results.items() if x["jumped"]}
