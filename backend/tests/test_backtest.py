@@ -15,7 +15,7 @@ from app.analysis.range_liquidity import LiquidityRankParams
 from app.analysis.resample import STEP, weekly
 from app.analysis.seven_stage import StageParams
 from app.analysis.ote import RuleTweaks
-from app.backtest import lab, rallies, report, setups, signals, strong
+from app.backtest import footprints, lab, rallies, report, setups, signals, strong
 from app.backtest.charges import buy_charges, sell_charges
 from app.backtest.rules import BUYS, BY_KEY, CALLED, COMBOS, EXITS, RuleSet, breakout
 from app.backtest.report import months_back, run_test
@@ -25,6 +25,7 @@ from app.calls.sizing import buy_order
 from app.cloud.candles import MemoryCandleStore
 from app.cloud.store import MemoryStore
 from app.core.models import Candle
+from app.data import nse_eod
 from app.jobs import backtest as job
 from app.main import app
 from app.report.report import NIFTY
@@ -507,6 +508,64 @@ def test_early_buys_come_no_later_than_the_20_day_high():
     assert x.trades == 1
 
 
+def quiet_stock() -> tuple[dict, list[str]]:
+    s, days = stock([(p, p * 1.01, p * 0.99, p) for p in (100 + (i % 2) for i in range(160))], {})
+    s["v"] = [1e6] * 160
+    return s, days
+
+
+def test_signs_of_large_buyers():
+    s, days = quiet_stock()
+    fell = {d: 100.0 - i * 0.1 for i, d in enumerate(days)}
+    usual = {d: [40.0, 20_000.0] for d in days}
+    has = lambda bits: {k for k, b in footprints.BIT.items() if bits & b}
+    assert footprints.read(s, fell, {})[-1] & footprints.QUIET
+    assert not has(footprints.read(s, fell, {})[-1]) & {"deliv", "bigday", "size"}  # no delivery file, no such sign
+    assert not has(footprints.read(s, fell, usual)[-1]) & {"deliv", "bigday", "size", "dry"}
+    more = {**usual, **{d: [55.0, 30_000.0] for d in days[-10:]}}
+    assert {"deliv", "size", "holds"} <= has(footprints.read(s, fell, more)[-1])
+    s["v"][-3] = 4e6
+    assert "bigday" in has(footprints.read(s, fell, usual)[-1])
+    s["v"][-10:] = [5e5] * 10
+    assert "dry" in has(footprints.read(s, fell, usual)[-1])
+    whole = footprints.read(s, fell, more)
+    cut = {k: v[:120] if isinstance(v, list) else v for k, v in s.items()}
+    assert footprints.read(cut, fell, more) == whole[:120]  # later days never change an evening
+    s["c"][-1] = 115.0
+    assert footprints.read(s, fell, more)[-1] == 0  # no longer quiet
+
+
+def test_delivery_file_is_read():
+    text = ("SYMBOL, SERIES, DATE1, PREV_CLOSE, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER\n"
+            "AAA, EQ, 23-Dec-2026, 10, 50.00, 200, 500, 45.10\nAAA, BE, 23-Dec-2026, 10, 50, 200, 500, 100\nBBB, EQ, 23-Dec-2026, 10, 50, 200, -, -\n")
+    assert nse_eod.parse_delivery(text) == {"AAA": [45.1, 25_000]}
+
+
+def test_delivery_days_are_read_once_and_a_refusal_stops():
+    bs, asked, days = BundleStore(), [], ["2026-12-21", "2026-12-22", "2026-12-23"]
+
+    def fetch(d):
+        asked.append(d.isoformat())
+        if d.day == 23:
+            raise nse_eod.NotPublished("later")
+        return {"S": [40.0, 1.0], "OTHER": [1.0, 1.0]}
+
+    rows, waiting = job._delivery(bs, days, {"S"}, fetch, None, {})
+    assert rows == {"S": {d: [40.0, 1.0] for d in days[:2]}} and not waiting
+    asked.clear()
+    job._delivery(bs, days, {"S"}, fetch, None, {})
+    assert asked == days[2:]  # only the file that was not out yet
+
+    def refuse(d):
+        asked.append(d)
+        raise nse_eod.NseError("403")
+
+    asked.clear()
+    notes: dict = {}
+    rows, waiting = job._delivery(BundleStore(), [f"2026-11-{i:02d}" for i in range(1, 31)], {"S"}, refuse, None, notes)
+    assert rows == {} and not waiting and len(asked) < 20 and "403" in notes["delivery"]
+
+
 def test_ahead_takes_the_first_of_the_two():
     c = [100.0] * 4
     assert strong.ahead([100, 110, 121, 100], [100, 95, 95, 80], c, 0) is True
@@ -557,7 +616,7 @@ def test_combinations_and_signs():
     assert kept and all(v["signs"][v["days"].index(d)] & need == need for v, d in kept) and len(kept) < sum(len(v["signals"]) for v in seen)
     assert all(r.was_up_pct + r.rose_later_pct + r.fell_pct == pytest.approx(100, abs=1.5) for r in x.losses) and x.losses
     assert {r.key.split(".")[0] for r in x.checks} == set(lab.CHECKED) and [m.key for m in x.money] == list(lab.WATCHED)
-    assert len(x.early) == 5 * 3 and {r.key.split(".")[1] for r in x.early} == {"avg50"}
+    assert len(x.early) == 7 * 3 and {r.key.split(".")[1] for r in x.early} == {"avg50"}
     for m in x.money:  # the base is the row of the same combination
         assert m.returns[1] == pytest.approx(rule_return(b, m.key), abs=0.06)
 

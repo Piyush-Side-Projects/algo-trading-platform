@@ -12,6 +12,8 @@ ENTRIES: those of setups.py, and these, all with the stop 2 average day-ranges (
 - high10, base, surge, back20: EARLY ways into a rise, for any stock: a close above its last 10 days' high; the same out of a
   quiet range (moves of the last 2 weeks under 3/4 of the usual); a rise of 4% or more on 2x volume that closes near the
   day's high; a close back above the 20-day average, and above the day before's high, after 5 days under it.
+- prints3, prints4 (EARLY too): 3 or 4 signs of large buyers (footprints.py) on one of the last 5 evenings, then a close above
+  the last 5 days' high.
 - wide: any stock that closes above its last 20 days' high. The widest net, to see what the filters above are worth.
 
 MOMENTUM (`ranking`) is worked out for the tested index, not here: on the first session of each month or week, the MOM_BUY
@@ -30,7 +32,7 @@ from bisect import bisect_left
 from datetime import date
 from statistics import fmean, pstdev
 
-from app.backtest import setups
+from app.backtest import footprints, setups
 
 SIGNS = [
     ("rs3", "Among the strongest 20% of stocks over 3 months"),
@@ -50,7 +52,7 @@ SIGNS = [
 ]
 BIT = {k: 1 << i for i, (k, _) in enumerate(SIGNS)}
 KNOWN = 1 << len(SIGNS)  # enough candles to read the signs, and enough trading to buy
-EARLY = ("high10", "base", "surge", "back20")
+EARLY = ("high10", "base", "surge", "back20", "prints3", "prints4")
 ENTRIES = ("lead", "top", "wide", *EARLY, *setups.ENTRIES)
 # facts about a session, kept in the market's number only
 WEEK, MONTH, OVER200, OVER50 = (KNOWN << n for n in range(1, 5))
@@ -98,9 +100,10 @@ def _ranks(values: dict[str, dict[str, float]]) -> dict[str, dict[str, float]]:
     return out
 
 
-def enrich(stocks: dict[str, dict], nifty: dict[str, float], sectors: dict[str, str] | None = None) -> dict[str, int]:
+def enrich(stocks: dict[str, dict], nifty: dict[str, float], sectors: dict[str, str] | None = None,
+           daily: dict[str, dict[str, list[float]]] | None = None) -> dict[str, int]:
     """Adds `signs` (one number a day) and `strong` (buys per entry, like the signals of a rule set) to every stock.
-    Returns the market's own signs per day."""
+    Returns the market's own signs per day. sectors: per entry. daily: per symbol, see footprints.read."""
     m3: dict[str, dict[str, float]] = {}
     m1: dict[str, dict[str, float]] = {}
     over: dict[str, list[int]] = {}
@@ -145,6 +148,7 @@ def enrich(stocks: dict[str, dict], nifty: dict[str, float], sectors: dict[str, 
             market[d] |= OVER50
     rising = _sectors(stocks, sectors or {})
     for k, s in stocks.items():
+        s["prints"] = footprints.read(s, nifty, (daily or {}).get(s["symbol"], {}))
         s["signs"], s["strong"] = _read(k, s, avg20[k], r3, m1, month, market, rising.get((sectors or {}).get(k, ""), set()))
         s["score"] = _scores(s, market)
     return market
@@ -264,6 +268,9 @@ def _read(k: str, s: dict, a20: list, r3: dict, m1: dict, month: dict[str, float
             found.append("surge")
         if c[i] > max(a20[i], h[i - 1]) and all(c[j] < a20[j] for j in range(i - 5, i)):
             found.append("back20")
+        if c[i] > max(h[i - 5:i]):
+            most = max(footprints.count(x) for x in s["prints"][i - 4:i + 1])
+            found += [name for name, n in (("prints3", 3), ("prints4", 4)) if most >= n]
         if found:
             # the last value ranks the day's buys when there isn't money for all of them
             sig = ["buy", c[i], round(c[i] - risk, 2), round(c[i] + T1_R * risk, 2), round(c[i] + FINAL_R * risk, 2), d, round(rs, 3)]

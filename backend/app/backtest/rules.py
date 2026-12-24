@@ -76,6 +76,8 @@ BUYS = {
     "base": ("Out of a quiet range", "A stock with smaller moves than usual over 2 weeks closes above its last 10 days' high."),
     "surge": ("Jump on volume", "Any stock that rises 4% or more on twice its usual volume and closes near the day's high."),
     "back20": ("Back above its 20-day average", "A stock closes back above its 20-day average after 5 days or more under it."),
+    "prints3": ("3 signs of large buyers", "A quiet stock with 3 signs of large buyers closes above its last 5 days' high."),
+    "prints4": ("4 signs of large buyers", "A quiet stock with 4 signs of large buyers closes above its last 5 days' high."),
     "mom": ("Momentum, monthly", "On the first session of each month, the 10 stocks with the best 6 and 12 month rise for how much they swing, a tenth of the money each."),
     "momw": ("Momentum, weekly", "The same ranking on the first session of each week."),
     "bounce": ("Fallen stock, 5% bounce", f"{FALLEN} turns up 5% from its lowest price."),

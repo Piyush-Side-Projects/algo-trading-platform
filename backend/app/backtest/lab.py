@@ -19,7 +19,7 @@ from statistics import quantiles
 
 from pydantic import BaseModel
 
-from app.backtest import rallies
+from app.backtest import footprints, rallies
 from app.backtest.report import SLIPPAGE_PCT, Count, RuleRow, period, rule_row, views_of
 from app.backtest.rules import BUYS, BY_KEY, COMBOS, RANKED, RANKINGS
 from app.backtest.setups import ENTRIES, FALLEN, UNDER, dips
@@ -41,6 +41,7 @@ WATCHED = ("lead.avg50.nifty50", "top.avg50.checks", "mom.rank.all", "mom.cash20
 CHECKED = {**dict.fromkeys(("lead", "top", "wide"), "avg50"), **dict.fromkeys(RANKINGS, "rank")}
 AMOUNTS, EXTRA = (50_000, 100_000, 150_000, 200_000), 100_000
 FOLLOW = 120  # sessions a recovery is followed
+BEFORE = 10  # sessions before the low of a rise in which the signs of large buyers are looked for
 AFTER = 60  # sessions a losing trade is followed after its sale
 
 
@@ -133,6 +134,9 @@ class Lab(BaseModel):
     passed: int = 0  # made money in both halves with MIN_TRADES trades
     combos: list[RuleRow] = []
     ideas: list[RuleRow] = []  # every way to buy with its best way to sell and market
+    prints: list[SignRow] = []  # signs of large buyers while the stock was still quiet: rallies_pct is of the evenings just before a rise
+    print_groups: list[SignRow] = []  # two or three together, the best of the first half
+    prints_up_pct: float | None = None  # the chance on any quiet evening
     dips: list[DipRow] = []
     average_dips: float | None = None  # the dip at which the falls that turned did so
     today: RuleRow | None = None
@@ -158,6 +162,7 @@ def build(bundle: dict, months: int, universe: str, params: RiskParams | None = 
     found = [(s, x) for s in stocks for x in rallies.find(s["h"], s["l"]) if days[0] <= s["days"][x.lo] <= days[-1]]
     out = Lab()
     _signs(out, stocks, days, found)
+    _prints(out, stocks, days, found)
     _dips(out, stocks, days)
     _bottoms(out, stocks, days, bundle["market"])
     rows = []
@@ -283,6 +288,47 @@ def _dips(out: Lab, stocks: list[dict], days: list[str]) -> None:
         out.dips.append(DipRow(dip=n, cases=len(x), fallen_pct=round(sum(f for _, f, _ in x) / len(x) * 100, 1), turned_pct=_pct(sum(t for _, t in known), len(known)),
                                first_half_pct=half(False), second_half_pct=half(True), share_pct=_pct(turns[n], total)))
     out.average_dips = round(sum(n * k for n, k in turns.items()) / total, 1) if total else None
+
+
+def _prints(out: Lab, stocks: list[dict], days: list[str], found: list[tuple[dict, rallies.Rally]]) -> None:
+    middle = days[len(days) // 2]
+    seen: Counter = Counter()
+    known: Counter = Counter()
+    rose: Counter = Counter()
+    for s in stocks:
+        for i, d in enumerate(s["days"]):
+            bits = s["prints"][i]
+            if not bits & footprints.QUIET or not s["signs"][i] & KNOWN or not days[0] <= d <= days[-1]:
+                continue
+            seen[bits] += 1
+            up = ahead(s["h"], s["l"], s["c"], i)
+            if up is not None:
+                known[bits, d >= middle] += 1
+                rose[bits, d >= middle] += up
+    before: Counter = Counter()  # the quiet evenings from BEFORE sessions before the low until it closed 5% above it
+    for s, x in found:
+        start = next((i for i in range(x.lo, x.hi + 1) if s["c"][i] >= x.low * STARTED), x.lo)
+        for i in range(max(0, x.lo - BEFORE), start + 1):
+            if s["prints"][i] & footprints.QUIET and s["signs"][i] & KNOWN:
+                before[s["prints"][i]] += 1
+    total, starts = sum(seen.values()), sum(before.values())
+    out.prints_up_pct = _pct(sum(rose.values()), sum(known.values()))
+
+    def row(mask: int, label: str) -> tuple[SignRow, int]:
+        n = [sum(c for (b, h), c in known.items() if h == half and b & mask == mask) for half in (False, True)]
+        r = [sum(c for (b, h), c in rose.items() if h == half and b & mask == mask) for half in (False, True)]
+        part = lambda xs, whole: _pct(sum(c for b, c in xs.items() if b & mask == mask), whole) or 0.0
+        return SignRow(label=label, rallies_pct=part(before, starts), all_pct=part(seen, total), up_pct=_pct(sum(r), sum(n)),
+                       first_half_pct=_pct(r[0], n[0]), second_half_pct=_pct(r[1], n[1])), min(n)
+
+    out.prints = sorted((row(footprints.BIT[k], label)[0] for k, label in footprints.PRINTS), key=lambda x: -(x.up_pct or 0))
+    groups = []
+    for size in (2, 3):
+        for picked in combinations(footprints.PRINTS, size):
+            x, least = row(sum(footprints.BIT[k] for k, _ in picked), " + ".join(label.split(":")[0] for _, label in picked))
+            if least >= MIN_DAYS:
+                groups.append(x)
+    out.print_groups = sorted(groups, key=lambda x: -(x.first_half_pct or 0))[:GROUPS]
 
 
 def _bottoms(out: Lab, stocks: list[dict], days: list[str], market: dict[str, int]) -> None:
