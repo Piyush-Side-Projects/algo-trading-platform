@@ -10,12 +10,18 @@ Both limits are the plain middle, not values picked because they fitted the past
 under its 50-day average, so weak evenings are already cash for new buys.
 
 `LEVERS` stay few on purpose: each is one idea with one setting.
+
+`GAUGES` are two other ways to tell a good evening from a bad one, each tried with the same four `PLANS`:
+- working: the middle breakout of the last 20 sessions is above its buy price, so breakouts pay at the moment;
+- quiet: the Nifty 50 moved less a day over 20 sessions than it usually did in the year before.
 """
 from __future__ import annotations
 
+import math
 import random
 from bisect import bisect_left, bisect_right
-from statistics import fmean, median
+from datetime import date, timedelta
+from statistics import fmean, median, pstdev
 
 from pydantic import BaseModel
 
@@ -28,6 +34,15 @@ from app.report.report import max_drawdown_pct
 KINDS = ("strong", "choppy", "weak")
 WIDER = 1.5  # x the usual distance of the stop-loss
 BEST_OF_SECTOR = 3
+GAUGE_DAYS = 20
+GAUGES = {"working": "Recent breakouts are above their buy price", "quiet": "The Nifty 50 is calmer than usual"}
+PLANS = {  # (share of the usual risk on a good evening, on a bad one); 0 = no buys
+    "cash": (1.0, 0.0),
+    "half": (1.0, 0.5),
+    "double": (2.0, 1.0),
+    "both": (2.0, 0.5),
+}
+GAUGED = ("lead.weak50.nifty50", "lead.week40.nifty50")  # the live setup, and the same buys held longer
 FOLLOW = 60  # sessions a breakout is followed
 TRIES = 30
 LEVERS = {
@@ -53,6 +68,18 @@ class LeverRow(BaseModel):
     second_half_pct: float
     max_drawdown_pct: float | None
     random_pct: float | None = None  # the middle of TRIES runs with each evening's calls in a random order
+
+
+class GaugeRow(BaseModel):
+    """What the breakouts did that came on good or bad evenings of a gauge, or in calm or jumpy stocks, in one half."""
+    gauge: str
+    group: str
+    half: int
+    evenings: int | None
+    calls: int
+    up_pct: float | None  # as in KindRow
+    stopped_pct: float | None
+    wide_stopped_pct: float | None
 
 
 class KindRow(BaseModel):
@@ -114,19 +141,19 @@ def levers(stocks: list[dict], days: list[str], amount: float, p: RiskParams, ma
     views = views_of(stocks, rule, days[0], market)
     if None in views:
         return []
-    kind, top, mid = kinds(market), best_of_sector(stocks), len(days) // 2
-    rows = []
-    for key, label in LEVERS.items():
-        left, risk, size, out = lever(key, views, kind, top)
-        run = lambda v: simulate(v, days, amount, p, rule.min_rr, rule.exit, SLIPPAGE_PCT, rule.slots, scale=(risk, size, out))
-        r: Result = run(left)
-        values = [v for _, v in r.curve]
-        rnd = random.Random(key)
-        luck = [run([{**v, "signals": {d: [*x[:6], rnd.random()] for d, x in v["signals"].items()}} for v in left]).curve[-1][1] for _ in range(tries)]
-        rows.append(LeverRow(key=key, label=label, trades=len(r.trades), return_pct=round((values[-1] / amount - 1) * 100, 1), first_half_pct=round((values[mid - 1] / amount - 1) * 100, 1),
-                             second_half_pct=round((values[-1] / values[mid - 1] - 1) * 100, 1), max_drawdown_pct=max_drawdown_pct([amount, *values]),
-                             random_pct=round((median(luck) / amount - 1) * 100, 1) if luck else None))
-    return rows
+    kind, top = kinds(market), best_of_sector(stocks)
+    return [_lever_row(key, label, left, days, amount, p, rule, scale, tries) for key, label in LEVERS.items() for left, *scale in [lever(key, views, kind, top)]]
+
+
+def _lever_row(key: str, label: str, views: list[dict], days: list[str], amount: float, p: RiskParams, rule: RuleSet, scale: tuple | None, tries: int) -> LeverRow:
+    run = lambda v: simulate(v, days, amount, p, rule.min_rr, rule.exit, SLIPPAGE_PCT, rule.slots, scale=scale)
+    r: Result = run(views)
+    values, mid = [v for _, v in r.curve], len(days) // 2
+    rnd = random.Random(key)
+    luck = [run([{**v, "signals": {d: [*x[:6], rnd.random()] for d, x in v["signals"].items()}} for v in views]).curve[-1][1] for _ in range(tries)]
+    return LeverRow(key=key, label=label, trades=len(r.trades), return_pct=round((values[-1] / amount - 1) * 100, 1), first_half_pct=round((values[mid - 1] / amount - 1) * 100, 1),
+                    second_half_pct=round((values[-1] / values[mid - 1] - 1) * 100, 1), max_drawdown_pct=max_drawdown_pct([amount, *values]),
+                    random_pct=round((median(luck) / amount - 1) * 100, 1) if luck else None)
 
 
 def _follow(s: dict, i: int, up: float, stop: float) -> bool | None:
@@ -178,4 +205,81 @@ def followed(stocks: list[dict], days: list[str], market: dict[str, int], nifty:
                                calls=len(got), up_pct=share([g[0] for g in got], True), stopped_pct=share([g[1] for g in got], False), wide_stopped_pct=share([g[2] for g in got], False),
                                leading_up_pct=share([g[0] for g in got if g[3]], True), other_up_pct=share([g[0] for g in got if not g[3]], True), best_up_pct=share([g[0] for g in got if g[4]], True),
                                sectors=[f"{name} {x * count * 100:+.0f}%" for x, name in ranked[:4]]))
+    return out
+
+
+def gauges(stocks: list[dict], days: list[str], market: dict[str, int], nifty: dict[str, float]) -> dict[str, dict[str, bool]]:
+    """gauge -> evening -> good. Read from closes up to that evening. An evening it can't be read on is left out, and counts as good."""
+    known = sorted(nifty)
+    moves = [nifty[b] / nifty[a] - 1 for a, b in zip(known, known[1:])]
+    size = [pstdev(moves[max(0, i - GAUGE_DAYS + 1):i + 1]) if i >= GAUGE_DAYS - 1 else None for i in range(len(moves))]
+    quiet = {}
+    for i, x in enumerate(size):
+        year = [y for y in size[max(0, i - 250):i] if y is not None]
+        if x is not None and len(year) >= 60:
+            quiet[known[i + 1]] = x < median(year)
+    since = (date.fromisoformat(days[0]) - timedelta(days=60)).isoformat()
+    views = views_of(stocks, BY_KEY["lead.weak50.all"], since, market)
+    place = {d: i for i, d in enumerate(d for d in known if d >= since)}
+    sums: dict[str, list[float]] = {}
+    for v in views if None not in views else ():
+        for d in v["signals"]:
+            i = bisect_right(v["days"], d)
+            for j in range(i, len(v["days"])):  # from the day of the buy, for as long as the call is one of the recent ones
+                day = v["days"][j]
+                if d not in place or place.get(day, math.inf) - place[d] > GAUGE_DAYS:
+                    break
+                sums.setdefault(day, []).append(v["c"][j] / v["o"][i] - 1)
+    return {"working": {d: median(x) > 0 for d, x in sums.items()}, "quiet": quiet}
+
+
+def gauged(stocks: list[dict], days: list[str], amount: float, p: RiskParams, market: dict[str, int], nifty: dict[str, float], tries: int = TRIES) -> list[LeverRow]:
+    good, rows = gauges(stocks, days, market, nifty), []
+    for name in GAUGED:
+        rule = BY_KEY[name]
+        views = views_of(stocks, rule, days[0], market)
+        if None in views:
+            continue
+        rows.append(_lever_row(name, rule.label, views, days, amount, p, rule, None, tries))
+        for g, label in GAUGES.items():
+            for plan, (up, down) in PLANS.items():
+                risk = {d: up if ok else down for d, ok in good[g].items()}
+                left = [{**v, "signals": {d: x for d, x in v["signals"].items() if risk.get(d, 1.0)}} for v in views]
+                rows.append(_lever_row(f"{name} {g} {plan}", f"{label}: {plan}", left, days, amount, p, rule, (risk, {d: min(1.0, x) for d, x in risk.items()}, set()), tries))
+    return rows
+
+
+def _range_pct(s: dict, i: int) -> float:
+    """The average day's high to low over the last GAUGE_DAYS sessions up to i, in % of the close."""
+    a = max(0, i - GAUGE_DAYS + 1)
+    return fmean(s["h"][j] - s["l"][j] for j in range(a, i + 1)) / s["c"][i] * 100
+
+
+def gauge_rows(stocks: list[dict], days: list[str], market: dict[str, int], nifty: dict[str, float]) -> list[GaugeRow]:
+    """Every breakout, also those bought by nobody because the Nifty 50 is weak."""
+    views = views_of(stocks, BY_KEY["lead.weak50.all"], days[0], market)
+    if None in views or not nifty:
+        return []
+    good, mid = gauges(stocks, days, market, nifty), len(days) // 2
+    place = {d: i for i, d in enumerate(days)}
+    calls = []
+    for v in views:
+        for d, x in v["signals"].items():
+            i = bisect_right(v["days"], d)
+            if d in place and i < len(v["days"]):
+                o, risk = v["o"][i], x[1] - x[2]
+                calls.append((d, int(place[d] >= mid), _range_pct(v, i - 1), _follow(v, i, o * 1.2, o * 0.9), _follow(v, i, o + risk, o - risk), _follow(v, i, o + risk, o - WIDER * risk)))
+    share = lambda xs, want: round(100 * sum(x is want for x in xs) / len(xs), 1) if xs else None
+    row = lambda gauge, group, half, evenings, got: GaugeRow(gauge=gauge, group=group, half=half + 1, evenings=evenings, calls=len(got), up_pct=share([c[3] for c in got], True),
+                                                             stopped_pct=share([c[4] for c in got], False), wide_stopped_pct=share([c[5] for c in got], False))
+    ranges = sorted(c[2] for c in calls)
+    cut = [ranges[len(ranges) * k // 3] for k in (1, 2)] if ranges else [0.0, 0.0]
+    out = []
+    for half, span in enumerate((days[:mid], days[mid:])):
+        for g in GAUGES:
+            for ok in (True, False):
+                evenings = {d for d in span if good[g].get(d) is ok}
+                out.append(row(g, "good" if ok else "bad", half, len(evenings), [c for c in calls if c[0] in evenings]))
+        for k, name in enumerate(("calm", "middle", "jumpy")):
+            out.append(row("stock", name, half, None, [c for c in calls if c[1] == half and (c[2] >= cut[0]) + (c[2] >= cut[1]) == k]))
     return out

@@ -274,7 +274,9 @@ def _headline(bundles: BundleStore) -> dict:
     out["why: label, 1st half, 2nd half"] = {name: text(x["why"], "label first second") for name, x in results.items() if name.endswith(":24") or name == "nifty500:12"}
     out["levers: key trades return half1 half2 fall random"] = {name: text(x["levers"], "key trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct") for name, x in results.items() if x["levers"]}
     out["live setup owned on a price jump"] = {name: x["jumped"] for name, x in results.items() if x["jumped"]}
+    out["gauged: key trades return half1 half2 fall random"] = {name: text(x["gauged"], "key trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct") for name, x in results.items() if x["gauged"]}
     if two := results.get("nifty500:24"):
+        out["gauges: gauge group half evenings calls up20 stopped widestopped"] = text(two["gauges"], "gauge group half evenings calls up_pct stopped_pct wide_stopped_pct")
         out["market: kind half evenings nifty stock calls up20 stopped widestopped leading other best sectors"] = text(two["kinds"], "kind half evenings nifty_pct stock_pct calls up_pct stopped_pct wide_stopped_pct leading_up_pct other_up_pct best_up_pct sectors")
     out["large companies"] = (results.get("nifty500:24") or {}).get("large", [])
     for name, x in results.items():
