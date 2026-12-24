@@ -30,7 +30,7 @@ MIN_CAGR_DAYS = 90
 SLIPPAGE_PCT = 0.1  # how much worse than the shown price a market order fills, each way
 HISTORY_SLACK_DAYS = 10  # holidays around the start of the stored history
 MIN_XIRR_DAYS = 90
-# What the tab shows next to the live setup: the live buys sold later, then other ways to trade.
+# Other setups the job works out next to the live one, for its log only (lab.py).
 COMPARED: list[tuple[str, str, str]] = [
     ("lead.week40.nifty50", "Live buys, held longer", "The same buys. Sold at the stop-loss, or after two weekly closes in a row under the 40-week average (about 200 days)."),
     ("lead.week40.sector", "Rising sectors, held longer", "The same breakouts, bought only in rising sectors instead of a rising Nifty. Sold like the row above."),
@@ -39,7 +39,8 @@ COMPARED: list[tuple[str, str, str]] = [
     ("now", "Old 7-step rules", "What live calls followed before the live setup."),
 ]
 # The indices the setups are measured against (jobs/backtest.py reads their closes, by NSE's name).
-INDEXES = [("nifty50", "Nifty 50"), ("nifty500", "Nifty 500"), ("midcap150", "Nifty Midcap 150"), ("smallcap250", "Nifty Smallcap 250"), ("momentum30", "Nifty200 Momentum 30")]
+INDEXES = [("nifty50", "Nifty 50"), ("next50", "Nifty Next 50"), ("nifty500", "Nifty 500"), ("midcap150", "Nifty Midcap 150"), ("smallcap250", "Nifty Smallcap 250"),
+           ("momentum30", "Nifty200 Momentum 30"), ("bank", "Nifty Bank")]
 
 
 class TradeRow(BaseModel):
@@ -174,7 +175,7 @@ class TestResult(BaseModel):
     rules: str = ""
     rules_label: str = ""
     live: str = ""  # the rule set live calls follow
-    compare: list[RuleRow] = []  # the live setup, then COMPARED
+    compare: list[RuleRow] = []  # the setup on screen, to read next to `indexes`
     indexes: list[RuleRow] = []  # INDEXES, bought on the first day and held
     lines: list[Line] = []
 
@@ -295,13 +296,10 @@ def run_test(bundle: dict, months: int, universe: str, amount: float, params: Ri
     out.rows = sorted((_row(t, r.marks.get(t.symbol) if t.closed is None else None, days[-1]) for t in r.trades), key=lambda x: (x.opened, x.symbol), reverse=True)
     _trade_stats(out)
     out.rules, out.rules_label, out.live = rules, compared(rule)[0], settings.live_rule
-    if all("rules" in s for s in stocks):
-        for x in [BY_KEY[settings.live_rule], *(BY_KEY[k] for k, _, _ in COMPARED if k != settings.live_rule)]:
-            values: list[float] = []
-            if row := rule_row(x, stocks, days, amount, p, [], market, values):
-                row.label, row.about = compared(x)
-                out.compare.append(row)
-                out.lines.append(Line(key=row.key, label=row.label, values=[round(v) for v in values]))
+    if row := rule_row(rule, stocks, days, amount, p, [], market):
+        row.label, row.about = compared(rule)
+        out.compare.append(row)
+    out.lines.append(Line(key=rules, label=out.rules_label, values=[round(v) for v in values]))
     for key, name in INDEXES:
         _index(out, key, name, nifty if key == "nifty50" else (bundle.get("indexes") or {}).get(key) or {}, days)
     return out
@@ -324,7 +322,7 @@ def _index(out: TestResult, key: str, name: str, closes: dict[str, float], days:
 
 
 def compared(rule: RuleSet) -> tuple[str, str]:
-    """(name, what it does) on the Test tab."""
+    """(name, what it does)."""
     if rule.key == settings.live_rule:
         return "Live setup", rule.about
     return next(((name, about) for k, name, about in COMPARED if k == rule.key), (rule.label, rule.about))
