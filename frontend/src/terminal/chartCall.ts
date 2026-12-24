@@ -13,15 +13,15 @@ function fromPosition(p: PositionCall): ChartCall {
   if (p.stop != null) lines.push({ price: p.stop, tone: "stop", label: `Stop ${px(p.stop)}` });
   if (p.t1 != null && !p.t1_hit && p.t1 !== p.target) lines.push({ price: p.t1, tone: "target", label: `T1 ${px(p.t1)}${inR(p.t1, p.avg_price, risk0)}` });
   if (p.target != null) lines.push({ price: p.target, tone: "target", main: true, label: `Target ${px(p.target)}${inR(p.target, p.avg_price, risk0)}` });
-  return { kind: "position", lines, average: p.rule === "breakout" };
+  return { kind: "position", lines };
 }
 
 export function chartCall(row: ScanRow | undefined, pos: PositionCall | undefined): ChartCall | null {
   if (pos) return fromPosition(pos);
-  if (row?.buy) return { kind: "live", average: true, lines: [
+  if (row?.buy) return { kind: "live", lines: [
     { price: row.buy.price, tone: "buy", label: `Breakout close ${px(row.buy.price)}` },
     { price: row.buy.stop, tone: "stop", label: `Stop ${px(row.buy.stop)}` },
   ] };
-  if (row?.list === "radar" && row.beat != null) return { kind: "watch", average: true, lines: [{ price: row.beat, tone: "watch", label: `20-day high ${px(row.beat)}`, sub: "needs a close above" }] };
+  if (row?.list === "radar" && row.beat != null) return { kind: "watch", lines: [{ price: row.beat, tone: "watch", label: `20-day high ${px(row.beat)}`, sub: "needs a close above" }] };
   return null;
 }
