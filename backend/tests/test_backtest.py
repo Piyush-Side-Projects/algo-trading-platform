@@ -15,7 +15,7 @@ from app.analysis.range_liquidity import LiquidityRankParams
 from app.analysis.resample import STEP, weekly
 from app.analysis.seven_stage import StageParams
 from app.analysis.ote import RuleTweaks
-from app.backtest import footprints, lab, rallies, report, setups, signals, strong
+from app.backtest import footprints, lab, rallies, report, setups, signals, stay, strong
 from app.backtest.charges import buy_charges, sell_charges
 from app.backtest.rules import BUYS, BY_KEY, CALLED, COMBOS, EXITS, RuleSet, breakout
 from app.backtest.report import months_back, run_test
@@ -578,6 +578,8 @@ def test_other_ways_to_sell():
     up = [(100 + 2 * i, 103 + 2 * i, 99 + 2 * i, 102 + 2 * i) for i in range(30)]  # 100 to 160
     down = [(160 - 6 * i, 161 - 6 * i, 153 - 6 * i, 154 - 6 * i) for i in range(8)]
     e, days = stock([(100, 101, 99, 100)] * 60 + up + down, {60: ["buy", 102.0, 92.0, 122.0, 202.0, "s"]}, {70: ["choch"]})
+    lags = strong.LAGS_NIFTY | strong.LAGS_SECTOR
+    e["against"] = [lags | strong.SECTOR_DOWN] * len(days)
     got = {x: simulate([e], days[60:], 100_000, FLAT, exit=x).trades[0] for x in EXITS}
     assert got["today"].reason == "choch" and got["today"].closed == days[71]  # the others don't look at the trend turning
     t = got["three"]
@@ -585,6 +587,44 @@ def test_other_ways_to_sell():
     assert got["avg20"].reason == "average" and got["avg20"].closed > days[90] and got["avg20"].t1_hit is False
     assert got["avg50"].closed > got["avg20"].closed
     assert got["atr3"].reason == "trail" and got["atr3"].closed > days[90] and got["atr3"].exits[0]["price"] > 130
+
+
+def test_a_fall_with_the_market_is_held_and_a_weak_stock_is_sold():
+    up = [(100 + i, 102 + i, 99 + i, 101 + i) for i in range(40)]
+    down = [(141 - 3 * i, 142 - 3 * i, 137 - 3 * i, 138 - 3 * i) for i in range(8)]
+    back = [(119 + i, 121 + i, 118 + i, 120 + i) for i in range(30)]
+    lags = strong.LAGS_NIFTY | strong.LAGS_SECTOR
+    e, days = stock([(100, 101, 99, 100)] * 60 + up + down + back, {60: ["buy", 101.0, 91.0, None, 1000.0, "s"]})
+    run = lambda x, against: simulate([{**e, "against": [against] * len(days)}], days[60:], 100_000, FLAT, exit=x).trades[0]
+    sold = run("avg50", 0)
+    assert sold.reason == "average"
+    assert run("weak50", strong.LAGS_NIFTY | strong.SECTOR_DOWN).closed is None  # its sector fell as much
+    assert run("weak50", lags).closed == sold.closed
+    assert run("both50", lags).closed is None and run("both50", strong.SECTOR_DOWN).closed == sold.closed
+    assert run("weak50", 0).stop == sold.stop  # the stop stays
+    n, back_up, fell, stayed = stay.after_sales([sold], {"X": e})
+    assert (n, back_up, fell) == (1, 1, 0) and stayed > 0
+
+
+def test_a_stock_against_the_market_and_its_sector():
+    stocks, nifty = market_of(n=8, bars=120)
+    strong.enrich(stocks, nifty, {k: "IT" for k in list(stocks)[:4]})
+    d = 100
+    c = {k: s["c"][d] / s["c"][d - 20] for k, s in stocks.items()}
+    days = stocks["I0"]["days"]
+    market = nifty[days[d]] / nifty[days[d - 20]]
+    for k, s in stocks.items():
+        assert bool(s["against"][d] & strong.LAGS_NIFTY) == (c[k] < market) and not s["against"][d] & strong.NIFTY_DOWN
+    it = [bool(stocks[f"I{i}"]["against"][d] & strong.LAGS_SECTOR) for i in range(4)]
+    assert 0 < sum(it) < 4  # some do worse than their own sector and some better
+    assert all(bool(stocks[f"I{i}"]["against"][d] & strong.LAGS_SECTOR) == (c[f"I{i}"] < market) for i in range(4, 8))  # no sector: the Nifty
+
+
+def test_the_largest_fall_is_shown_next_to_the_nifty():
+    curve = [("a", 110.0), ("b", 99.0), ("c", 88.0), ("d", 120.0), ("e", 110.0)]
+    f = report.largest_fall(100, curve, {"a": 200.0, "c": 150.0})
+    assert (f.pct, f.start, f.end, f.nifty_pct) == (-20.0, "a", "c", -25.0)
+    assert report.largest_fall(100, [("a", 101.0)], {}) is None
 
 
 def rule_return(b: dict, key: str) -> float:
@@ -617,6 +657,9 @@ def test_combinations_and_signs():
     assert all(r.was_up_pct + r.rose_later_pct + r.fell_pct == pytest.approx(100, abs=1.5) for r in x.losses) and x.losses
     assert {r.key.split(".")[0] for r in x.checks} == set(lab.CHECKED) and [m.key for m in x.money] == list(lab.WATCHED)
     assert len(x.early) == 7 * 3 and {r.key.split(".")[1] for r in x.early} == {"avg50"}
+    assert {r.key for r in x.stay_exits} == {f"{b}.{w}.{m}" for (b, m), ws in stay.COMPARED.items() for w in ws} and x.stay_dips
+    assert all(r.return_pct == pytest.approx(rule_return(b, r.key), abs=0.06) for r in x.stay_exits)
+    assert all(0 <= r.back_pct + r.fell_pct <= 100.1 for r in x.stay_dips)
     for m in x.money:  # the base is the row of the same combination
         assert m.returns[1] == pytest.approx(rule_return(b, m.key), abs=0.06)
 

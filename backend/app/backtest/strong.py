@@ -24,6 +24,9 @@ is weak on the first session of a week, and the ranking is bought again on the f
 
 A sector is rising when the average stock in it is above its own 50-day line (all prices of the sector as one index) and the
 sector did better than half of the others over 3 months.
+
+`against` compares a stock with the Nifty 50 and its sector over the last 20 sessions, for the ways to sell that stay in a stock
+which only falls with everything else. A stock without a sector is compared with the Nifty 50 alone.
 """
 from __future__ import annotations
 
@@ -58,6 +61,8 @@ ENTRIES = ("lead", "top", "wide", *EARLY, *setups.ENTRIES)
 WEEK, MONTH, OVER200, OVER50 = (KNOWN << n for n in range(1, 5))
 CASH = {"cash200": OVER200, "cash50": OVER50}  # the way to sell -> what has to hold for the money to stay in stocks
 BULLISH = OVER200 | OVER50 | BIT["nifty50"]  # all of them: the market in which extra money may go in (lab.py)
+LAGS_NIFTY, LAGS_SECTOR, SECTOR_DOWN, NIFTY_DOWN = (1 << n for n in range(4))  # `against`; down = under its 50-day average
+AGAINST_DAYS = 20
 MIN_SECTOR = 3  # stocks a sector needs
 
 MIN_BARS = 64
@@ -146,22 +151,37 @@ def enrich(stocks: dict[str, dict], nifty: dict[str, float], sectors: dict[str, 
             market[d] |= OVER200
         if d in over50 and over50[d][0] * 2 > over50[d][1]:
             market[d] |= OVER50
-    rising = _sectors(stocks, sectors or {})
+    rising, moves = _sectors(stocks, sectors or {})
+    index = {d: (nc[i] / nc[i - AGAINST_DAYS], nc[i] < n50[i]) for i, d in enumerate(nd) if n50[i] is not None}
     for k, s in stocks.items():
         s["prints"] = footprints.read(s, nifty, (daily or {}).get(s["symbol"], {}))
         s["signs"], s["strong"] = _read(k, s, avg20[k], r3, m1, month, market, rising.get((sectors or {}).get(k, ""), set()))
         s["score"] = _scores(s, market)
+        s["against"] = _against(s, index, moves.get((sectors or {}).get(k, ""), {}))
     return market
 
 
-def _sectors(stocks: dict[str, dict], sectors: dict[str, str]) -> dict[str, set[str]]:
-    """sector -> the days it was rising."""
+def _against(s: dict, index: dict[str, tuple[float, bool]], sector: dict[str, tuple[float, bool]]) -> list[int]:
+    out = [0] * min(AGAINST_DAYS, len(s["c"]))
+    for i in range(AGAINST_DAYS, len(s["c"])):
+        nifty = index.get(s["days"][i])
+        if nifty is None:
+            out.append(0)
+            continue
+        own, group = s["c"][i] / s["c"][i - AGAINST_DAYS], sector.get(s["days"][i], nifty)
+        out.append((own < nifty[0]) * LAGS_NIFTY | (own < group[0]) * LAGS_SECTOR | group[1] * SECTOR_DOWN | nifty[1] * NIFTY_DOWN)
+    return out
+
+
+def _sectors(stocks: dict[str, dict], sectors: dict[str, str]) -> tuple[dict[str, set[str]], dict[str, dict[str, tuple[float, bool]]]]:
+    """sector -> the days it was rising, and sector -> day -> (change over AGAINST_DAYS, under its 50-day average)."""
     moves: dict[str, dict[str, list[float]]] = {}
     for k, s in stocks.items():
         if sectors.get(k):
             for i in range(1, len(s["c"])):
                 moves.setdefault(sectors[k], {}).setdefault(s["days"][i], []).append(s["c"][i] / s["c"][i - 1] - 1)
     above: dict[str, set[str]] = {}
+    changes: dict[str, dict[str, tuple[float, bool]]] = {}
     m3: dict[str, dict[str, float]] = {}
     for name, by_day in moves.items():
         days = sorted(d for d, x in by_day.items() if len(x) >= MIN_SECTOR)
@@ -171,6 +191,7 @@ def _sectors(stocks: dict[str, dict], sectors: dict[str, str]) -> dict[str, set[
             level.append(v)
         a50 = average(level, 50)
         above[name] = {d for i, d in enumerate(days) if a50[i] is not None and level[i] > a50[i]}
+        changes[name] = {d: (level[i] / level[i - AGAINST_DAYS], level[i] < a50[i]) for i, d in enumerate(days) if a50[i] is not None}
         for i in range(63, len(days)):
             m3.setdefault(days[i], {})[name] = level[i] / level[i - 63]
     out: dict[str, set[str]] = {name: set() for name in moves}
@@ -178,7 +199,7 @@ def _sectors(stocks: dict[str, dict], sectors: dict[str, str]) -> dict[str, set[
         for name, beats in row.items():
             if beats >= 0.5 and d in above[name]:
                 out[name].add(d)
-    return out
+    return out, changes
 
 
 def _scores(s: dict, market: dict[str, int]) -> dict[str, list[float]]:

@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from app.backtest.charges import Charges, buy_charges, sell_charges
-from app.backtest.strong import MOM_KEEP
+from app.backtest.strong import LAGS_NIFTY, LAGS_SECTOR, MOM_KEEP, SECTOR_DOWN
 from app.calls.sizing import MIN_RR
 from app.risk.rules import RiskParams
 
@@ -179,20 +179,26 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
     def follow(t: Trade, d: str) -> None:
         """The evening of an open trade under one of the other ways to sell."""
         s, i = by[t.symbol], at[t.symbol][d]
-        if exit in ("avg20", "avg50"):
-            def is_under(j: int) -> bool:
-                closes = s["c"][max(0, j + 1 - int(exit[3:])):j + 1]
-                return s["c"][j] < sum(closes) / len(closes)
+        def is_under(j: int, n: int = 20 if exit == "avg20" else 50) -> bool:
+            closes = s["c"][max(0, j + 1 - n):j + 1]
+            return s["c"][j] < sum(closes) / len(closes)
 
+        def lags() -> bool:
+            return s["against"][i] & (LAGS_NIFTY | LAGS_SECTOR) == LAGS_NIFTY | LAGS_SECTOR
+
+        if exit in ("avg20", "avg50", "weak50", "both50"):
             under = is_under(i)
             if t.opened == d:
                 t.above = i > 0 and not is_under(i - 1)
             # a fallen stock is bought under its average: that counts only once it has closed above
-            t.exit_next_open = under and t.above
+            out = lags() if exit == "weak50" else bool(s["against"][i] & SECTOR_DOWN) if exit == "both50" else True
+            t.exit_next_open = under and t.above and out
             t.above = t.above or not under
         elif slots:
             place = s["rank"].get(d)  # only on the evenings of a ranking
             t.exit_next_open, t.why = place is not None and not 0 < place <= MOM_KEEP, "cash" if place == -1 else "rank"
+            if exit == "weak" and not t.exit_next_open and is_under(i) and lags():
+                t.exit_next_open, t.why = True, "weak"
         elif exit == "atr3":
             a = max(0, i - 13)
             ranges = [max(s["h"][j], s["c"][j - 1]) - min(s["l"][j], s["c"][j - 1]) if j else s["h"][j] - s["l"][j] for j in range(a, i + 1)]

@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { SutraLoader } from "../brand/SutraMark";
 import { useTheme } from "../theme";
-import type { ExitReason, TestBottom, TestDip, TestLab, TestLoss, TestLuck, TestMoney, TestRally, TestRallies, TestResult, TestRuleRow, TestSign, TestTrade, TestTradeSign } from "../types";
+import type { ExitReason, TestBottom, TestDip, TestDipKind, TestExit, TestLab, TestLoss, TestLuck, TestMoney, TestRally, TestRallies, TestResult, TestRuleRow, TestSign, TestTrade, TestTradeSign } from "../types";
 import { Empty, KV, Metric, Panel, ZeroChart } from "./ReportView";
 
 const TIMES: [number, string][] = [[3, "3 months"], [6, "6 months"], [12, "1 year"], [24, "2 years"]];
@@ -143,7 +143,7 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
       <section aria-label="Result" className="mb-4 grid grid-cols-2 rounded-sm border border-hairline bg-panel min-[700px]:grid-cols-3 min-[1600px]:grid-cols-6">
         <Metric label="Profit after charges" value={inr(r.net_profit, true)} tone={r.net_profit} info={`${inr(r.amount)} became ${inr(r.end_value)}, a return of ${pc(r.return_pct)}. Trades still open count at their last close.`} />
         <Metric label="CAGR" value={r.cagr_pct == null ? "–" : pc(r.cagr_pct)} tone={r.cagr_pct} info={r.cagr_pct == null ? "Needs at least 90 days." : "Yearly growth rate of the account, after charges."} />
-        <Metric label="Max drawdown" value={r.max_drawdown_pct == null ? "–" : pc(r.max_drawdown_pct)} tone={r.max_drawdown_pct ? -1 : undefined} info={`Largest fall from a peak: ${inr(r.max_drawdown_rs)}, on daily closing values.`} />
+        <Metric label="Max drawdown" value={r.max_drawdown_pct == null ? "–" : pc(r.max_drawdown_pct)} tone={r.max_drawdown_pct ? -1 : undefined} info={`Largest fall from a peak: ${inr(r.max_drawdown_rs)}, on daily closing values.${r.fall?.nifty_pct != null ? ` From ${day(r.fall.start)} to ${day(r.fall.end)}, while the Nifty 50 moved ${pc(r.fall.nifty_pct)}.` : ""}`} />
         <Metric label="Trades" value={String(r.trades)} info={r.open_trades ? `${closed} closed, ${r.open_trades} still open.` : "Every trade is closed."} />
         <Metric label="Win rate" value={r.win_rate_pct == null ? "–" : `${r.win_rate_pct.toFixed(1)}%`} info={closed ? `${r.wins} won, ${r.losses} lost, after charges.` : "No closed trades yet."} />
         <Metric label="Charges" value={inr(r.charges_total)} info="All Zerodha delivery charges, already taken out of the profit." />
@@ -160,6 +160,7 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
       {r.lab && r.lab.early.length > 0 && <div className="mb-4"><Panel title="Getting into a rise earlier"><Early x={r.lab} total={r.rallies?.total ?? 0} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.prints.length > 0 && <div className="mb-4"><Panel title="Before the rise: signs of large buyers"><Prints x={r.lab} halves={halvesOf(r)} /></Panel></div>}
       {r.lab && r.lab.money.length > 0 && <div className="mb-4"><Panel title="With more or less money"><Money x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
+      {r.lab && r.lab.stay_exits.length > 0 && <div className="mb-4"><Panel title="A held stock falls: stay or get out"><Stay x={r.lab} halves={halvesOf(r)} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.losses.length > 0 && <div className="mb-4"><Panel title="Where the losing trades went wrong"><Losses x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.luck.length > 0 && <div className="mb-4"><Panel title="How much of it was luck"><Luck x={r.lab} picked={r.rules} onRules={onRules} /></Panel></div>}
       {r.lab && r.lab.bottoms.length > 0 && <div className="mb-4"><Panel title="Which signs find the bottom of a fallen stock"><Bottoms x={r.lab} halves={halvesOf(r)} /></Panel></div>}
@@ -499,6 +500,58 @@ function Money({ x, picked, onRules }: { x: TestLab; picked: string; onRules: (r
   );
 }
 
+// stay.py: what followed when a rising stock fell under its average, then the same buys with different ways to sell.
+const some = (v: number | null, show: (v: number) => string) => (v == null ? "–" : show(v));
+function Stay({ x, halves, picked, onRules }: { x: TestLab; halves: Halves; picked: string; onRules: (rules: string) => void }) {
+  const dips = [
+    kd.accessor("label", { header: "Over the last 20 sessions", enableSorting: false, meta: { wrap: true, width: 270 }, cell: (c) => (
+      <><span className="block text-fg">{c.getValue()}</span><span className="block text-fg-2">Nifty {c.row.original.market_up ? "above" : "under"} its 50-day average</span></>
+    ) }),
+    kd.accessor("cases", { header: "Cases", meta: { numeric: true } }),
+    kd.accessor("back_pct", { header: "Recovered", meta: { numeric: true }, cell: (c) => some(c.getValue(), whole) }),
+    kd.accessor("fell_pct", { header: "Fell more", meta: { numeric: true }, cell: (c) => some(c.getValue(), whole) }),
+    kd.accessor("higher_pct", { header: "Higher within 20", meta: { numeric: true }, cell: (c) => some(c.getValue(), whole) }),
+    kd.accessor("after_pct", { header: "After 60", meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue() ?? 0)}>{some(c.getValue(), pc)}</span> }),
+    kd.accessor("low_pct", { header: "Lowest point", meta: { numeric: true }, cell: (c) => some(c.getValue(), pc) }),
+    kd.accessor("first_half_pct", { header: halves[0], meta: { numeric: true }, cell: (c) => some(c.getValue(), whole) }),
+    kd.accessor("second_half_pct", { header: halves[1], meta: { numeric: true }, cell: (c) => some(c.getValue(), whole) }),
+  ];
+  const exits = [
+    ke.accessor("sell", { header: "Way to sell", enableSorting: false, meta: { wrap: true, width: 270 }, cell: (c) => (
+      <button type="button" aria-pressed={c.row.original.key === picked} className="py-1 text-left">
+        <span className={cn("block font-medium first-letter:uppercase", c.row.original.key === picked ? "text-fg" : "text-cta")}>{c.getValue()}</span>
+        <span className="block text-fg-2">{c.row.original.buy}</span>
+      </button>
+    ) }),
+    ke.accessor("return_pct", { header: "Return", meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{pc(c.getValue())}</span> }),
+    ke.accessor("first_half_pct", { header: halves[0], meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{pc(c.getValue())}</span> }),
+    ke.accessor("second_half_pct", { header: halves[1], meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{pc(c.getValue())}</span> }),
+    ke.accessor((r) => r.fall?.pct ?? 0, { id: "fall", header: "Largest fall", meta: { numeric: true }, cell: (c) => pc(c.getValue()) }),
+    ke.accessor((r) => r.fall?.nifty_pct ?? null, { id: "nifty", header: "Nifty then", meta: { numeric: true }, cell: (c) => some(c.getValue(), pc) }),
+    ke.accessor("trades", { header: "Trades", meta: { numeric: true } }),
+    ke.accessor("cost", { header: "Costs", meta: { numeric: true }, cell: (c) => inr(c.getValue()) }),
+    ke.accessor("back_pct", { header: "Recovered", meta: { numeric: true }, cell: (c) => some(c.getValue(), whole) }),
+    ke.accessor("fell_pct", { header: "Fell more", meta: { numeric: true }, cell: (c) => some(c.getValue(), whole) }),
+    ke.accessor("stayed", { header: "Staying", meta: { numeric: true }, cell: (c) => <span className={toneOf(c.getValue())}>{inr(c.getValue(), true)}</span> }),
+  ];
+  return (
+    <>
+      <DataTable className="min-w-[980px]" data={x.stay_dips} columns={dips} rowKey={(r) => `${r.label}${r.market_up}`} />
+      <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
+        Every time a stock closed under its 50-day average after 10 sessions or more above it, from the next open. Recovered or fell: which 10% move came first within 60 sessions. Higher within 20: it closed above that open again within 20 sessions, so buying back would have cost more.
+        The two halves are of Recovered. Selling and buying back costs about {x.swap_pct.toFixed(2)}% of the money in the stock.
+      </p>
+      <div className="border-t border-hairline">
+        <DataTable className="min-w-[1080px]" data={x.stay_exits} columns={exits} rowKey={(r) => r.key} selectedKey={picked} onRowClick={(r) => onRules(r.key)} />
+      </div>
+      <p className="max-w-[110ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
+        Nifty then: what the Nifty 50 did over the days of the largest fall. Costs: all charges and 0.1% slippage each way. Recovered and fell are counted from each sale price.
+        Staying: what the sold shares would have gained or lost over the next 60 sessions, so a loss means that selling was right.
+      </p>
+    </>
+  );
+}
+
 // lab.py: too early, too late, or the wrong stock.
 function Losses({ x, picked, onRules }: { x: TestLab; picked: string; onRules: (rules: string) => void }) {
   const cols = [
@@ -706,7 +759,7 @@ function Months({ r }: { r: TestResult }) {
 }
 
 const REASON: Record<ExitReason, string> = {
-  stop: "Stop-loss", breakeven: "Stop at buy price", trail: "Trailed stop", target: "Final target", choch: "Trend turned", average: "Closed under its average", rank: "Dropped in the ranking", cash: "Moved to cash", open: "Still open",
+  stop: "Stop-loss", breakeven: "Stop at buy price", trail: "Trailed stop", target: "Final target", choch: "Trend turned", average: "Closed under its average", rank: "Dropped in the ranking", cash: "Moved to cash", weak: "Weaker than market and sector", open: "Still open",
 };
 const rc = columnHelper<TestRuleRow>();
 const sc = columnHelper<TestSign>();
@@ -714,6 +767,8 @@ const dc = columnHelper<TestDip>();
 const lc = columnHelper<TestLuck>();
 const bc = columnHelper<TestBottom>();
 const xc = columnHelper<TestLoss>();
+const kd = columnHelper<TestDipKind>();
+const ke = columnHelper<TestExit>();
 const mc = columnHelper<TestMoney>();
 const kc = columnHelper<CheckRow>();
 const tc = columnHelper<TestTradeSign>();

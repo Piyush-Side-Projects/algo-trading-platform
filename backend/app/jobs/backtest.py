@@ -244,6 +244,8 @@ def _headline(bundles: BundleStore) -> dict:
                 "bottoms key cases above held needs half1 half2 timed cases late left": text(x["bottoms"], "key cases above_pct held_pct needs_pct first_half_pct second_half_pct timed_pct timed_cases late_pct left_pct"),
                 "early key calls trades late caught win needs return drawdown": text(x["early"], "key calls trades late_pct rallies_bought win_rate_pct needed_win_pct return_pct max_drawdown_pct"),
                 "prints (any quiet evening %s) before all rose half1 half2" % x["prints_up_pct"]: text(x["prints"] + x["print_groups"], "label rallies_pct all_pct up_pct first_half_pct second_half_pct"),
+                "stay market_up cases back fell higher after low half1 half2 (swap %s)" % x["swap_pct"]: text(x["stay_dips"], "label market_up cases back_pct fell_pct higher_pct after_pct low_pct first_half_pct second_half_pct"),
+                "exits key trades return half1 half2 fall cost sold back fell stayed": text(x["stay_exits"], "key trades return_pct first_half_pct second_half_pct fall cost sold back_pct fell_pct stayed"),
                 "luck": [f"{r['key']} {r['return_pct']} order {list(r['order'].values())} missed {list(r['missed'].values())}" for r in x["luck"]],
                 "losses key losers wasup roselater fell stop lost": text(x["losses"], "key losers was_up_pct rose_later_pct fell_pct stop_pct lost_pct"),
                 "money (amounts, then extra)": text(x["money"], "key returns base_profit base_year_pct base_drawdown_pct times in_pct extra_profit extra_year_pct drawdown_pct")}
