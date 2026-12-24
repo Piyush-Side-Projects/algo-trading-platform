@@ -23,6 +23,12 @@ LINK = "https://nsearchives.nseindia.com/corporate/{}_18122026161439_x.pdf"
     ("Termination of the agreement for acquisition of XYZ", None),
     ("Show cause notice received from SEBI about the acquisition", None),
     ("Trading Window closure", None),
+    ("Acquisition of 'to be incorporated companies'-XBRL. X Limited has informed the Exchange regarding Acquisition of to be incorporated companies", None),
+    ("Update-Acquisition (including agreement to acquire)-XBRL. X Limited has informed the Exchange regarding Update-Acquisition", None),
+    ("Acquisition. X Limited has informed the Exchange about completion of Acquisition", None),
+    ("Updates. Acquisition of 25000 shares by Mr. A, Promoter & Director of the Company.", None),
+    ("Scheme of Arrangement. Filing before the Hon'ble National Company Law Tribunal, Mumbai Bench.", None),
+    ("General Updates. The Board of Directors of the Company in its meeting held on December 18, 2026 has approved the acquisition of Audeline Investments, S.L.", "deal"),
 ])
 def test_which_filings_count(text, kind):
     assert catalysts.kind_of(text) == kind
