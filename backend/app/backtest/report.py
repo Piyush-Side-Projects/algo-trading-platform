@@ -16,10 +16,10 @@ from pydantic import BaseModel
 
 from app.backtest import rallies
 from app.backtest.charges import Charges
-from app.backtest.rules import BY_KEY, RULES, RuleSet
+from app.backtest.rules import BY_KEY, NEEDS, RANKINGS, RULES, RuleSet
 from app.backtest.signals import view
 from app.backtest.simulate import Trade, risk_pct_of, simulate
-from app.backtest.strong import BIT, SIGNS
+from app.backtest.strong import BIT, CASH, ENTRIES, SIGNS, ranking
 from app.report.report import cagr_pct, max_drawdown_pct
 from app.risk.rules import RiskParams
 
@@ -50,7 +50,7 @@ class TradeRow(BaseModel):
     net: float
     result_r: float
     days_held: int
-    reason: str  # stop | breakeven | trail | target | choch | average | rank | open
+    reason: str  # stop | breakeven | trail | target | choch | average | rank | cash | open
     exits: list[dict]
 
 
@@ -92,6 +92,8 @@ class RuleRow(BaseModel):
     avg_loss: float | None = None
     open_profit: float = 0  # part of net_profit that is in trades still open
     full_risk_pct: float | None = None  # the return without the rule that halves the risk after losses in a row (lab.py)
+    calls: int = 0
+    no_money: int = 0  # calls not bought for lack of money
     needed_win_pct: float | None = None  # the win rate at which these wins and losses cancel out
     first_half_trades: int = 0
 
@@ -232,11 +234,17 @@ def period(bundle: dict, months: int, universe: str) -> tuple[list[dict], list[s
 
 def views_of(stocks: list[dict], rule: RuleSet, since: str, market: dict[str, int]) -> list[dict | None]:
     """Every stock with the calls of one rule set, without those on evenings its market filter doesn't allow."""
-    out = [view(s, rule.key, since) for s in stocks]
+    if rule.calls_from in RANKINGS:
+        out = ranking(stocks, market, rule.calls_from == "momw", CASH.get(rule.exit, 0)) if all("score" in s for s in stocks) else [None]
+    else:
+        missing = rule.calls_from in ENTRIES and any("strong" in s and rule.calls_from not in s["strong"] for s in stocks)  # saved by older code
+        out = [None] if missing else [view(s, rule.key, since) for s in stocks]
     if rule.market == "all" or None in out:
         return out
-    bit = BIT[rule.market]
-    return [{**v, "signals": {d: x for d, x in v["signals"].items() if market.get(d, 0) & bit}} for v in out]
+    need = sum(BIT[x] for x in NEEDS[rule.market])
+    if "sector" not in NEEDS[rule.market]:
+        return [{**v, "signals": {d: x for d, x in v["signals"].items() if market.get(d, 0) & need == need}} for v in out]
+    return [{**v, "signals": {d: x for d, x in v["signals"].items() if v["signs"][bisect_left(v["days"], d)] & need == need}} for v in out]
 
 
 def run_test(bundle: dict, months: int, universe: str, amount: float, params: RiskParams | None = None, rules: str = "now") -> TestResult:
@@ -329,7 +337,7 @@ def rule_row(rule: RuleSet, stocks: list[dict], days: list[str], amount: float, 
                    max_drawdown_pct=max_drawdown_pct([amount, *values]), expectancy_r=t.expectancy_r,
                    rallies_bought=len(late), late_pct=round(sum(late) / len(late), 0) if late else None,
                    rallies_traded=sum(any(s["days"][x.lo] < d <= s["days"][x.hi] for d in bought.get(s["symbol"], ())) for s, x in found),
-                   avg_win=t.avg_win, avg_loss=t.avg_loss, open_profit=round(sum(x.net for x in t.rows if not x.closed), 2), needed_win_pct=need, first_half_trades=sum(x.opened <= days[len(days) // 2 - 1] for x in r.trades))
+                   avg_win=t.avg_win, avg_loss=t.avg_loss, open_profit=round(sum(x.net for x in t.rows if not x.closed), 2), calls=r.calls, no_money=r.no_money, needed_win_pct=need, first_half_trades=sum(x.opened <= days[len(days) // 2 - 1] for x in r.trades))
 
 
 def _common(rows: list[TradeRow], stocks: list[dict]) -> list[TradeSign]:

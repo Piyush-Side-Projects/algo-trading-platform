@@ -66,6 +66,7 @@ class Trade:
     left: int = 0
     t1_hit: bool = False
     exit_next_open: bool = False
+    why: str = ""  # of a ranking: why it is sold
     above: bool = False  # closed above the average it is sold under
     proceeds: float = 0.0
     charges: Charges = field(default_factory=Charges)
@@ -90,6 +91,7 @@ class Result:
     no_money: int  # not enough cash, or one share was over a size rule
     blocked: int  # stopped by an account rule (trades a day, weekly loss limit)
     exposure_pct: float  # average share of the account in stocks
+    flows: dict[str, float] = field(default_factory=dict)  # extra money paid in (+) or out (-) after the close
 
 
 def risk_pct_of(p: RiskParams) -> float:
@@ -106,10 +108,12 @@ def fit(cash: float, price: float) -> int:
 
 def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams | None = None,
              min_rr: float = MIN_RR, exit: str = "today", slippage_pct: float = 0.0,
-             slots: int | None = None) -> Result:
+             slots: int | None = None, extra: tuple[float, dict[str, bool]] | None = None) -> Result:
     """`stocks`: entries from signals.py. `days`: the sessions to trade, oldest first; calls from the evening before the
     first one are used too, if stored. `min_rr`, `exit`, `slots`: see rules.py. With
-    `slots` the account rules (new trades a day, weekly limit, half risk) don't apply: every part is bought at once."""
+    `slots` the account rules (new trades a day, weekly limit, half risk) don't apply: every part is bought at once.
+    `extra`: (money, {evening: put it in / take it out}). It is taken out of free cash only, so it can take a while to be back;
+    `Result.flows` has every payment, so that it is never read as profit."""
     p = p or RiskParams()
     risk_pct = risk_pct_of(p)
     by = {s["symbol"]: s for s in stocks}
@@ -130,6 +134,8 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
     week_r: dict[tuple[int, int], float] = {}
     streak, exposure = 0, 0.0
     marks: dict[str, float] = {}
+    flows: dict[str, float] = {}
+    added = 0.0  # extra money still in the account
 
     def note(key: tuple[str, str], what: str) -> None:
         if state.get(key) != "filled":
@@ -184,9 +190,9 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             # a fallen stock is bought under its average: that counts only once it has closed above
             t.exit_next_open = under and t.above
             t.above = t.above or not under
-        elif exit == "rank":
+        elif slots:
             place = s["rank"].get(d)  # only on the evenings of a ranking
-            t.exit_next_open = place is not None and not 0 < place <= MOM_KEEP
+            t.exit_next_open, t.why = place is not None and not 0 < place <= MOM_KEEP, "cash" if place == -1 else "rank"
         elif exit == "atr3":
             a = max(0, i - 13)
             ranges = [max(s["h"][j], s["c"][j - 1]) - min(s["l"][j], s["c"][j - 1]) if j else s["h"][j] - s["l"][j] for j in range(a, i + 1)]
@@ -237,6 +243,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
     if before is not None and before == prior:
         orders = place(before)
 
+    want = False
     for d in days:
         # sales first, then the day's buys
         for t in list(held.values()):
@@ -244,7 +251,7 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
             if b is None:
                 continue
             if t.exit_next_open:
-                sell(t, d, t.left, b[0] * (1 - worse), {"today": "choch", "rank": "rank"}.get(exit, "average"))
+                sell(t, d, t.left, b[0] * (1 - worse), t.why or ("choch" if exit == "today" else "average"))
             else:
                 session(t, d, b)
         opened = 0
@@ -302,6 +309,11 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
                 t.stop = max(t.stop, round(ev[1] * (1 - TRAIL_BUFFER_PCT / 100), 2))
         eq = equity()
         curve.append((d, round(eq, 2)))
+        if extra:
+            want = extra[1].get(d, want)
+            pay = extra[0] - added if want else -min(cash, added)
+            if pay:
+                cash, added, flows[d] = cash + pay, added + pay, pay
         exposure += (eq - cash) / eq if eq > 0 else 0.0
         orders = place(d)
 
@@ -310,4 +322,4 @@ def simulate(stocks: list[dict], days: list[str], amount: float, p: RiskParams |
     outcomes = [v for k, v in state.items() if not (k in waiting and v == "unfilled")]
     return Result(start=amount, curve=curve, trades=trades, marks={t.symbol: marks[t.symbol] for t in held.values()}, charges=total,
                   calls=len(outcomes), unfilled=outcomes.count("unfilled"), no_money=outcomes.count("no_money"),
-                  blocked=outcomes.count("blocked"), exposure_pct=round(exposure / len(days) * 100, 1) if days else 0.0)
+                  blocked=outcomes.count("blocked"), exposure_pct=round(exposure / len(days) * 100, 1) if days else 0.0, flows=flows)

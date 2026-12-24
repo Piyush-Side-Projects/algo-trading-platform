@@ -379,7 +379,7 @@ export interface Report { metrics: ReportMetrics; curve: CurvePoint[]; sectors: 
 
 // ---- Strategy test (backend app/backtest/report.py) ----
 export interface TestCharges { brokerage: number; stt: number; exchange: number; sebi: number; gst: number; stamp: number; dp: number }
-export type ExitReason = "stop" | "breakeven" | "trail" | "target" | "choch" | "average" | "rank" | "open";
+export type ExitReason = "stop" | "breakeven" | "trail" | "target" | "choch" | "average" | "rank" | "cash" | "open";
 export interface TestTrade {
   symbol: string; opened: string; closed: string | null; entry: number; exit: number | null; shares: number; invested: number;
   gross: number; charges: number; net: number; result_r: number; days_held: number; reason: ExitReason;
@@ -387,16 +387,22 @@ export interface TestTrade {
 export interface TestRuleRow {
   key: string; label: string; about: string; trades: number; win_rate_pct: number | null; net_profit: number; return_pct: number;
   first_half_pct: number; second_half_pct: number; max_drawdown_pct: number | null; expectancy_r: number | null; rallies_bought: number;
-  late_pct: number | null; rallies_traded: number; avg_win: number | null; avg_loss: number | null; open_profit: number; needed_win_pct: number | null; full_risk_pct: number | null; first_half_trades: number;
+  late_pct: number | null; rallies_traded: number; avg_win: number | null; avg_loss: number | null; open_profit: number; calls: number; no_money: number; needed_win_pct: number | null; full_risk_pct: number | null; first_half_trades: number;
 }
 export interface TestSign { label: string; rallies_pct: number; all_pct: number; up_pct: number | null; first_half_pct: number | null; second_half_pct: number | null }
 export interface TestTradeSign { label: string; winners_pct: number; losers_pct: number }
 export interface TestDip { dip: number; cases: number; fallen_pct: number; turned_pct: number | null; first_half_pct: number | null; second_half_pct: number | null; share_pct: number | null }
 export interface TestSpread { low: number; middle: number; high: number; won_pct: number }
 export interface TestLuck { key: string; label: string; return_pct: number; order: TestSpread; missed: TestSpread }
+export interface TestLoss { key: string; label: string; losers: number; was_up_pct: number; rose_later_pct: number; fell_pct: number; stop_pct: number; lost_pct: number }
+export interface TestMoney {
+  key: string; label: string; returns: number[]; base_profit: number; base_year_pct: number; base_drawdown_pct: number | null;
+  times: number; in_pct: number; extra_profit: number; extra_year_pct: number | null; drawdown_pct: number | null;
+}
 export interface TestLab {
   amount: number; rallies: number; up_pct: number | null; signs: TestSign[]; groups: TestSign[]; started: { label: string; count: number }[];
   tried: number; passed: number; combos: TestRuleRow[]; ideas: TestRuleRow[]; dips: TestDip[]; average_dips: number | null; today: TestRuleRow | null; widest: TestRuleRow | null; picked: TestRuleRow | null; luck: TestLuck[];
+  losses: TestLoss[]; money: TestMoney[]; amounts: number[]; extra: number; checks: TestRuleRow[];
 }
 export interface TestRally { symbol: string; low_day: string; high_day: string; rise_pct: number; running: boolean; bought: string | null; late_pct: number | null; why: string }
 export interface TestRallies { rise_pct: number; fall_pct: number; total: number; bought: number; late_pct: number | null; missed: { label: string; count: number }[]; rows: TestRally[] }

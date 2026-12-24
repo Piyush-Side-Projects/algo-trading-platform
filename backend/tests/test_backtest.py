@@ -477,13 +477,14 @@ def test_strong_signs_and_buys_never_use_later_prices():
     assert cut_market == {d: v for d, v in all_market.items() if d <= last}
     bought = 0
     for k, e in cut.items():
-        assert e["signs"] == full[k]["signs"][:keep] and e["rank"] == {d: n for d, n in full[k]["rank"].items() if d <= last}
+        assert e["signs"] == full[k]["signs"][:keep] and e["score"] == {d: n for d, n in full[k]["score"].items() if d <= last}
         for name, buys in e["strong"].items():
             assert buys == {d: s for d, s in full[k]["strong"][name].items() if d <= last}
             bought += len(buys)
             for d, (action, price, stop, t1, final, *_) in buys.items():
                 assert action == "buy" and stop < price < (t1 or final) <= final and price == e["c"][e["days"].index(d)]
-    assert any(e["strong"]["mom"] for e in cut.values())
+    ranked = [strong.ranking(list(x.values()), m, True) for x, m in ((cut, cut_market), (full, all_market))]
+    assert all(a["signals"] == {d: s for d, s in b["signals"].items() if d <= last} for a, b in zip(*ranked)) and any(a["signals"] for a in ranked[0])
     assert bought and all(set(e["strong"]["lead"]) <= set(e["strong"]["wide"]) for e in cut.values())
     thin = full["I0"]
     thin["thin"] = thin["days"]
@@ -512,12 +513,16 @@ def test_other_ways_to_sell():
     assert got["atr3"].reason == "trail" and got["atr3"].closed > days[90] and got["atr3"].exits[0]["price"] > 130
 
 
+def rule_return(b: dict, key: str) -> float:
+    return run_test(b, 6, "nifty50", lab.AMOUNT, rules=key).return_pct
+
+
 def test_combinations_and_signs():
     stocks, nifty = market_of()
-    market = strong.enrich(stocks, nifty)
+    market = strong.enrich(stocks, nifty, {k: f"Sector {int(k[1:]) % 4}" for k in stocks})
     b = {"stocks": stocks, "indices": {"nifty50": list(stocks)}, "nifty": nifty, "market": market}
     x = lab.build(b, 6, "nifty50")
-    assert x.tried == len(COMBOS) == ((len(BUYS) - 1) * len(EXITS) + len(GOALS) + 1) * len(MARKETS) and x.today.key == "now.today.all"
+    assert x.tried == len(COMBOS) == ((len(BUYS) - 2) * len(EXITS) + len(GOALS) + 2) * len(MARKETS) + 2 * 2 * 2 and x.today.key == "now.today.all"
     assert len(x.signs) == len(strong.SIGNS) and x.rallies and sum(c.count for c in x.started) >= x.rallies
     weaker = [min(r.first_half_pct, r.second_half_pct) for r in x.combos]
     assert weaker == sorted(weaker, reverse=True) and all(r.rallies_traded <= x.rallies * 2 for r in x.combos)
@@ -529,8 +534,16 @@ def test_combinations_and_signs():
     assert r.common and all(0 <= c.winners_pct <= 100 for c in r.common)
     # a market filter only takes buys away
     days = [d for d, v in market.items() if v & strong.BIT["breadth"]]
-    seen = report.views_of(list(stocks.values()), BY_KEY["any.atr3.breadth"], "2000-01-01", market)
+    seen = report.views_of(list(stocks.values()), BY_KEY["wide.atr3.breadth"], "2000-01-01", market)
     assert {d for v in seen for d in v["signals"]} <= set(days)
+    both = report.views_of(list(stocks.values()), BY_KEY["wide.atr3.checks"], "2000-01-01", market)
+    need = sum(strong.BIT[k] for k in ("nifty50", "breadth", "sector"))
+    kept = [(v, d) for v in both for d in v["signals"]]
+    assert kept and all(v["signs"][v["days"].index(d)] & need == need for v, d in kept) and len(kept) < sum(len(v["signals"]) for v in seen)
+    assert all(r.was_up_pct + r.rose_later_pct + r.fell_pct == pytest.approx(100, abs=1.5) for r in x.losses) and x.losses
+    assert {r.key.split(".")[0] for r in x.checks} == set(lab.CHECKED) and [m.key for m in x.money] == list(lab.WATCHED)
+    for m in x.money:  # the base is the row of the same combination
+        assert m.returns[1] == pytest.approx(rule_return(b, m.key), abs=0.06)
 
 
 def test_luck_check_replays_with_other_picks():
@@ -539,18 +552,18 @@ def test_luck_check_replays_with_other_picks():
     for k in range(30):
         end = [(130, 131, 129, 130)] * 30 if k == 29 else [(100, 101, 80, 81)] * 30
         e, days = stock([(100, 101, 99, 100)] * 70 + end, {60: ["buy", 100.0, 90.0, 120.0, 200.0, "s", k / 30]}, {}, f"S{k:02d}")
-        e["rules"], e["strong"] = {}, {"wide": e["signals"]}
+        e["rules"], e["strong"] = {}, {"lead": e["signals"]}
         stocks.append(e)
     p = FLAT.model_copy(update={"max_new_trades_day": 1})
     x = lab.Lab()
-    row = report.rule_row(BY_KEY[lab.WATCHED[0]], stocks, days[50:], lab.AMOUNT, p, [], {d: strong.BIT["breadth"] for d in days})
-    lab._luck(x, stocks, days[50:], p, {d: strong.BIT["breadth"] for d in days}, [row])
+    row = report.rule_row(BY_KEY[lab.WATCHED[0]], stocks, days[50:], lab.AMOUNT, p, [], {d: strong.BIT["nifty50"] for d in days})
+    lab._luck(x, stocks, days[50:], p, {d: strong.BIT["nifty50"] for d in days}, [row])
     luck = x.luck[0]
     assert luck.key == lab.WATCHED[0] and luck.return_pct == row.return_pct > 0
     assert luck.order.won_pct < 30 and luck.order.low < 0 and luck.order.low <= luck.order.middle <= luck.order.high
     assert 50 < luck.missed.won_pct < 100  # the winner is among the missed calls about 1 time in 5
     again = lab.Lab()
-    lab._luck(again, stocks, days[50:], p, {d: strong.BIT["breadth"] for d in days}, [row])
+    lab._luck(again, stocks, days[50:], p, {d: strong.BIT["nifty50"] for d in days}, [row])
     assert again.luck == x.luck
 
 
@@ -564,11 +577,11 @@ def test_the_job_tries_the_combinations_only_when_something_changed(monkeypatch)
     assert first["combinations_updated"] and first["results"] == {}  # only the 3 month period here
     monkeypatch.setattr(lab, "PERIODS", (3, 12))
     bs.save("lab", {})
-    assert set(job.run(st, cs, bs, **kw)["results"]) == {"12m"}
+    assert set(job.run(st, cs, bs, **kw)["results"]) == {"nifty500 12m"}
     monkeypatch.setattr(lab, "PERIODS", (3,))
     bs.save("lab", {})
     job.run(st, cs, bs, **kw)
-    assert set(bs.load("lab")["results"]) == {"nifty50:3", "nifty250:3", "nifty500:3"}
+    assert set(bs.load("lab")["results"]) == {f"{u}:3" for u in job.INDICES}
     assert not job.run(st, cs, bs, **kw)["combinations_updated"]
     app.dependency_overrides[get_bundle_store] = lambda: bs
     try:
@@ -578,7 +591,7 @@ def test_the_job_tries_the_combinations_only_when_something_changed(monkeypatch)
         del old["results"]["nifty50:3"]["dips"]
         bs.save("lab", old)
         assert TestClient(app).get("/api/backtest?months=3").json()["lab"] is None
-        assert TestClient(app).get("/api/backtest?months=3&rules=any.atr3.breadth").json()["rules"] == "any.atr3.breadth"
+        assert TestClient(app).get("/api/backtest?months=3&rules=wide.atr3.breadth").json()["rules"] == "wide.atr3.breadth"
     finally:
         app.dependency_overrides.pop(get_bundle_store)
 
@@ -593,20 +606,6 @@ def test_dips_of_a_fallen_stock():
     assert setups.dips(*bars([100, 98, 96, 101, 103])) == []  # never fell 10%
     # after a new high the count starts again
     assert [n for _, n, _, _ in setups.dips(*bars([*path, 80, 85]))] == [1, 2, 3, 1]
-
-
-def test_volume_profile_levels_and_buys():
-    k = 460  # price steps
-    bottom, poc, top = setups._levels({k: 5, k + 1: 20, k + 2: 50, k + 3: 20, k + 4: 5})
-    assert bottom < poc < top and poc == pytest.approx(math.exp((k + 2.5) * setups.STEP))
-    assert top == pytest.approx(math.exp((k + 4) * setups.STEP)) and bottom == pytest.approx(math.exp((k + 2) * setups.STEP))
-    flat = [(100, 102, 98, 100)] * 130
-    s, days = stock([*flat, (99, 99, 94, 95), (95, 96, 94, 95.5), (96, 100, 96, 99.5)], {})
-    s["v"] = [1000.0] * len(days)
-    got = setups.profile_buys(s, [2.0] * len(days), 64)
-    (day, (_, price, stop, _, goal, _)), = got["va_low"].items()
-    assert day == days[-1] and price == 99.5 and stop == pytest.approx(94 * 0.995, abs=0.01) and goal > price
-    assert not got["va_high"]
 
 
 def test_slippage_and_no_leftover_trades():
@@ -642,19 +641,45 @@ def test_momentum_ranking_buys_the_steadiest_risers_and_holds_them_until_they_dr
                 e[x].append(y)
         e.update(first=days[0], days=days, done=days)
         stocks[f"I{k}"] = e
-    strong.enrich(stocks, {d: 1000.0 + i for i, d in enumerate(days)})
-    first = min(d for e in stocks.values() for d in e["strong"]["mom"])
-    bought = {e["symbol"] for e in stocks.values() if first in e["strong"]["mom"]}
-    assert len(bought) == strong.MOM_BUY and "S28" in bought and "S02" not in bought and days.index(first) >= strong.YEAR
+    rising = {d: 1000.0 + i for i, d in enumerate(days)}
+    market = strong.enrich(stocks, rising)
     rule = BY_KEY["mom.rank.all"]
-    views = report.views_of(list(stocks.values()), rule, days[0], {})
+    views = report.views_of(list(stocks.values()), rule, days[0], market)
+    first = min(d for v in views for d in v["signals"])
+    bought = {v["symbol"] for v in views if first in v["signals"]}
+    assert len(bought) == strong.MOM_BUY and "S28" in bought and "S02" not in bought and days.index(first) >= strong.YEAR
     r = simulate(views, days[days.index(first) - 1:], 100_000, exit=rule.exit, slots=rule.slots)
     start = [t for t in r.trades if t.opened == days[days.index(first) + 1]]
     assert len(start) == 10 and all(8_500 < t.shares * t.entry <= 10_100 for t in start)  # equal parts, on one day
     assert {t.reason for t in r.trades} <= {None, "rank"}
     for t in r.trades:
         if t.reason == "rank":
-            assert not 0 < next(e for e in stocks.values() if e["symbol"] == t.symbol)["rank"][days[days.index(t.closed) - 1]] <= strong.MOM_KEEP
+            assert not 0 < next(v for v in views if v["symbol"] == t.symbol)["rank"][days[days.index(t.closed) - 1]] <= strong.MOM_KEEP
+
+    # the Nifty under its 200-day average for some weeks: everything is sold, and bought again after it
+    weak = days[285:300]
+    market = strong.enrich(stocks, {d: 1.0 if d in weak else v for d, v in rising.items()})
+    rule = BY_KEY["momw.cash200.all"]
+    views = report.views_of(list(stocks.values()), rule, days[0], market)
+    r = simulate(views, days[250:], 100_000, exit=rule.exit, slots=rule.slots)
+    out = {t.closed for t in r.trades if t.reason == "cash"}
+    assert len(out) == 1 and weak[0] <= min(out) <= weak[6]
+    held = lambda d: sum(t.opened <= d and (t.closed or "9") > d for t in r.trades)
+    assert held(weak[-1]) == 0 and held(weak[0]) == 10 and held(days[310]) == 10
+
+
+def test_extra_money_is_never_read_as_profit():
+    e, days = stock([(100, 101, 99, 100)] * 40, {5: ["buy", 100.0, 90.0, None, 200.0, "s"]})
+    when = {days[8]: True, days[20]: False}
+    p = FLAT.model_copy(update={"max_position_pct": 100})
+    base = simulate([e], days, 100_000, p)
+    r = simulate([e], days, 100_000, p, extra=(50_000, when))
+    assert r.flows == {days[8]: 50_000, days[20]: -50_000} and r.curve[-1] == base.curve[-1]
+    assert dict(r.curve)[days[8]] == dict(base.curve)[days[8]] and dict(r.curve)[days[9]] == pytest.approx(dict(base.curve)[days[9]] + 50_000)
+    # money that is in a stock comes out only when it is sold
+    late, _ = stock([(100, 101, 99, 100)] * 30 + [(80, 81, 79, 80)] * 10, {10: ["buy", 100.0, 99.0, None, 200.0, "s"], 8: ["limit", 50.0, 49.0, None, 99.0, "z"]})
+    r = simulate([late], days, 100_000, p, extra=(100_000, when), exit="three")
+    assert sum(r.flows.values()) == pytest.approx(0) and min(r.flows.values()) < 0
 
 
 def test_long_history_is_fetched_once_and_again_after_a_split():

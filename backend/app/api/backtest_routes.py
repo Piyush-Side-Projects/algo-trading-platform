@@ -14,7 +14,7 @@ router = APIRouter(prefix="/api")
 
 
 @router.get("/backtest", response_model=TestResult)
-def backtest(months: int = 12, universe: Literal["nifty50", "nifty250", "nifty500"] = "nifty50",
+def backtest(months: int = 12, universe: Literal["nifty50", "nifty100", "nifty250", "nifty500"] = "nifty50",
              amount: float = Query(100_000, ge=1_000, le=1_000_000_000),
              rules: str = "now", bundles: BundleStore = Depends(get_bundle_store),
              g: RiskGate = Depends(deps.fresh_gate)):

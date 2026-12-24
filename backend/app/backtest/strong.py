@@ -7,19 +7,24 @@ prices only; `ahead` looks forward and is used only to count what happened next,
 SIGNS: yes / no facts, kept per stock and day as the bits of one number.
 ENTRIES: those of setups.py, and these, all with the stop 2 average day-ranges (ATR) under the close:
 - lead: one of the strongest 20% of stocks over 3 months closes above its last 20 days' high on 1.5x volume.
-- dip: such a stock, rising above its 50-day average, comes back to its 20-day average and closes up from it.
-- turn: a stock in the better half of the last month closes back above its 20-day average and its last 5 days' high, on
-  more volume than usual. No longer trend needed: this is how a rise starts after a market fall.
-- any: any of the three.
-- mom: on the first session of each month, the MOM_BUY stocks with the best rise over 6 and 12 months for how much they
-  swing (the average of both z-scores, as in NSE's momentum indices). They are held until a later ranking puts them below
-  MOM_KEEP; `rank` keeps each stock's place on those evenings. The stop, 20% below, is only for accidents.
+- top: far stricter, for about as many calls as there is money for: one of the strongest 10%, within 10% of its highest
+  price in a year, closes above its last 50 days' high for the first time in 20 days, on 1.5x volume.
 - wide: any stock that closes above its last 20 days' high. The widest net, to see what the filters above are worth.
+
+MOMENTUM (`ranking`) is worked out for the tested index, not here: on the first session of each month or week, the MOM_BUY
+stocks with the best rise over 6 and 12 months for how much they swing (the average of both z-scores, as in NSE's momentum
+indices). They are held until a later ranking puts them below MOM_KEEP. With a cash rule everything is sold when the market
+is weak on the first session of a week, and the ranking is bought again on the first such session it no longer is. The stop,
+20% below, is only for accidents.
+
+A sector is rising when the average stock in it is above its own 50-day line (all prices of the sector as one index) and the
+sector did better than half of the others over 3 months.
 """
 from __future__ import annotations
 
 import math
 from bisect import bisect_left
+from datetime import date
 from statistics import fmean, pstdev
 
 from app.backtest import setups
@@ -37,16 +42,22 @@ SIGNS = [
     ("jump", "Rose 5% or more on one of the last 5 days"),
     ("nifty50", "Nifty 50 above its 50-day average"),
     ("breadth", "More than half of all stocks above their 20-day average"),
+    ("sector", "Its sector rising, and stronger than half of the sectors"),
 ]
 BIT = {k: 1 << i for i, (k, _) in enumerate(SIGNS)}
 KNOWN = 1 << len(SIGNS)  # enough candles to read the signs, and enough trading to buy
-ENTRIES = ("lead", "dip", "turn", "any", "wide", "mom", *setups.ENTRIES)
+ENTRIES = ("lead", "top", "wide", *setups.ENTRIES)
+# facts about a session, kept in the market's number only
+WEEK, MONTH, OVER200, OVER50 = (KNOWN << n for n in range(1, 5))
+CASH = {"cash200": OVER200, "cash50": OVER50}  # the way to sell -> what has to hold for the money to stay in stocks
+BULLISH = OVER200 | OVER50 | BIT["nifty50"]  # all of them: the market in which extra money may go in (lab.py)
+MIN_SECTOR = 3  # stocks a sector needs
 
 MIN_BARS = 64
 STOP_ATR, MAX_RISK = 2.0, 0.12
 T1_R, FINAL_R = 2, 10
 MOM_BUY, MOM_KEEP, MOM_STOP = 10, 20, 0.80
-HALF_YEAR, YEAR = 126, 252
+HALF_YEAR, YEAR = 126, 245
 UP, DOWN = 1.20, 0.90  # `ahead`: which comes first
 
 
@@ -82,15 +93,16 @@ def _ranks(values: dict[str, dict[str, float]]) -> dict[str, dict[str, float]]:
     return out
 
 
-def enrich(stocks: dict[str, dict], nifty: dict[str, float]) -> dict[str, int]:
+def enrich(stocks: dict[str, dict], nifty: dict[str, float], sectors: dict[str, str] | None = None) -> dict[str, int]:
     """Adds `signs` (one number a day) and `strong` (buys per entry, like the signals of a rule set) to every stock.
     Returns the market's own signs per day."""
     m3: dict[str, dict[str, float]] = {}
     m1: dict[str, dict[str, float]] = {}
     over: dict[str, list[int]] = {}
+    over50: dict[str, list[int]] = {}
     avg20 = {}
     for k, s in stocks.items():
-        c, a = s["c"], average(s["c"], 20)
+        c, a, a50 = s["c"], average(s["c"], 20), average(s["c"], 50)
         avg20[k] = a
         for i, d in enumerate(s["days"]):
             if i >= 63:
@@ -101,73 +113,133 @@ def enrich(stocks: dict[str, dict], nifty: dict[str, float]) -> dict[str, int]:
                 n = over.setdefault(d, [0, 0])
                 n[0] += c[i] > a[i]
                 n[1] += 1
-    r3, r1 = _ranks(m3), _ranks(m1)
+            if a50[i] is not None:
+                n = over50.setdefault(d, [0, 0])
+                n[0] += c[i] > a50[i]
+                n[1] += 1
+    r3 = _ranks(m3)
     nd = sorted(nifty)
     nc = [nifty[d] for d in nd]
-    n50 = average(nc, 50)
+    n50, n200 = average(nc, 50), average(nc, 200)
     month = {d: nc[i] / nc[i - 21] for i, d in enumerate(nd) if i >= 21}
     market = {d: (BIT["breadth"] if n[0] * 2 > n[1] else 0) for d, n in over.items()}
     for i, d in enumerate(nd):
         if d in market and n50[i] is not None and nc[i] > n50[i]:
             market[d] |= BIT["nifty50"]
+        if d not in market:
+            continue
+        if i and d[:7] != nd[i - 1][:7]:
+            market[d] |= MONTH
+        if i and date.fromisoformat(d).isocalendar()[:2] != date.fromisoformat(nd[i - 1]).isocalendar()[:2]:
+            market[d] |= WEEK
+        if n200[i] is not None and nc[i] > n200[i]:
+            market[d] |= OVER200
+        if d in over50 and over50[d][0] * 2 > over50[d][1]:
+            market[d] |= OVER50
+    rising = _sectors(stocks, sectors or {})
     for k, s in stocks.items():
-        s["signs"], s["strong"] = _read(k, s, avg20[k], r3, r1, m1, month, market)
-    _momentum(stocks, nd)
+        s["signs"], s["strong"] = _read(k, s, avg20[k], r3, m1, month, market, rising.get((sectors or {}).get(k, ""), set()))
+        s["score"] = _scores(s, market)
     return market
 
 
-def _momentum(stocks: dict[str, dict], sessions: list[str]) -> None:
-    days = {d for i, d in enumerate(sessions) if i and d[:7] != sessions[i - 1][:7]}
-    scores: dict[str, dict[str, tuple[float, float]]] = {}
+def _sectors(stocks: dict[str, dict], sectors: dict[str, str]) -> dict[str, set[str]]:
+    """sector -> the days it was rising."""
+    moves: dict[str, dict[str, list[float]]] = {}
     for k, s in stocks.items():
-        s["rank"], c, thin = {}, s["c"], set(s["thin"])
-        for i, d in enumerate(s["days"]):
-            if d not in days:
-                continue
-            s["rank"][d] = 0  # not in the ranking, so not held
-            if i < YEAR or d in thin:
-                continue
-            swing = pstdev([math.log(c[j] / c[j - 1]) for j in range(i - YEAR + 1, i + 1)])
-            if swing > 0:
-                scores.setdefault(d, {})[k] = ((c[i] / c[i - HALF_YEAR] - 1) / swing, (c[i] / c[i - YEAR] - 1) / swing)
-    for d, row in scores.items():
-        total = dict.fromkeys(row, 0.0)
+        if sectors.get(k):
+            for i in range(1, len(s["c"])):
+                moves.setdefault(sectors[k], {}).setdefault(s["days"][i], []).append(s["c"][i] / s["c"][i - 1] - 1)
+    above: dict[str, set[str]] = {}
+    m3: dict[str, dict[str, float]] = {}
+    for name, by_day in moves.items():
+        days = sorted(d for d, x in by_day.items() if len(x) >= MIN_SECTOR)
+        level, v = [], 1.0
+        for d in days:
+            v *= 1 + fmean(by_day[d])
+            level.append(v)
+        a50 = average(level, 50)
+        above[name] = {d for i, d in enumerate(days) if a50[i] is not None and level[i] > a50[i]}
+        for i in range(63, len(days)):
+            m3.setdefault(days[i], {})[name] = level[i] / level[i - 63]
+    out: dict[str, set[str]] = {name: set() for name in moves}
+    for d, row in _ranks(m3).items():
+        for name, beats in row.items():
+            if beats >= 0.5 and d in above[name]:
+                out[name].add(d)
+    return out
+
+
+def _scores(s: dict, market: dict[str, int]) -> dict[str, list[float]]:
+    """Ranking day -> the 6 and 12 month rise for how much the stock swings."""
+    out, c, thin = {}, s["c"], set(s["thin"])
+    for i in range(YEAR, len(c)):
+        d = s["days"][i]
+        if d in thin or not market.get(d, 0) & (WEEK | MONTH):
+            continue
+        swing = pstdev([math.log(c[j] / c[j - 1]) for j in range(i - YEAR + 1, i + 1)])
+        if swing > 0:
+            out[d] = [(c[i] / c[i - HALF_YEAR] - 1) / swing, (c[i] / c[i - YEAR] - 1) / swing]
+    return out
+
+
+def ranking(stocks: list[dict], market: dict[str, int], weekly: bool, cash: int = 0) -> list[dict]:
+    """The stocks with the momentum buys as `signals`, and `rank` = each one's place among them on the evenings that decide
+    (0 = not ranked, -1 = the cash rule sells). cash: one of CASH."""
+    out = [{**s, "signals": {}, "setups": {}, "rank": {}} for s in stocks]
+    waiting = False  # in cash
+    for d, m in sorted(market.items()):
+        if not m & (WEEK | MONTH):
+            continue
+        if cash and not m & cash:
+            waiting = True
+            for s in out:
+                s["rank"][d] = -1
+            continue
+        if not waiting and not m & (WEEK if weekly else MONTH):
+            continue
+        waiting = False
+        rows = [(s, s["score"][d]) for s in out if d in s["score"]]
+        for s in out:
+            s["rank"][d] = 0
+        if not rows:
+            continue
+        total = [0.0] * len(rows)
         for x in (0, 1):
-            values = [v[x] for v in row.values()]
+            values = [v[x] for _, v in rows]
             mean, spread = fmean(values), pstdev(values) or 1.0
-            for k, v in row.items():
-                total[k] += (v[x] - mean) / spread
-        for n, k in enumerate(sorted(total, key=lambda k: (-total[k], k)), 1):
-            s = stocks[k]
+            total = [t + (v - mean) / spread for t, v in zip(total, values)]
+        for n, (z, (s, _)) in enumerate(sorted(zip(total, rows), key=lambda y: (-y[0], y[1][0]["symbol"])), 1):
             s["rank"][d] = n
             if n <= MOM_BUY:
-                c = s["c"][s["days"].index(d)]
-                s["strong"]["mom"][d] = ["buy", c, round(c * MOM_STOP, 2), None, round(c * (1 + FINAL_R * (1 - MOM_STOP)), 2), d, round(total[k], 3)]
+                c = s["c"][bisect_left(s["days"], d)]
+                s["signals"][d] = ["buy", c, round(c * MOM_STOP, 2), None, round(c * (1 + FINAL_R * (1 - MOM_STOP)), 2), d, round(z, 3)]
+    return out
 
 
-def _read(k: str, s: dict, a20: list, r3: dict, r1: dict, m1: dict, month: dict[str, float], market: dict[str, int]) -> tuple[list[int], dict]:
-    days, o, h, lo, c, v = (s[x] for x in ("days", "o", "h", "l", "c", "v"))
+def _read(k: str, s: dict, a20: list, r3: dict, m1: dict, month: dict[str, float], market: dict[str, int], sector: set[str]) -> tuple[list[int], dict]:
+    days, h, lo, c, v = (s[x] for x in ("days", "h", "l", "c", "v"))
     a50, v20 = average(c, 50), average(v, 20)
     tr = true_ranges(h, lo, c)
     atr, atr10, atr50 = average(tr, 14), average(tr, 10), average(tr, 50)
     thin = set(s["thin"])
     signs: list[int] = []
     buys: dict[str, dict] = {e: {} for e in ENTRIES}
-    last_high = -99  # the last close above the 20 days before it
+    last_high = -99  # the last close above the 50 days before it
     for i, d in enumerate(days):
         if i < MIN_BARS or d not in r3:
             signs.append(0)
             continue
         top, rs = max(h[max(0, i - 249):i + 1]), r3[d][k]
         new_high, vol = c[i] > max(h[i - 20:i]), v[i] / v20[i - 1] if v20[i - 1] else 0.0
-        if new_high:
-            last_high = i
+        fresh = c[i] > max(h[i - 50:i])
+        first, last_high = fresh and i - last_high > 20, i if fresh else last_high
         rising = a50[i] > a50[i - 10]
         yes = {"rs3": rs >= 0.8, "rs1": d in month and m1[d][k] > month[d], "above50": c[i] > a50[i], "rising50": rising,
                "near_high": c[i] >= 0.9 * top, "fallen": c[i] <= 0.8 * top, "new_high": new_high, "volume": vol >= 1.5,
-               "quiet": atr10[i] < 0.75 * atr50[i], "jump": any(c[j] >= 1.05 * c[j - 1] for j in range(i - 4, i + 1))}
+               "quiet": atr10[i] < 0.75 * atr50[i], "jump": any(c[j] >= 1.05 * c[j - 1] for j in range(i - 4, i + 1)), "sector": d in sector}
         ok = d not in thin
-        signs.append(sum(BIT[x] for x, y in yes.items() if y) | market.get(d, 0) | (KNOWN if ok else 0))
+        signs.append(sum(BIT[x] for x, y in yes.items() if y) | market.get(d, 0) & (KNOWN - 1) | (KNOWN if ok else 0))
         risk = STOP_ATR * atr[i]
         if not ok or risk <= 0 or risk > MAX_RISK * c[i]:
             continue
@@ -175,15 +247,12 @@ def _read(k: str, s: dict, a20: list, r3: dict, r1: dict, m1: dict, month: dict[
         found = []
         if yes["rs3"] and new_high and vol >= 1.5 and up and yes["above50"]:
             found.append("lead")
-        if yes["rs3"] and yes["above50"] and rising and i - last_high <= 15 and lo[i] <= a20[i] * 1.01 and c[i] > max(a20[i], c[i - 1], o[i]):
-            found.append("dip")
-        if r1[d][k] >= 0.5 and c[i - 1] <= a20[i - 1] and c[i] > max(a20[i], *h[i - 5:i]) and vol >= 1.2:
-            found.append("turn")
-        if found or new_high:
+        if rs >= 0.9 and first and yes["near_high"] and vol >= 1.5 and up:
+            found.append("top")
+        if new_high:
             # the last value ranks the day's buys when there isn't money for all of them
             sig = ["buy", c[i], round(c[i] - risk, 2), round(c[i] + T1_R * risk, 2), round(c[i] + FINAL_R * risk, 2), d, round(rs, 3)]
-            for e in (*found, *(["any"] if found else []), *(["wide"] if new_high else [])):
+            for e in (*found, "wide"):
                 buys[e][d] = sig
     buys.update(setups.fallen(s, MIN_BARS))
-    buys.update(setups.profile_buys(s, atr, MIN_BARS))
     return signs, buys
