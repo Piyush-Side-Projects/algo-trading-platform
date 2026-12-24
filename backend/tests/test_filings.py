@@ -116,4 +116,22 @@ def test_the_first_four_start_with_what_their_filings_said():
     filings.read(store, lambda link: b"")
     got = book.by_symbol(store, book.FILED)
     assert set(got) == {"SANDUMA", "BHARATSE", "EMMVEE", "TINNARUBR"} and not store.alerts()
-    assert got["BHARATSE"]["checks"]["auditor"]["ok"] is None and all(c["link"].startswith("https://nsearchives") for r in got.values() for c in r["checks"].values())
+    assert "ok" not in got["BHARATSE"]["checks"]["auditor"] and all(c["link"].startswith("https://nsearchives") for r in got.values() for c in r["checks"].values())
+
+
+def test_the_list_opens_with_an_open_answer():
+    from fastapi.testclient import TestClient
+
+    from app.cloud.store import get_store
+    from app.main import app
+
+    store = MemoryStore()
+    book.listed(store)
+    filings.read(store, lambda link: b"")
+    app.dependency_overrides[get_store] = lambda: store
+    try:
+        r = TestClient(app).get("/api/multibagger")
+    finally:
+        app.dependency_overrides.pop(get_store)
+    row = next(x for x in r.json()["rows"] if x["symbol"] == "BHARATSE")
+    assert r.status_code == 200 and row["checked"] is False and "income tax search" in row["filed"]["auditor"]["text"]
