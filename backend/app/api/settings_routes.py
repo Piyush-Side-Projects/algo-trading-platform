@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api")
 
 # Alert kinds grouped the way the Settings screen shows them.
 ALERT_GROUPS: dict[str, tuple[str, ...]] = {
-    "entries": ("opportunity",),
+    "entries": ("opportunity", "pick_check"),
     "management": ("manage_move_stop", "manage_book_partial", "manage_exit", "manage_stop", "manage_t1", "manage_final"),
     "fills": ("fill", "adopted", "closed_outside"),
     "multibagger": ("growth_buy", "growth_review", "growth_news", "growth_results", "growth_screen"),
@@ -26,10 +26,10 @@ ALERT_GROUPS: dict[str, tuple[str, ...]] = {
 
 
 class AlertTypes(BaseModel):
-    entries: bool = True  # a stock reached its buy zone
+    entries: bool = True  # a buy for the next open, or a stock that only waits for an open check
     management: bool = True  # change the stop-loss, book the partial, exit
     fills: bool = True  # new fills on Kite, holdings taken over
-    multibagger: bool = True  # the Multibagger list: time to buy, company news, results
+    multibagger: bool = True  # company news and results of the stocks on the lists
     kite_login: bool = True  # the 8:30 AM login reminder
     digest: bool = True  # evening scan summary and data warnings
 

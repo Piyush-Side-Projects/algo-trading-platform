@@ -1,13 +1,12 @@
 """Trade desk: watches the Kite account for new fills, books them through the risk gate, asks for the feelings
 check-in, and gives the management call for every open position.
 
-Kite is read-only here. A new BUY fill is matched to the breakout call it follows (calls/breakout.py), which becomes the
-trade's plan; a buy without one is booked without a plan. A SELL fill is booked as an exit, with the reason taken from the
+Kite is read-only here. A new BUY fill is matched to the call it follows (picks/exits.py, or calls/breakout.py for one from before),
+which becomes the trade's plan; a buy without one is booked without a plan. A SELL fill is booked as an exit, with the reason taken from the
 management call it followed (or none, which the journal flags).
 
 A stock on the Multibagger list (app/growth) is held for the long run: its trades get the slower plan of growth/hold.py. That goes
-first for a stock he is watching there, also when the live rules call it the same evening; for one he has not approved yet it
-only replaces the plan made up for a buy without a call.
+after a call of the live setup, but before one of the breakout rules.
 
 Trades opened on the old 7-step calls keep the plan they were bought with (calls/manage.py). Holdings bought before the app are adopted on the first sync that sees them: booked at that day's price, with a
 stop below the latest swing low and the next swing highs as targets, and managed like any other trade from then on.
@@ -33,6 +32,7 @@ from app.cloud.store import Store, sort_key
 from app.core.models import Candle, OrderRequest, Side
 from app.growth import hold
 from app.market_calendar import OPEN
+from app.picks import exits
 from app.risk.gate import RiskGate
 from app.risk.management import ManagementRules, TargetLeg, TradePlan
 from app.risk.rules import RiskParams
@@ -104,12 +104,15 @@ def _dt(v: str | None) -> datetime | None:
 class TradeDesk:
     def __init__(self, account: BrokerAccount, gate: RiskGate, chart: Callable[[str], AnalysisResult],
                  store: Store | None = None, against: Callable[[str], dict[str, int]] | None = None,
-                 growth: Callable[[], dict[str, str]] | None = None, history: Callable[[str], list[Candle]] | None = None) -> None:
+                 growth: Callable[[], dict[str, str]] | None = None, history: Callable[[str], list[Candle]] | None = None,
+                 half_year: Callable[[str], float | None] | None = None) -> None:
         """growth() -> symbol -> stage of the Multibagger list. history(symbol) -> its Daily candles, longer than the chart's.
+        half_year(symbol) -> growth of its yearly profit over the last 6 months (picks/profits.py).
         against(symbol) -> evening -> how the stock did next to the Nifty 50 and its sector (breakout.read_market)."""
         self.account, self.gate, self.chart, self.store = account, gate, chart, store
         self.against = against or (lambda _: {})
         self.growth = growth or dict
+        self.half_year = half_year or (lambda _: None)
         self.history = history or (lambda s: self.chart(s).candles)
         self._params0 = gate.params.model_copy()
         self._lock = threading.RLock()
@@ -213,7 +216,7 @@ class TradeDesk:
             if qty <= 0 or self.gate.held(h.symbol) > 0:
                 continue
             stage = self.growth().get(h.symbol)
-            if stage != "watching" and (missed := self._missed_buy(h.symbol, qty, h.average_price)):
+            if (missed := self._missed_buy(h.symbol, qty, h.average_price, stage)):
                 if self.store.once(f"deskfill#{missed.trade_id}", days=400):
                     self.book(missed, value)
                 else:
@@ -236,18 +239,25 @@ class TradeDesk:
             out.append(h.symbol)
         return out
 
-    def _missed_buy(self, symbol: str, quantity: int, avg_price: float) -> Fill | None:
-        """A holding bought on a breakout call on a day the app did not read Kite. It gets that call's stop-loss and sell rule,
-        as the test has it, not the plan made up for a holding from before the app."""
+    def _missed_buy(self, symbol: str, quantity: int, avg_price: float, stage: str | None) -> Fill | None:
+        """A holding bought on a call on a day the app did not read Kite. It gets that call's stop-loss and way to sell, not the plan
+        made up for a holding from before the app."""
         today = datetime.now(timezone.utc).astimezone(breakout.IST).date()
         for c in self.store.calls(limit=300) if self.store else []:
-            if c.get("symbol") != symbol or c.get("model") != breakout.MODEL:
+            if c.get("symbol") != symbol or c.get("model") not in (*exits.MODELS, breakout.MODEL):
+                continue
+            if c["model"] == breakout.MODEL and stage == "watching":
                 continue
             day = breakout.next_session(date.fromisoformat(c["as_of"]))
-            if day < today and c["buy"]["stop"] < avg_price <= c["buy"].get("highest", c["buy"]["final"]):
+            low, high = (c["buy"]["stop"], c["buy"].get("highest", c["buy"]["final"])) if c["model"] == breakout.MODEL else (c["stop"], c["entry"] * 1.1)
+            if day < today and low < avg_price <= high:
                 return Fill(trade_id=f"missed-{symbol}-{day}", order_id="", symbol=symbol, side=Side.BUY, quantity=quantity, price=avg_price,
                             filled_at=datetime.combine(day, OPEN, breakout.IST))
         return None
+
+    def _passes(self, symbol: str) -> bool:
+        """On Universe or Radar tonight: a buy he makes before the call is sold like the others of the setup."""
+        return self.store is not None and any(r["symbol"] == symbol and r.get("pick") for r in self.store.latest_scan()[1])
 
     def _closed_outside(self, holdings: list, positions: list, fills: list[Fill]) -> list[str]:
         """A tracked position that is on neither the holdings nor today's positions was sold on a day the app did
@@ -273,10 +283,15 @@ class TradeDesk:
         if f.side == Side.BUY:
             if self.gate.open_plan_for(f.symbol) is None:
                 day = (f.filled_at or datetime.now(timezone.utc)).astimezone(breakout.IST).date()
-                call = breakout.call_for_buy(self.store.calls(limit=300), f.symbol, day) if self.store else None
-                stage = self.growth().get(f.symbol)
-                slow = stage == "watching" or stage and call is None
-                p = hold.plan_for(f.symbol, f.price) if slow else breakout.plan_of(f.symbol, call) if call else None
+                calls = self.store.calls(limit=300) if self.store else []
+                if pick := exits.call_for_buy(calls, f.symbol, day):
+                    p = exits.plan_for(f.symbol, f.price, pick["model"])
+                else:
+                    call, stage = breakout.call_for_buy(calls, f.symbol, day), self.growth().get(f.symbol)
+                    slow = stage == "watching" or stage and call is None
+                    p = hold.plan_for(f.symbol, f.price) if slow else breakout.plan_of(f.symbol, call) if call else None
+                    if p is None and self._passes(f.symbol):
+                        p = exits.plan_for(f.symbol, f.price)
                 new_plan = p.model_dump(mode="json") if p else None
         else:
             plan = self.gate.open_plan_for(f.symbol)
@@ -330,13 +345,13 @@ class TradeDesk:
         return self.gate.params
 
     # ---------- management calls ----------
-    def breakout_calls(self) -> list[PositionCall]:
-        """The calls decided on the day's close (the live rules and the multibaggers): the evening job's sell alerts."""
+    def evening_calls(self) -> list[PositionCall]:
+        """The calls decided on the day's close, all but those of the oldest trades: the evening job's sell alerts."""
         self.refresh()
         out = []
         for p in self.gate.positions():
             plan = self.gate.open_plan_for(p.symbol)
-            if plan and (plan.entry_model in (breakout.MODEL, hold.MODEL) or self._slow(plan)):
+            if plan and (plan.entry_model in (*exits.MODELS, breakout.MODEL) or self._slow(plan)):
                 try:
                     out.append(self.call_for(plan))
                 except ValueError:  # no chart data for it
@@ -345,7 +360,7 @@ class TradeDesk:
 
     def _slow(self, plan: TradePlan) -> bool:
         """Sold by growth/hold.py: bought as a multibagger, or an older trade in a stock he is now watching on that list."""
-        return plan.entry_model == hold.MODEL or plan.entry_model != breakout.MODEL and self.growth().get(plan.symbol) == "watching"
+        return plan.entry_model == hold.MODEL or plan.entry_model not in (*exits.MODELS, breakout.MODEL) and self.growth().get(plan.symbol) == "watching"
 
     def call_for(self, plan: TradePlan) -> PositionCall:
         a = self.chart(plan.symbol)
@@ -356,6 +371,8 @@ class TradeDesk:
         k0 = entry_index(a.candles, rec.opened_at) if rec.opened_at else len(a.candles) - 1
         ltp = a.candles[-1].close if a.candles else avg
         opened = (rec.opened_at or datetime.now(timezone.utc)).astimezone(breakout.IST).date()
+        if plan.entry_model in exits.MODELS:
+            return exits.manage(plan, self.history(plan.symbol), opened, held, qty0, avg, ltp, self.half_year(plan.symbol))
         if self._slow(plan):
             call = hold.manage(plan, self.history(plan.symbol), opened, held, qty0, avg, ltp)
             return call.model_copy(update={"adopted": True, "kite_avg_price": rec.kite_avg_price}) if rec.adopted else call

@@ -1,10 +1,10 @@
 // The indicators the buy and sell rules read, worked out from the candles on the chart (today's live one included).
-// The rules themselves run on evening closes in the backend (app/backtest/strong.py, app/growth/hold.py): keep the numbers equal.
+// The rules themselves run on evening closes in the backend (app/picks, app/calls/breakout.py, app/growth/hold.py): keep the numbers equal.
 import type { Candle } from "../types";
 
-export const HIGH_BARS = 20; // a breakout closes above the high of the 20 days before it
+export const HIGH_BARS = 250; // a buy is within 10% of the high of the last year
 export const VOLUME_BARS = 20; // "usual volume": the average of the 20 days before
-export const LEAD_VOLUME = 1.5; // times the usual volume a breakout needs
+export const LEAD_VOLUME = 1.5; // times the usual volume: drawn in full colour
 export const STRENGTH_BARS = 63; // strength is read over 3 months
 
 export interface Point { ts: string; value: number }
@@ -18,7 +18,7 @@ export function average(c: Candle[], n: number): Point[] {
   });
 }
 
-// For each candle, the high of the n before it: the price its close had to beat.
+// For each candle, the high of the n before it.
 export const highBefore = (c: Candle[], n = HIGH_BARS): Point[] =>
   c.slice(n).map((k, i) => ({ ts: k.ts, value: Math.max(...c.slice(i, i + n).map((x) => x.high)) }));
 

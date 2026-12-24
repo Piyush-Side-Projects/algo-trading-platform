@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.cloud_routes import router as cloud_router
+from app.backtest.store import BundleStore
 from app.cloud.auth import AccessAuthMiddleware
 from app.cloud.candles import MemoryCandleStore, S3CandleStore
 from app.cloud.store import DynamoStore, MemoryStore, get_store
@@ -19,6 +20,7 @@ from app.core.models import Candle
 from app.data import nse_eod, upstox
 from app.data.simulated import SimulatedDataProvider
 from app.jobs.evening import EveningJob, Sources
+from app.picks import profits
 from app.scan import universe as uni
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -288,8 +290,18 @@ class FakeFeeds:
             raise nse_eod.NseError("403 Forbidden")
         return out
 
+    def report(self, d):
+        """Every stock worth ₹20,000 crore; its P/E below says how the profit grew."""
+        if not self.nse_ok:
+            raise nse_eod.NseError("403 Forbidden")
+        return nse_eod.DayReport({s: 20_000.0 for s in SYMS}, [])
+
+    def pe(self, d):
+        ago = (self.today() - d).days
+        return {s: 60.0 if ago > 300 else 50.0 if ago > 100 else 40.0 for s in SYMS}
+
     def sources(self) -> Sources:
-        return Sources(bhavcopy=self.bhav, history=self.history,
+        return Sources(day_report=self.report, pe=self.pe, companies=dict, bhavcopy=self.bhav, history=self.history,
                        index_list=lambda: self._lists([{"symbol": s, "isin": i, "name": s, "sector": "IT"} for s, i in SYMS.items()]),
                        surveillance=lambda: self._lists(set()), results=lambda names=None: self._lists({}),
                        fo_ban=lambda d: self._lists(set()), index_close=self.index_close, kite_master=lambda: {"TCS": {"kite_token": 1, "kite_symbol": "TCS"}},
@@ -309,7 +321,7 @@ def test_evening_job_scans_and_writes_results():
     assert head["as_of"] == out["as_of"] and len(rows) == 3 and out["members"] == 3
     assert sum(out["counts"].values()) == 3
     for r in rows:
-        assert r["list"] in ("opportunity", "radar", "basing", "universe") and r["reason"]
+        assert r["list"] == "universe" and "results are not read yet" in r["reason"] and r["pick"]["year"] == 0.5 and r["theme"]
         assert r["data"]["1d"]["status"] == "ok" and r["data"]["4h"]["status"] == "ok"
         assert r["isin"] == SYMS[r["symbol"]] and {"kind": "sector", "label": "IT"} in r["badges"]
     # candles are stored per ISIN; today's NSE bar was appended to the Upstox backfill
@@ -317,12 +329,11 @@ def test_evening_job_scans_and_writes_results():
     assert store.instrument("INE467B01029")["kite_token"] == 1
     assert store.universe()["checks"]["asm_gsm"] == "ok"
     assert any(a["kind"] == "digest" for a in store.alerts())
-    opps = [r["symbol"] for r in rows if r["list"] == "opportunity"]
-    assert {c["symbol"] for c in store.calls()} == set(opps)
+    assert store.calls() == []  # no buy before the company checks
     # a second run (a retry) adds no duplicate calls or alerts, and fetches only the last few 1h days
     n_alerts = len(store.alerts())
     run_job(feeds, store, candles)
-    assert len(store.calls()) == len(opps) and len(store.alerts()) == n_alerts
+    assert store.calls() == [] and len(store.alerts()) == n_alerts
     assert ("RELIANCE", "1h", "5d") in feeds.calls
 
 
@@ -338,10 +349,12 @@ def test_rerun_after_midnight_keeps_the_session_date():
 
 
 def test_evening_job_flags_missing_4h_and_source_outages():
-    feeds = FakeFeeds(hourly_ok=False, nse_ok=False, lists_ok=False)
-    out, store, _ = run_job(feeds)
+    feeds, store, candles = FakeFeeds(hourly_ok=False, nse_ok=False, lists_ok=False), MemoryStore(), MemoryCandleStore()
+    bundles = BundleStore()
+    bundles.save("picks", profits.read(feeds.today() - timedelta(days=1), lambda d: nse_eod.DayReport({s: 20_000.0 for s in SYMS}, []), feeds.pe))
+    out = EveningJob(store, candles, today=feeds.today(), sources=feeds.sources(), bundles=bundles).run()
     _, rows = store.latest_scan()
-    assert rows, "falls back to the starter list when the Nifty 200 list can't be fetched"
+    assert rows, "goes on with the company values of the evening before"
     r = next(x for x in rows if x["symbol"] in SYMS)
     assert r["data"]["4h"]["status"] == "missing" and "429" in r["data"]["4h"]["note"]
     assert r["data"]["1d"]["source"] == "upstox"  # NSE was down, Upstox filled in
@@ -359,7 +372,7 @@ def test_split_gap_refetches_adjusted_history():
     nxt = today + timedelta(days=1)
     job = EveningJob(store, candles, today=nxt, sources=Sources(
         bhavcopy=lambda d: {"RELIANCE": nse_eod.BhavRow("RELIANCE", "INE002A01018", "EQ", bar(nxt, last.close / 2), 1e9)},
-        history=feeds.history))
+        history=feeds.history, day_report=feeds.report, pe=feeds.pe, companies=dict))
     job.bhav, job.notes["bhavcopy"] = job.src.bhavcopy(nxt), "ok"
     q = job.update_daily({"symbol": "RELIANCE", "isin": "INE002A01018"})
     assert "split" in q["note"] and q["source"] == "upstox"
@@ -418,8 +431,8 @@ def test_access_check_off_locally():
 
 def test_scan_and_alert_routes():
     client, _ = make_app(require=False)
-    STORE.save_scan("2026-12-18", [{"symbol": "TCS", "list": "universe", "reason": "x"},
-                                   {"symbol": "INFY", "list": "opportunity", "reason": "y", "passed": 5}], {"counts": {}})
+    STORE.save_scan("2026-12-18", [{"symbol": "TCS", "list": "own", "reason": "x"},
+                                   {"symbol": "INFY", "list": "opportunity", "reason": "y", "notice": "bonus shares"}], {"counts": {}})
     STORE.add_alert("digest", "Evening scan", "body")
     s = client.get("/api/scan").json()
     assert s["as_of"] == "2026-12-18" and [r["symbol"] for r in s["rows"]] == ["INFY", "TCS"]
@@ -575,7 +588,8 @@ def test_stock_outside_the_universe_is_remembered_and_loaded_from_nse():
         StoredDataProvider(store, candles).history("INFY", "1d")
     assert store.extras() == ["INFY"]
     src = dataclasses.replace(feeds.sources(), index_list=lambda: [{"symbol": s, "isin": SYMS[s], "name": s, "sector": "IT"}
-                                                                   for s in ("RELIANCE", "TCS")])
+                                                                   for s in ("RELIANCE", "TCS")],
+                              day_report=lambda d: nse_eod.DayReport({}, []))
     EveningJob(store, candles, today=feeds.today(), sources=src).run()
     _, rows = store.latest_scan()
     assert "INFY" not in {r["symbol"] for r in rows}

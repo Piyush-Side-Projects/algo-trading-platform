@@ -139,7 +139,7 @@ export default function PriceChart({ candles, today, interval, call, shown, sele
     series.current!.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: shown.volume ? 0.2 : 0.08 } }); // the candles stand clear of the bars
     const usual = shown.volume ? usualVolume(all) : [];
     put(l.usual, usual.flatMap((v, i) => (v === null ? [] : [{ ts: all[i].ts, value: v }])));
-    // Full colour = the volume a breakout needs; pale = less.
+    // Full colour = 1.5x the usual volume or more; pale = less.
     volume.current!.setData(!shown.volume ? [] : all.map((c, i) => ({
       time: toTime(c.ts), value: c.volume,
       color: (c.close >= c.open ? k.bull : k.bear) + (usual[i] && c.volume >= LEAD_VOLUME * usual[i]! ? "d9" : "4d"),

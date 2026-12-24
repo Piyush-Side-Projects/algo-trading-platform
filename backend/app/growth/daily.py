@@ -1,19 +1,15 @@
-"""The evening price check of every followed multibagger, after the scan has loaded the day's prices.
-
-Time to buy = the same strength the live rules look for, without their "strongest stocks" ranking, which only covers the index:
-a close above the 20-day high on high volume, near the top of the day, above the 50-day average, while the Nifty 50 rises."""
+"""The evening price check of every followed and held stock, after the scan has loaded the day's prices: a hard fall asks him to look
+for the reason. The breakout checks are kept for the list's panel; they give no buy call any more (app/picks does)."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
 
 from app.backtest import strong
 from app.backtest.exits import average_at
 from app.backtest.signals import ist_day
-from app.calls.breakout import next_session
 from app.cloud.store import Store
 from app.core.models import Candle
-from app.growth import book, hold
+from app.growth import book
 
 FALL, FALL_VOLUME = -12, 2  # % in a day on this multiple of the usual volume
 
@@ -44,8 +40,7 @@ def run(store: Store, history: Callable[[str], list[Candle]], held: list[str]) -
     """`history(symbol)`: its Daily candles, ValueError when none are stored yet."""
     head, _ = store.latest_scan()
     rising, as_of = ((head or {}).get("market") or {}).get("rising"), (head or {}).get("as_of")
-    figures, news, out = book.by_symbol(store, book.FIGURES), book.news(store), {"checked": 0, "ready": [], "no_prices": []}
-    rows, filed = book.followed(store), book.by_symbol(store, book.FILED)
+    rows, out = book.followed(store), {"checked": 0, "no_prices": []}
     for sym in dict.fromkeys([*rows, *held]):
         try:
             p = read(history(sym), rising)
@@ -58,21 +53,9 @@ def run(store: Store, history: Callable[[str], list[Candle]], held: list[str]) -
         fresh = as_of is None or p["day"] == as_of
         if fresh and p["change"] <= FALL and p["volume"] >= FALL_VOLUME:
             _fall(store, sym, p, sym in held)
-            news = book.news(store)
-        if sym not in rows:
-            continue
-        book.save(store, book.PRICE, sym, p)
-        if p["ready"] and fresh and book.checked(rows[sym], filed.get(sym)) and sym not in held and not book.to_review(news.get(sym, [])):
-            out["ready"].append(sym)
-            _buy(store, sym, p, hold.full_pct((figures.get(sym) or {}).get("market_cap")))
+        if sym in rows:
+            book.save(store, book.PRICE, sym, p)
     return out
-
-
-def _buy(store: Store, sym: str, p: dict, pct: int) -> None:
-    day = date.fromisoformat(p["day"])
-    store.add_alert("growth_buy", f"{sym}: time to buy the first half", f"It broke out at ₹{p['close']:,.2f}. Buy at the open on {next_session(day):%d %b} with about {pct / 2:g}% of your account, "
-                    f"half of the {pct}% limit for it. Then set the stop-loss at ₹{hold.stop_for(p['close']):,.2f} on Kite. Add the rest after the next good results.",
-                    symbol=sym, dedupe=f"growthbuy#{sym}#{day.isocalendar().year}-{day.isocalendar().week}")
 
 
 def _fall(store: Store, sym: str, p: dict, held: bool) -> None:

@@ -45,11 +45,19 @@ def growth() -> dict[str, str]:
     return {s: r["stage"] for s, r in followed(get_store()).items()}
 
 
+def half_year(symbol: str) -> float | None:
+    """How much its yearly profit grew over the last 6 months, from the last evening scan (picks/profits.py)."""
+    from app.backtest.store import get_bundle_store
+    from app.picks.profits import BUNDLE
+    numbers = ((get_bundle_store().load(BUNDLE) or {}).get("stocks") or {}).get(symbol)
+    return numbers[3] if numbers else None
+
+
 @lru_cache
 def desk() -> TradeDesk:
     """Trades, plans, feelings and gate settings are saved in the state store (DynamoDB on AWS) and replayed here."""
     from app.cloud.store import get_store
-    return TradeDesk(account(), gate(), chart, get_store(), against, growth, lambda s: data_provider().history(s, "1d", 1300))
+    return TradeDesk(account(), gate(), chart, get_store(), against, growth, lambda s: data_provider().history(s, "1d", 1300), half_year)
 
 
 def fresh_gate() -> RiskGate:
