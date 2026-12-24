@@ -236,6 +236,6 @@ def backtest(event, context):
     deadline = time.monotonic() + left if left else None
     invoke, parallel = _self_invoke(context.function_name, deadline) if context else (None, 1)
     result = run(get_store(), get_candle_store(), get_bundle_store(), deadline=deadline, invoke=invoke, parallel=parallel,
-                 long_history=upstox_history, delivery=nse_eod.fetch_delivery)
+                 long_history=upstox_history, delivery=nse_eod.fetch_delivery, index_closes=nse_eod.fetch_index_closes)
     logging.info("backtest signals: %s", result)
     return result

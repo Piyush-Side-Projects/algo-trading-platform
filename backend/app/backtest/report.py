@@ -38,6 +38,8 @@ COMPARED: list[tuple[str, str, str]] = [
     ("momw.rank.checks", "Weekly momentum", "Each week the 10 steadiest risers, a tenth of the money each, while the Nifty, most stocks and the sector rise. Sold when a stock drops below 20th place."),
     ("now", "Old 7-step rules", "What live calls followed before the live setup."),
 ]
+# The indices the setups are measured against (jobs/backtest.py reads their closes, by NSE's name).
+INDEXES = [("nifty50", "Nifty 50"), ("nifty500", "Nifty 500"), ("midcap150", "Nifty Midcap 150"), ("smallcap250", "Nifty Smallcap 250"), ("momentum30", "Nifty200 Momentum 30")]
 
 
 class TradeRow(BaseModel):
@@ -62,6 +64,14 @@ class Point(BaseModel):
     value: float
     drawdown: float  # % below the peak so far
     nifty: float | None = None  # the starting amount held in the Nifty 50
+
+
+class Line(BaseModel):
+    """The starting amount over the days of `curve`, in one setup or index."""
+    key: str
+    label: str
+    index: bool = False
+    values: list[int | None]
 
 
 class Month(BaseModel):
@@ -165,6 +175,8 @@ class TestResult(BaseModel):
     rules_label: str = ""
     live: str = ""  # the rule set live calls follow
     compare: list[RuleRow] = []  # the live setup, then COMPARED
+    indexes: list[RuleRow] = []  # INDEXES, bought on the first day and held
+    lines: list[Line] = []
 
 
 def largest_fall(amount: float, curve: list[tuple[str, float]], nifty: dict[str, float]) -> Fall | None:
@@ -285,10 +297,30 @@ def run_test(bundle: dict, months: int, universe: str, amount: float, params: Ri
     out.rules, out.rules_label, out.live = rules, compared(rule)[0], settings.live_rule
     if all("rules" in s for s in stocks):
         for x in [BY_KEY[settings.live_rule], *(BY_KEY[k] for k, _, _ in COMPARED if k != settings.live_rule)]:
-            if row := rule_row(x, stocks, days, amount, p, [], market):
+            values: list[float] = []
+            if row := rule_row(x, stocks, days, amount, p, [], market, values):
                 row.label, row.about = compared(x)
                 out.compare.append(row)
+                out.lines.append(Line(key=row.key, label=row.label, values=[round(v) for v in values]))
+    for key, name in INDEXES:
+        _index(out, key, name, nifty if key == "nifty50" else (bundle.get("indexes") or {}).get(key) or {}, days)
     return out
+
+
+def _index(out: TestResult, key: str, name: str, closes: dict[str, float], days: list[str]) -> None:
+    """The starting amount in an index from the close before the first day on. Left out without that close."""
+    known = sorted(d for d in closes if d <= days[-1])
+    i = bisect_left(known, days[0])
+    if not i or (date.fromisoformat(days[0]) - date.fromisoformat(known[i - 1])).days > HISTORY_SLACK_DAYS or known[-1] < days[-6 if len(days) > 5 else 0]:
+        return
+    base = closes[known[i - 1]]
+    values = [out.amount * closes[known[bisect_right(known, d) - 1]] / base for d in days]
+    mid, pct = values[len(values) // 2 - 1], lambda a, b: round((b / a - 1) * 100, 2)
+    year = cagr_pct(out.amount, values[-1], out.days)
+    out.indexes.append(RuleRow(key=key, label=name, about="Bought on the first day and held, without dividends or costs.", trades=0, win_rate_pct=None, net_profit=round(values[-1] - out.amount, 2),
+                               return_pct=pct(out.amount, values[-1]), first_half_pct=pct(out.amount, mid), second_half_pct=pct(mid, values[-1]), max_drawdown_pct=max_drawdown_pct([out.amount, *values]),
+                               expectancy_r=None, rallies_bought=0, cagr_pct=year, xirr_pct=year))
+    out.lines.append(Line(key=key, label=name, index=True, values=[round(v) for v in values]))
 
 
 def compared(rule: RuleSet) -> tuple[str, str]:
@@ -322,13 +354,16 @@ def _xirr_of(r: Result, days: list[str]) -> float | None:
 
 
 def rule_row(rule: RuleSet, stocks: list[dict], days: list[str], amount: float, p: RiskParams, found: list[tuple[dict, rallies.Rally]],
-             market: dict[str, int]) -> RuleRow | None:
+             market: dict[str, int], curve: list[float] | None = None) -> RuleRow | None:
+    """curve: filled with the account's value on each day."""
     views = views_of(stocks, rule, days[0], market)
     if None in views:  # not worked out yet
         return None
     signals = {v["symbol"]: v["signals"] for v in views}
     r = simulate(views, days, amount, p, rule.min_rr, rule.exit, SLIPPAGE_PCT, rule.slots)
     values = [v for _, v in r.curve]
+    if curve is not None:
+        curve.extend(values)
     t = TestResult(rows=[_row(x, r.marks.get(x.symbol) if x.closed is None else None, days[-1]) for x in r.trades])
     _trade_stats(t)
     mid = values[len(values) // 2 - 1]

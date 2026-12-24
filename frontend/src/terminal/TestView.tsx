@@ -1,7 +1,7 @@
 // Test: replay the live setup over a past period (backend app/backtest), next to a few other setups. Pick the time, the
 // stocks and the starting amount. The money here is made up by the tester, so it is not covered by Hide amounts.
 import { useEffect, useRef, useState } from "react";
-import { ColorType, CrosshairMode, LineSeries, createChart, type Time } from "lightweight-charts";
+import { ColorType, CrosshairMode, LineSeries, LineStyle, createChart, type Time } from "lightweight-charts";
 import { TriangleAlert } from "lucide-react";
 import DataTable, { columnHelper } from "@/components/DataTable";
 import { chartColors } from "@/components/chartTheme";
@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { SutraLoader } from "../brand/SutraMark";
 import { useTheme } from "../theme";
-import type { ExitReason, TestResult, TestRuleRow, TestTrade } from "../types";
+import type { ExitReason, TestLine, TestResult, TestRuleRow, TestTrade } from "../types";
 import { Empty, KV, Metric, Panel, ZeroChart } from "./ReportView";
 
 const TIMES: [number, string][] = [[3, "3 months"], [6, "6 months"], [12, "1 year"], [24, "2 years"]];
@@ -209,13 +209,25 @@ function Result({ r, onRules }: { r: TestResult; onRules: (rules: string) => voi
   );
 }
 
+// Setups are solid lines and indexes dashed ones. Each keeps its colour whichever others are shown.
+const SETUP_COLOURS = ["--accent-cta", "--series-2", "--series-3", "--series-4", "--series-5", "--series-6"];
+const INDEX_COLOURS: Record<string, string> = { nifty50: "--fg-3", nifty500: "--series-7", midcap150: "--series-8", smallcap250: "--series-2", momentum30: "--series-3" };
+let shownIndexes = ["nifty50", "nifty500"], shownSetups: string[] = [];
+
 function ValueChart({ r }: { r: TestResult }) {
   const [theme] = useTheme();
   const box = useRef<HTMLDivElement>(null);
-  const last = r.curve[r.curve.length - 1];
-  const [hover, setHover] = useState<TestResult["curve"][number] | null>(null);
+  const lines: TestLine[] = r.lines.some((x) => x.key === r.rules) ? r.lines : [{ key: r.rules, label: r.rules_label, index: false, values: r.curve.map((x) => x.value) }, ...r.lines];
+  const setups = lines.filter((x) => !x.index), indexes = lines.filter((x) => x.index);
+  const colour = (x: TestLine) => (x.index ? INDEX_COLOURS[x.key] : SETUP_COLOURS[setups.indexOf(x) % SETUP_COLOURS.length]);
+  const [shown, setShown] = useState(() => new Set([r.rules, ...shownSetups, ...shownIndexes]));
+  useEffect(() => setShown((s) => new Set([...s, r.rules])), [r.rules]);
+  useEffect(() => { shownIndexes = indexes.length ? indexes.filter((x) => shown.has(x.key)).map((x) => x.key) : shownIndexes; shownSetups = setups.filter((x) => shown.has(x.key) && x.key !== r.rules).map((x) => x.key); });
+  const [at, setAt] = useState<number | null>(null);
+  const drawn = lines.filter((x) => shown.has(x.key));
+  const drawnKeys = drawn.map((x) => x.key).join();
   useEffect(() => {
-    const k = chartColors();
+    const k = chartColors(), css = getComputedStyle(document.documentElement);
     const c = createChart(box.current!, {
       autoSize: true,
       layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: k.muted, fontFamily: k.font, fontSize: 11, attributionLogo: true },
@@ -224,29 +236,47 @@ function ValueChart({ r }: { r: TestResult }) {
       crosshair: { mode: CrosshairMode.Magnet }, handleScroll: false, handleScale: false,
       localization: { priceFormatter: (p: number) => Math.round(p).toLocaleString("en-IN") },
     });
-    const line = (color: string) => c.addSeries(LineSeries, { color, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4 });
-    line(k.muted).setData(r.curve.filter((x) => x.nifty != null).map((x) => ({ time: x.date as Time, value: x.nifty! })));
-    line(k.accent).setData(r.curve.map((x) => ({ time: x.date as Time, value: x.value })));
+    for (const x of [...drawn].sort((a, b) => Number(a.key === r.rules) - Number(b.key === r.rules))) { // the setup on screen is drawn last, on top
+      c.addSeries(LineSeries, { color: css.getPropertyValue(colour(x)).trim(), lineWidth: 2, lineStyle: x.index ? LineStyle.Dashed : LineStyle.Solid, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4 })
+        .setData(r.curve.flatMap((p, i) => (x.values[i] == null ? [] : [{ time: p.date as Time, value: x.values[i]! }])));
+    }
     c.timeScale().fitContent();
-    const by = new Map(r.curve.map((x) => [x.date, x]));
-    c.subscribeCrosshairMove((e) => setHover((e.time && by.get(String(e.time))) || null));
+    const by = new Map(r.curve.map((p, i) => [p.date, i]));
+    c.subscribeCrosshairMove((e) => setAt(e.time ? by.get(String(e.time)) ?? null : null));
     return () => c.remove();
-  }, [r, theme]);
-  const at = hover ?? last;
-  const key = (swatch: string, label: string, v: number | null) => (
-    <span className="flex items-center gap-1.5">
-      <span aria-hidden className={cn("h-0.5 w-3 rounded-full", swatch)} />
-      <span className="text-fg-2">{label}</span><span className="num text-fg">{v == null ? "–" : inr(v)}</span>
-    </span>
+  }, [r, theme, drawnKeys]); // eslint-disable-line react-hooks/exhaustive-deps
+  const i = at ?? r.curve.length - 1;
+  const toggle = (key: string) => setShown((s) => { const n = new Set(s); if (!n.delete(key)) n.add(key); return n; });
+  const group = (name: string, rows: TestLine[]) => rows.length > 0 && (
+    <div role="group" aria-label={name} className="flex items-start">
+      <span className="w-[60px] shrink-0 text-[12px] leading-7 text-fg-2">{name}</span>
+      <div className="flex flex-wrap gap-1.5">
+      {rows.map((x) => {
+        const on = shown.has(x.key);
+        return (
+          <button key={x.key} type="button" aria-pressed={on} onClick={() => toggle(x.key)}
+            className={cn("flex h-7 items-center gap-2 rounded-sm border px-2 text-[12px] transition-colors", on ? "border-hairline-strong bg-elevated text-fg" : "border-hairline text-fg-2 hover:text-fg")}>
+            <span aria-hidden className={cn("w-4 border-t-2", x.index && "border-dashed", !on && "opacity-40")} style={{ borderColor: `var(${colour(x)})` }} />
+            {x.label}
+            {on && <span className="num">{x.values[i] == null ? "–" : inr(x.values[i]!)}</span>}
+          </button>
+        );
+      })}
+      </div>
+    </div>
   );
+  const all = lines.every((x) => shown.has(x.key));
   return (
     <div className="p-3">
-      <div className="mb-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-[12px]">
-        {key("bg-cta", r.rules_label, at.value)}
-        {key("bg-fg-3", "Same money in Nifty 50", at.nifty)}
-        <span className="num ml-auto text-[11px] text-fg-3">{day(at.date)}</span>
+      <div className="mb-3 flex flex-col gap-2">
+        {group("Setups", setups)}
+        {group("Indexes", indexes)}
+        <div className="flex items-center justify-between text-[12px]">
+          <button type="button" onClick={() => setShown(new Set(all ? [r.rules, "nifty50"] : lines.map((x) => x.key)))} className="text-cta">{all ? "Show fewer lines" : "Show all lines"}</button>
+          <span className="num text-[11px] text-fg-3">{day(r.curve[i].date)}</span>
+        </div>
       </div>
-      <div ref={box} className="h-[240px]" role="img" aria-label={`Account value ${inr(last.value)} at the end, Nifty 50 ${last.nifty == null ? "not known" : inr(last.nifty)}`} />
+      <div ref={box} className="h-[280px]" role="img" aria-label={`What ${inr(r.amount)} became: ${drawn.map((x) => `${x.label} ${x.values.at(-1) == null ? "not known" : inr(x.values.at(-1)!)}`).join(", ")}`} />
     </div>
   );
 }
@@ -273,11 +303,13 @@ function ChargeList({ r }: { r: TestResult }) {
 // The live setup first. Picking a row shows its full result; live calls don't change.
 function Compare({ r, onRules }: { r: TestResult; onRules: (rules: string) => void }) {
   const halves = halvesOf(r);
+  const isIndex = (x: TestRuleRow) => r.indexes.includes(x);
   const gain = (key: "net_profit" | "return_pct" | "first_half_pct" | "second_half_pct" | "xirr_pct", header: string) =>
     rc.accessor(key, { header, meta: { numeric: true }, cell: (c) => { const v = c.getValue(); return v == null ? "–" : <span className={toneOf(v)}>{key === "net_profit" ? inr(v, true) : pc(v)}</span>; } });
   const cols = [
     rc.accessor("label", { header: "Setup", enableSorting: false, meta: { wrap: true, width: 330 }, cell: (c) => {
       const { key, about } = c.row.original;
+      if (isIndex(c.row.original)) return <span className="block py-1"><span className="font-medium text-fg">{c.getValue()}</span><span className="mt-0.5 block leading-snug text-fg-2">Index</span></span>;
       return (
         <span className="block py-1">
           <button type="button" aria-pressed={key === r.rules} className={cn("text-left font-medium", key === r.rules ? "text-fg" : "text-cta")}>{c.getValue()}</button>
@@ -287,16 +319,15 @@ function Compare({ r, onRules }: { r: TestResult; onRules: (rules: string) => vo
     } }),
     gain("net_profit", "Profit"), gain("return_pct", "Return"), gain("first_half_pct", halves[0]), gain("second_half_pct", halves[1]), gain("xirr_pct", "XIRR"),
     rc.accessor("max_drawdown_pct", { header: "Largest fall", meta: { numeric: true }, cell: (c) => (c.getValue() == null ? "–" : pc(c.getValue()!)) }),
-    rc.accessor("trades", { header: "Trades", meta: { numeric: true } }),
+    rc.accessor("trades", { header: "Trades", meta: { numeric: true }, cell: (c) => (isIndex(c.row.original) ? "–" : c.getValue()) }),
     rc.accessor("win_rate_pct", { header: "Win rate", meta: { numeric: true }, cell: (c) => whole(c.getValue()) }),
-    rc.accessor("open_profit", { header: "Still open", meta: { numeric: true }, cell: (c) => inr(c.getValue(), true) }),
+    rc.accessor("open_profit", { header: "Still open", meta: { numeric: true }, cell: (c) => (isIndex(c.row.original) ? "–" : inr(c.getValue(), true)) }),
   ];
   return (
     <>
-      <DataTable className="min-w-[1120px]" data={r.compare} columns={cols} rowKey={(x) => x.key} selectedKey={r.rules} onRowClick={(x) => onRules(x.key)} empty="The setups are still being worked out for each stock." />
+      <DataTable className="min-w-[1120px]" data={[...r.compare, ...r.indexes]} columns={cols} rowKey={(x) => x.key} selectedKey={r.rules} onRowClick={(x) => { if (!isIndex(x)) onRules(x.key); }} empty="The setups are still being worked out for each stock." />
       <p className="max-w-[95ch] px-3 py-2.5 text-[12px] leading-relaxed text-fg-2">
-        {r.nifty_return_pct != null && <>Nifty 50 over the same time: <span className={cn("num", toneOf(r.nifty_return_pct))}>{pc(r.nifty_return_pct)}</span>. </>}
-        Still open: the part of the profit in trades not sold yet. Pick a row to see its full result. Your live calls don&apos;t change.
+        Still open: the part of the profit in trades not sold yet. Indexes: bought on the first day and held, without dividends or costs. Pick a setup to see its full result. Your live calls don&apos;t change.
       </p>
     </>
   );

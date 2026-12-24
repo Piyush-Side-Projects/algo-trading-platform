@@ -295,8 +295,33 @@ def parse_index_close(raw_csv: str, d: date, name: str = "Nifty 50") -> Candle |
     return None
 
 
+def index_key(name: str) -> str:
+    """NSE spells an index differently from file to file ("NIFTY200 MOMENTUM 30", "Nifty200 Momentum 30")."""
+    return "".join(ch for ch in name.lower() if ch.isalnum())
+
+
+def parse_index_closes(raw_csv: str) -> dict[str, float]:
+    """index_key -> close, for every index in the file."""
+    out = {}
+    for r in csv.DictReader(io.StringIO(raw_csv.lstrip("\ufeff"))):
+        r = {(k or "").strip(): (v or "").strip() for k, v in r.items() if isinstance(v, str)}
+        try:
+            out[index_key(r["Index Name"])] = float(r["Closing Index Value"].replace(",", ""))
+        except (KeyError, ValueError):
+            continue
+    return out
+
+
 def fetch_index_close(d: date, name: str = "Nifty 50", timeout: float = 30) -> Candle | None:
     """The index's bar for day d; NotPublished on holidays / before ~6 PM."""
+    return parse_index_close(_index_file(d, timeout), d, name)
+
+
+def fetch_index_closes(d: date, timeout: float = 30) -> dict[str, float]:
+    return parse_index_closes(_index_file(d, timeout))
+
+
+def _index_file(d: date, timeout: float) -> str:
     try:
         raw = _get(INDEX_CLOSE_URL.format(d=d), timeout=timeout, headers={"Referer": "https://www.nseindia.com/"})
     except urllib.error.HTTPError as e:
@@ -305,4 +330,4 @@ def fetch_index_close(d: date, name: str = "Nifty 50", timeout: float = 30) -> C
         raise NseError(f"Index file {d}: {e}")
     except (urllib.error.URLError, TimeoutError) as e:
         raise NseError(f"Index file {d}: {e}")
-    return parse_index_close(raw.decode("utf-8", "replace"), d, name)
+    return raw.decode("utf-8", "replace")

@@ -424,6 +424,7 @@ export interface TestRuleRow {
   first_half_pct: number; second_half_pct: number; xirr_pct: number | null; max_drawdown_pct: number | null; open_profit: number;
 }
 export interface TestFall { pct: number; start: string; end: string; nifty_pct: number | null }
+export interface TestLine { key: string; label: string; index: boolean; values: (number | null)[] }
 export interface TestResult {
   status: "ok" | "preparing"; message: string; updating: string; stocks_ready: number; stocks_total: number;
   as_of: string | null; start: string | null; end: string | null; days: number; universe: string; stocks: number; amount: number; risk_pct: number;
@@ -434,5 +435,5 @@ export interface TestResult {
   profit_factor: number | null; expectancy_r: number | null; losing_streak: number; avg_days_held: number | null; exposure_pct: number;
   calls: number; unfilled: number; no_money: number; blocked: number;
   curve: { date: string; value: number; drawdown: number; nifty: number | null }[]; months: { month: string; pnl: number; pct: number }[]; rows: TestTrade[];
-  rules: string; rules_label: string; live: string; compare: TestRuleRow[];
+  rules: string; rules_label: string; live: string; compare: TestRuleRow[]; indexes: TestRuleRow[]; lines: TestLine[];
 }
