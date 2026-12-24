@@ -289,6 +289,7 @@ def _headline(bundles: BundleStore) -> dict:
         return out
     out["key return half1 half2 fall trades xirr"] = {name: text(x["compared"], "key return_pct first_half_pct second_half_pct max_drawdown_pct trades xirr_pct") for name, x in results.items()}
     out["why: label, 1st half, 2nd half"] = {name: text(x["why"], "label first second") for name, x in results.items() if name.endswith(":24") or name == "nifty500:12"}
+    out["proof: way runs middle worst10 fall better gain by_start"] = {name: text(x["proof"], "way runs middle_pct worst_pct fall_pct better_pct gain_pct by_start") for name, x in results.items() if x["proof"]}
     filters = "label skipped losers winners r luck_pct best trades return_pct first_half_pct second_half_pct max_drawdown_pct random_pct"
     for name, x in results.items():
         if (l := x["avoided"]) and l["live"]:
