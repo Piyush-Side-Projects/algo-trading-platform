@@ -25,7 +25,6 @@ BREAKOUT_CLOSE = 0.7  # the close is at least this far up the day's range
 BREAKOUT_MAX_RISK = 0.10  # no buy when the stop is further than this below the close
 BREAKOUT_T1_R, BREAKOUT_FINAL_R = 2, 10  # the final target is only a far limit: the trailed stop ends the trade
 
-HALF = OteParams(zone_low_pct=50, sweet_spot_pct=50, shallow_pct=38)
 
 
 @dataclass(frozen=True)
@@ -38,9 +37,10 @@ class RuleSet:
     stages: StageParams | None = None
     liquidity: LiquidityParams | None = None
     min_rr: float = MIN_RR
-    # Only the selling differs, so the calls of another rule set are used.
+    # The calls of another rule set, or one of the strong stock entries (strong.py), are used.
     calls_from: str | None = None
-    choch_after_t1: bool = False  # a turned trend sells only once target 1 was reached
+    exit: str = "today"  # how trades are sold: see EXITS
+    market: str = "all"  # evenings on which buys are allowed: see MARKETS
 
     @property
     def version(self) -> str:
@@ -55,16 +55,37 @@ class RuleSet:
 
 RULES = [
     RuleSet("now", "Today's rules", "The rules your live calls use."),
-    RuleSet("keep", "Keep good setups", "A new dip or spike no longer cancels a setup that is still good, and a later strong move can confirm a dip.",
-            tweaks=RuleTweaks(keep_setup=True)),
     RuleSet("trend", "Weekly trend only", "The trend check asks only for a rising Weekly trend.", tweaks=RuleTweaks(trend_only=True)),
-    RuleSet("half", "Buy at half the pullback", "The order waits for price to give back 50% of the move, not 70.5%.", ote=HALF),
-    RuleSet("loose", "All three together", "Keep good setups, Weekly trend only and the 50% pullback.",
-            ote=HALF, tweaks=RuleTweaks(keep_setup=True, trend_only=True)),
     RuleSet("breakout", "Buy breakouts", "No dip needed: buys a strong close above the last 20 days' high, with the stop under the last 10 days' low."),
 ]
 BY_KEY = {r.key: r for r in RULES}
-CALLED = [r for r in RULES if r.calls_from is None]  # the sets with calls of their own
+CALLED = RULES  # the sets the job works out for every stock
+
+# The combinations the job tries (lab.py): what to buy x how to sell x when the market allows buying.
+BUYS = {
+    "now": ("Today's rules", "Today's calls."),
+    "trend": ("Weekly trend only", "Today's calls, with only a rising Weekly trend asked for."),
+    "lead": ("Strong stock breakout", "One of the strongest 20% of stocks closes above its last 20 days' high on high volume."),
+    "dip": ("Strong stock, small dip", "One of the strongest 20% of stocks comes back to its 20-day average and turns up."),
+    "turn": ("Early turn", "A stock that did better than half of the others this month closes back above its 20-day average on more volume than usual."),
+    "any": ("Any strong stock buy", "Strong stock breakout, small dip or early turn."),
+    "wide": ("Any new high", "Any stock that closes above its last 20 days' high, strong or not."),
+}
+EXITS = {
+    "today": ("today's selling", "Half is sold at target 1, the rest by the trailed stop or when the trend turns."),
+    "three": ("3x target", "Sold only at the stop-loss or at 3x the risk."),
+    "avg20": ("20-day average", "Sold at the stop-loss, or after a close under the 20-day average."),
+    "avg50": ("50-day average", "Sold at the stop-loss, or after a close under the 50-day average."),
+    "atr3": ("trailing stop", "The stop follows 3 average day-ranges under the highest price. No target."),
+}
+MARKETS = {
+    "all": ("any market", "Buys in any market."),
+    "nifty50": ("Nifty rising", "Buys only while the Nifty 50 is above its 50-day average."),
+    "breadth": ("most stocks rising", "Buys only while more than half of the stocks are above their 20-day average."),
+}
+COMBOS = [RuleSet(f"{b}.{x}.{m}", f"{BUYS[b][0]}, {EXITS[x][0]}, {MARKETS[m][0]}", f"{BUYS[b][1]} {EXITS[x][1]} {MARKETS[m][1]}",
+                  calls_from=b, exit=x, market=m) for b in BUYS for x in EXITS for m in MARKETS]
+BY_KEY.update({r.key: r for r in COMBOS})
 
 
 def breakout(known: list[Candle]) -> tuple[float, float, float, float] | None:

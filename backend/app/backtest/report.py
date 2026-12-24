@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from datetime import date, timedelta
 from typing import Literal
 
@@ -18,6 +19,7 @@ from app.backtest.charges import Charges
 from app.backtest.rules import BY_KEY, RULES, RuleSet
 from app.backtest.signals import view
 from app.backtest.simulate import Trade, risk_pct_of, simulate
+from app.backtest.strong import BIT, SIGNS
 from app.report.report import cagr_pct, max_drawdown_pct
 from app.risk.rules import RiskParams
 
@@ -30,7 +32,7 @@ STEP_LABEL = {"bias": "Trend unclear", "levels": "No clear levels", "time": "Wro
               "down": "Weekly trend was down", "flat": "Weekly trend not clear", "range": "No clear price range to buy in",
               "half": "Price too high in its range", "draw": "No target level above"}
 MISS_LABEL = {**STEP_LABEL, "unfilled": "Order placed, price never came back to it", "no_dip": "Rose without a dip, so never checked",
-              "no_breakout": "No breakout strong enough", "thin": "Too little trading for our filters"}
+              "no_buy": "No buy signal", "thin": "Too little trading for our filters"}
 RALLY_ROWS = 100
 
 
@@ -47,7 +49,7 @@ class TradeRow(BaseModel):
     net: float
     result_r: float
     days_held: int
-    reason: str  # stop | breakeven | trail | target | choch | open
+    reason: str  # stop | breakeven | trail | target | choch | average | open
     exits: list[dict]
 
 
@@ -82,7 +84,19 @@ class RuleRow(BaseModel):
     second_half_pct: float
     max_drawdown_pct: float | None
     expectancy_r: float | None
-    rallies_bought: int
+    rallies_bought: int  # a buy order would have filled during the rise
+    late_pct: float | None = None  # how much of those rises was already over at the buy, on average
+    rallies_traded: int = 0  # bought with the money and limits of the account
+    avg_win_r: float | None = None
+    avg_loss_r: float | None = None
+    needed_win_pct: float | None = None  # the win rate at which these wins and losses cancel out
+    first_half_trades: int = 0
+
+
+class TradeSign(BaseModel):
+    label: str
+    winners_pct: float
+    losers_pct: float
 
 
 class RallyRow(BaseModel):
@@ -160,6 +174,8 @@ class TestResult(BaseModel):
     rules_label: str = ""
     compare: list[RuleRow] = []  # empty until the job has worked out every rule set
     rallies: Rallies | None = None
+    common: list[TradeSign] = []
+    lab: dict | None = None  # lab.py, from the job
 
 
 def months_back(d: date, n: int) -> date:
@@ -185,10 +201,9 @@ def _row(t: Trade, mark: float | None, end: str) -> TradeRow:
                     reason=t.reason or "open", exits=t.exits)
 
 
-def run_test(bundle: dict, months: int, universe: str, amount: float, params: RiskParams | None = None, rules: str = "now") -> TestResult:
-    """`bundle`: what the backtest job saved (jobs/backtest.py). `rules`: the rule set to replay (rules.py). ValueError when
-    there is nothing to replay."""
-    p = params or RiskParams()
+def period(bundle: dict, months: int, universe: str) -> tuple[list[dict], list[str], list[str]]:
+    """(the index's stocks, the sessions of the last `months`, all stored sessions). ValueError when there is nothing to
+    replay."""
     isins = bundle["indices"].get(universe)
     if not isins:
         raise ValueError("This index's stock list isn't stored yet: it loads with the next evening run.")
@@ -206,16 +221,33 @@ def run_test(bundle: dict, months: int, universe: str, amount: float, params: Ri
         raise ValueError("No daily candles are stored for this index yet.")
     end = date.fromisoformat(all_days[-1])
     want = months_back(end, months)
-    data_from = date.fromisoformat(min(s["first"] for s in stocks))
     days = [d for d in all_days if d > want.isoformat()]
-    warnings = _warnings(stocks, months, want, data_from, days)
     if len(days) < 2:
         raise ValueError("Not enough sessions stored for this period yet.")
+    return stocks, days, all_days
 
-    rule, views = BY_KEY[rules], [view(s, rules, days[0]) for s in stocks]
+
+def views_of(stocks: list[dict], rule: RuleSet, since: str, market: dict[str, int]) -> list[dict | None]:
+    """Every stock with the calls of one rule set, without those on evenings its market filter doesn't allow."""
+    out = [view(s, rule.key, since) for s in stocks]
+    if rule.market == "all" or None in out:
+        return out
+    bit = BIT[rule.market]
+    return [{**v, "signals": {d: x for d, x in v["signals"].items() if market.get(d, 0) & bit}} for v in out]
+
+
+def run_test(bundle: dict, months: int, universe: str, amount: float, params: RiskParams | None = None, rules: str = "now") -> TestResult:
+    """`bundle`: what the backtest job saved (jobs/backtest.py). `rules`: the rule set to replay (rules.py). ValueError when
+    there is nothing to replay."""
+    p = params or RiskParams()
+    stocks, days, all_days = period(bundle, months, universe)
+    nifty, market = bundle.get("nifty") or {}, bundle.get("market") or {}
+    end = date.fromisoformat(days[-1])
+    warnings = _warnings(stocks, months, months_back(end, months), date.fromisoformat(min(s["first"] for s in stocks)), days)
+    rule, views = BY_KEY[rules], views_of(stocks, BY_KEY[rules], days[0], market)
     if None in views:
         raise ValueError(f"{rule.label} is still being worked out for each stock.")
-    r = simulate(views, days, amount, p, rule.min_rr, rule.choch_after_t1)
+    r = simulate(views, days, amount, p, rule.min_rr, rule.exit)
     out = TestResult(as_of=bundle.get("as_of"), start=days[0], end=days[-1], days=(end - date.fromisoformat(days[0])).days, universe=universe,
                      stocks=len(stocks), amount=amount, risk_pct=risk_pct_of(p), warnings=warnings, charges=Charges(**{k: round(v, 2) for k, v in r.charges.model_dump().items()}),
                      charges_total=round(r.charges.total, 2), calls=r.calls, unfilled=r.unfilled, no_money=r.no_money, blocked=r.blocked,
@@ -242,18 +274,20 @@ def run_test(bundle: dict, months: int, universe: str, amount: float, params: Ri
     out.rules, out.rules_label = rules, rule.label
     if all("rules" in s for s in stocks):
         found = [(s, x) for s in stocks for x in rallies.find(s["h"], s["l"]) if days[0] <= s["days"][x.lo] <= days[-1]]
-        out.rallies = _rallies(found, rules)
-        out.compare = [row for x in RULES if (row := _rule_row(x, stocks, days, amount, p, found))]
+        out.rallies = _rallies(found, dict(zip([s["symbol"] for s in stocks], views)), rule)
+        out.common = _common(out.rows, stocks)
+        out.compare = [row for x in RULES if (row := rule_row(x, stocks, days, amount, p, found, market))]
     return out
 
 
-def _rallies(found: list[tuple[dict, rallies.Rally]], rules: str) -> Rallies:
+def _rallies(found: list[tuple[dict, rallies.Rally]], views: dict[str, dict], rule: RuleSet) -> Rallies:
     out = Rallies(total=len(found))
     missed: dict[str, int] = {}
     late = []
+    dips = (rule.calls_from or rule.key) in ("now", "trend")
     for s, x in found:
-        v = view(s, rules)
-        code, day, pct = rallies.read(s, v["signals"], v["setups"], x, dips=rules != "breakout", min_rr=BY_KEY[rules].min_rr)
+        v = views[s["symbol"]]
+        code, day, pct = rallies.read(s, v["signals"], v["setups"], x, dips=dips, min_rr=rule.min_rr)
         why = "" if code == "bought" else MISS_LABEL.get(code, code)
         if code == "bought":
             late.append(pct)
@@ -267,20 +301,47 @@ def _rallies(found: list[tuple[dict, rallies.Rally]], rules: str) -> Rallies:
     return out
 
 
-def _rule_row(rule: RuleSet, stocks: list[dict], days: list[str], amount: float, p: RiskParams, found: list[tuple[dict, rallies.Rally]]) -> RuleRow | None:
-    views = {s["symbol"]: view(s, rule.key, days[0]) for s in stocks}
-    if None in views.values():  # not worked out yet
+def rule_row(rule: RuleSet, stocks: list[dict], days: list[str], amount: float, p: RiskParams, found: list[tuple[dict, rallies.Rally]],
+             market: dict[str, int]) -> RuleRow | None:
+    views = views_of(stocks, rule, days[0], market)
+    if None in views:  # not worked out yet
         return None
-    r = simulate(list(views.values()), days, amount, p, rule.min_rr, rule.choch_after_t1)
+    signals = {v["symbol"]: v["signals"] for v in views}
+    r = simulate(views, days, amount, p, rule.min_rr, rule.exit)
     values = [v for _, v in r.curve]
     t = TestResult(rows=[_row(x, r.marks.get(x.symbol) if x.closed is None else None, days[-1]) for x in r.trades])
     _trade_stats(t)
     mid = values[len(values) // 2 - 1]
     pct = lambda a, b: round((b / a - 1) * 100, 2)
+    # the share of trades that must win for the average win to pay for the average losses
+    need = round(-t.avg_loss_r / (t.avg_win_r - t.avg_loss_r) * 100, 1) if t.avg_win_r and t.avg_loss_r else None
+    fills = ((x, rallies.filled(s, signals[s["symbol"]], x, rule.min_rr)) for s, x in found)
+    late = [min(100.0, max(0.0, (got[1] - x.low) / (x.high - x.low) * 100)) for x, got in fills if got]
+    bought: dict[str, list[str]] = {}
+    for x in r.trades:
+        bought.setdefault(x.symbol, []).append(x.opened)
     return RuleRow(key=rule.key, label=rule.label, about=rule.about, trades=t.trades, win_rate_pct=t.win_rate_pct, net_profit=round(values[-1] - amount, 2),
                    return_pct=pct(amount, values[-1]), first_half_pct=pct(amount, mid), second_half_pct=pct(mid, values[-1]),
                    max_drawdown_pct=max_drawdown_pct([amount, *values]), expectancy_r=t.expectancy_r,
-                   rallies_bought=sum(rallies.filled(s, views[s["symbol"]]["signals"], x, rule.min_rr) is not None for s, x in found))
+                   rallies_bought=len(late), late_pct=round(sum(late) / len(late), 0) if late else None,
+                   rallies_traded=sum(any(s["days"][x.lo] < d <= s["days"][x.hi] for d in bought.get(s["symbol"], ())) for s, x in found),
+                   avg_win_r=t.avg_win_r, avg_loss_r=t.avg_loss_r, needed_win_pct=need, first_half_trades=sum(x.opened <= days[len(days) // 2 - 1] for x in r.trades))
+
+
+def _common(rows: list[TradeRow], stocks: list[dict]) -> list[TradeSign]:
+    """What the winning and the losing trades had in common on the evening before they were bought."""
+    by = {s["symbol"]: s for s in stocks if "signs" in s}
+    sides: tuple[list[int], list[int]] = ([], [])
+    for t in rows:
+        if t.closed and (s := by.get(t.symbol)):
+            i = bisect_left(s["days"], t.opened) - 1
+            if i >= 0 and s["signs"][i]:
+                sides[t.net <= 0].append(s["signs"][i])
+    if not all(sides):
+        return []
+    share = lambda xs, i: round(sum(x >> i & 1 for x in xs) / len(xs) * 100, 0)
+    out = [TradeSign(label=label, winners_pct=share(sides[0], i), losers_pct=share(sides[1], i)) for i, (_, label) in enumerate(SIGNS)]
+    return sorted(out, key=lambda x: x.losers_pct - x.winners_pct)
 
 
 def _warnings(stocks: list[dict], months: int, want: date, data_from: date, days: list[str]) -> list[str]:

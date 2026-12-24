@@ -24,6 +24,7 @@ from pathlib import Path
 from app.analysis.pipeline import AnalysisRequest, DecisionBase
 from app.analysis.resample import IST, STEP, weekly
 from app.backtest.rules import BY_KEY, CALLED, RuleSet, breakout
+from app.backtest.strong import ENTRIES
 from app.calls.sizing import MIN_RR, buy_order
 from app.config import settings
 from app.core.models import Candle
@@ -140,10 +141,10 @@ def _breakout(base: DecisionBase) -> tuple[list | None, list | None]:
 
 
 def blank(symbol: str) -> dict:
-    """first = the first stored candle; days / o / h / l / c = the bars from the last KEEP_DAYS, for the replay; done = the
+    """first = the first stored candle; days / o / h / l / c / v = the bars from the last KEEP_DAYS, for the replay; done = the
     days worked out; thin = the days it was under the price or turnover filter. signals / setups are kept per rule set,
     see `view`; a rule set with `before` has still to be worked out for the done days before that one."""
-    return {"symbol": symbol, "version": version(), "first": None, "days": [], "o": [], "h": [], "l": [], "c": [], "done": [], "thin": [], "events": {},
+    return {"symbol": symbol, "version": version(), "first": None, "days": [], "o": [], "h": [], "l": [], "c": [], "v": [], "done": [], "thin": [], "events": {},
             "rules": {r.key: _new_rule(r) for r in CALLED}}
 
 
@@ -167,7 +168,10 @@ def view(entry: dict, rule: str = "now", since: str = "9999") -> dict | None:
     Bundles from before the rule sets only have today's rules, at the top level."""
     if "rules" not in entry:
         return entry if rule == "now" else None
-    kept = entry["rules"].get(BY_KEY[rule].calls_from or rule)
+    source = BY_KEY[rule].calls_from or rule
+    if source in ENTRIES:
+        return {**entry, "signals": entry["strong"][source], "setups": {}} if "strong" in entry else None
+    kept = entry["rules"].get(source)
     if not kept or kept.get("before", "") > since:
         return None
     return {**entry, "signals": kept["signals"], "setups": kept["setups"]}
@@ -184,7 +188,7 @@ def refresh_bars(entry: dict, daily: list[Candle]) -> dict:
     same = entry["first"] == first and all(now.get(d) == x for d, x in old)
     out = entry if same else blank(entry["symbol"])
     out.update(first=first, days=[d for d, _ in bars], o=[c.open for _, c in bars], h=[c.high for _, c in bars],
-               l=[c.low for _, c in bars], c=[c.close for _, c in bars])
+               l=[c.low for _, c in bars], c=[c.close for _, c in bars], v=[c.volume for _, c in bars])
     return out
 
 

@@ -15,9 +15,9 @@ from app.analysis.range_liquidity import LiquidityRankParams
 from app.analysis.resample import STEP, weekly
 from app.analysis.seven_stage import StageParams
 from app.analysis.ote import RuleTweaks
-from app.backtest import rallies, signals
+from app.backtest import lab, rallies, report, signals, strong
 from app.backtest.charges import buy_charges, sell_charges
-from app.backtest.rules import BY_KEY, breakout
+from app.backtest.rules import BUYS, BY_KEY, CALLED, COMBOS, EXITS, MARKETS, RuleSet, breakout
 from app.backtest.report import months_back, run_test
 from app.backtest.simulate import simulate
 from app.backtest.store import BundleStore, get_bundle_store
@@ -271,7 +271,7 @@ def test_report_numbers():
     assert sum(m.pnl for m in r.months) == pytest.approx(r.net_profit, abs=0.05)
     assert r.cagr_pct == pytest.approx(r.return_pct, abs=0.1) and r.max_drawdown_pct <= 0 and r.nifty_return_pct > 0
     assert [(c.label, c.count) for c in r.stopped_at] == [("Weekly trend not clear", 1)]
-    now, loose = r.compare[0], next(x for x in r.compare if x.key == "loose")
+    now, loose = r.compare[0], next(x for x in r.compare if x.key == "trend")
     assert (now.trades, now.net_profit, loose.trades, loose.net_profit) == (1, r.net_profit, 0, 0)
     assert (1 + now.first_half_pct / 100) * (1 + now.second_half_pct / 100) == pytest.approx(1 + now.return_pct / 100, abs=2e-4)
 
@@ -309,7 +309,7 @@ def test_what_each_rule_set_did_about_a_rally():
     assert code == "bought" and day > at and late == round((s["o"][days.index(day)] - r.low) / (r.high - r.low) * 100)
     assert rallies.read(s, {at: ["limit", 101.0, 95.0, None, 150.0, "x"]}, {}, r)[0] == "unfilled"
     assert rallies.read(s, {}, {days[r.lo]: [0, "flat"], days[r.lo + 2]: [4, "confirmation"]}, r)[0] == "confirmation"
-    assert rallies.read(s, {}, {}, r)[0] == "no_dip" and rallies.read(s, {}, {}, r, dips=False)[0] == "no_breakout"
+    assert rallies.read(s, {}, {}, r)[0] == "no_dip" and rallies.read(s, {}, {}, r, dips=False)[0] == "no_buy"
     s["thin"] = days
     assert rallies.read(s, {}, {}, r)[0] == "thin"
 
@@ -326,11 +326,12 @@ def test_breakout_rule():
 def test_rule_switches_only_act_when_on():
     """The live rules are the defaults; the looser sets find at least as many setups on the same candles."""
     assert RuleTweaks() == RuleTweaks(keep_setup=False, trend_only=False) and BY_KEY["now"].ote is None and BY_KEY["now"].tweaks is None
-    seen = {k: set() for k in BY_KEY}
+    sets = [*CALLED, RuleSet("keep", "", "", tweaks=RuleTweaks(keep_setup=True))]
+    seen = {r.key: set() for r in sets}
     for seed in range(8):
         daily = walk(seed)
         for t in range(300, 520, 4):
-            for k, (sig, _) in signals.read_day("X", daily, t)[0].items():
+            for k, (sig, _) in signals.read_day("X", daily, t, rules=sets)[0].items():
                 if sig:
                     seen[k].add((seed, sig[5]))
     assert seen["now"] <= seen["keep"] and len(seen["trend"]) >= len(seen["now"]) and seen["breakout"]
@@ -373,7 +374,7 @@ def test_job_continues_where_it_stopped_and_serves_the_tab(monkeypatch):
         r = job.run(st, cs, bs, today, fetch=fetch)
         assert not r["partial"] and r["stocks_ready"] == 3
         res = client.get("/api/backtest?months=3&universe=nifty50&amount=250000").json()
-        assert [x["key"] for x in res["compare"]] == ["now", "keep", "trend", "half", "loose", "breakout"] and res["rallies"]["total"] >= res["rallies"]["bought"]
+        assert [x["key"] for x in res["compare"]] == ["now", "trend", "breakout"] and res["rallies"]["total"] >= res["rallies"]["bought"]
         assert client.get("/api/backtest?months=3&rules=breakout").json()["rules_label"] == "Buy breakouts"
         assert client.get("/api/backtest?rules=other").status_code == 422
         assert res["status"] == "ok" and res["amount"] == 250000 and res["stocks"] == 3 and res["warnings"]
@@ -426,7 +427,7 @@ def test_only_a_new_or_changed_rule_set_is_worked_out_again(monkeypatch):
     for n in names:
         b = bs.load(n, fresh=True)
         for e in b["stocks"].values():
-            del e["rules"]["half"]
+            del e["rules"]["trend"]
             e["rules"]["breakout"] = {"version": "old", "signals": {"x": 1}, "setups": {}}
         bs.save(n, b)
     asked = []
@@ -434,7 +435,7 @@ def test_only_a_new_or_changed_rule_set_is_worked_out_again(monkeypatch):
     monkeypatch.setattr(signals, "read_day", lambda *a: asked.append([r.key for r in a[5]]) or read(*a))
     r = job.run(st, cs, bs, **kw)
     assert not r["partial"] and bs.load("ready")["stocks"] == want
-    assert asked and all(k == ["half", "breakout"] for k in asked)
+    assert asked and all(k == ["trend", "breakout"] for k in asked)
     asked.clear()
     job.run(st, cs, bs, **kw)
     assert not asked
@@ -442,6 +443,108 @@ def test_only_a_new_or_changed_rule_set_is_worked_out_again(monkeypatch):
 
 def test_a_rule_set_still_loading_is_left_out():
     entry = signals.blank("X")
-    entry["rules"]["half"]["before"] = "2026-06-01"
-    assert signals.view(entry, "half", "2026-01-01") is None and signals.view(entry, "half", "2026-06-01") is not None
+    entry["rules"]["trend"]["before"] = "2026-06-01"
+    assert signals.view(entry, "trend", "2026-01-01") is None and signals.view(entry, "trend", "2026-06-01") is not None
     assert signals.view({**entry, "rules": {}}, "now") is None
+
+
+# ---- the strong stock buys, the ways to sell and the combinations (strong.py, lab.py) ----
+
+def market_of(n: int = 40, bars: int = 300) -> tuple[dict, dict[str, float]]:
+    """Made-up stocks with bars only, as the shares hand them over."""
+    rnd, days, stocks = random.Random(7), [d.isoformat() for d in weekdays(bars)], {}
+    for k in range(n):
+        p, drift, e = 500.0, rnd.gauss(0.0005, 0.003), signals.blank(f"S{k}")
+        for d in days:
+            o, p = p, p * (1 + drift + rnd.gauss(0, 0.02))
+            for x, y in zip("ohlcv", (o, max(o, p) * 1.005, min(o, p) * 0.995, p, rnd.lognormvariate(12, 0.5))):
+                e[x].append(round(y, 2))
+        e.update(first=days[0], days=days, done=days)
+        stocks[f"I{k}"] = e
+    return stocks, {d: 20_000 + 10.0 * i for i, d in enumerate(days)}
+
+
+def test_strong_signs_and_buys_never_use_later_prices():
+    full, nifty = market_of()
+    cut, _ = market_of()
+    keep = 240
+    for e in cut.values():
+        for x in ("days", "o", "h", "l", "c", "v", "done"):
+            e[x] = e[x][:keep]
+    last = cut["I0"]["days"][-1]
+    all_market = strong.enrich(full, nifty)
+    cut_market = strong.enrich(cut, {d: v for d, v in nifty.items() if d <= last})
+    assert cut_market == {d: v for d, v in all_market.items() if d <= last}
+    bought = 0
+    for k, e in cut.items():
+        assert e["signs"] == full[k]["signs"][:keep]
+        for name, buys in e["strong"].items():
+            assert buys == {d: s for d, s in full[k]["strong"][name].items() if d <= last}
+            bought += len(buys)
+            for d, (action, price, stop, t1, final, *_) in buys.items():
+                assert action == "buy" and stop < price < t1 < final and price == e["c"][e["days"].index(d)]
+    assert bought and all(set(e["strong"]["lead"]) <= set(e["strong"]["wide"]) for e in cut.values())
+    thin = full["I0"]
+    thin["thin"] = thin["days"]
+    strong.enrich(full, nifty)
+    assert not any(thin["strong"].values()) and not any(x & strong.KNOWN for x in thin["signs"])
+
+
+def test_ahead_takes_the_first_of_the_two():
+    c = [100.0] * 4
+    assert strong.ahead([100, 110, 121, 100], [100, 95, 95, 80], c, 0) is True
+    assert strong.ahead([100, 110, 121, 100], [100, 89, 95, 80], c, 0) is False
+    assert strong.ahead([100, 121, 100, 100], [100, 89, 95, 95], c, 0) is False  # both in one candle: the fall counts
+    assert strong.ahead([100, 110, 110, 100], [100, 95, 95, 95], c, 0) is None
+
+
+def test_other_ways_to_sell():
+    up = [(100 + 2 * i, 103 + 2 * i, 99 + 2 * i, 102 + 2 * i) for i in range(30)]  # 100 to 160
+    down = [(160 - 6 * i, 161 - 6 * i, 153 - 6 * i, 154 - 6 * i) for i in range(8)]
+    e, days = stock([(100, 101, 99, 100)] * 60 + up + down, {60: ["buy", 102.0, 92.0, 122.0, 202.0, "s"]}, {70: ["choch"]})
+    got = {x: simulate([e], days[60:], 100_000, FLAT, exit=x).trades[0] for x in EXITS}
+    assert got["today"].reason == "choch" and got["today"].closed == days[71]  # the others don't look at the trend turning
+    t = got["three"]
+    assert (t.reason, len(t.exits)) == ("target", 1) and t.exits[0]["price"] == pytest.approx(t.entry + 3 * (t.entry - 92))
+    assert got["avg20"].reason == "average" and got["avg20"].closed > days[90] and got["avg20"].t1_hit is False
+    assert got["avg50"].closed > got["avg20"].closed
+    assert got["atr3"].reason == "trail" and got["atr3"].closed > days[90] and got["atr3"].exits[0]["price"] > 130
+
+
+def test_combinations_and_signs():
+    stocks, nifty = market_of()
+    market = strong.enrich(stocks, nifty)
+    b = {"stocks": stocks, "indices": {"nifty50": list(stocks)}, "nifty": nifty, "market": market}
+    x = lab.build(b, 6, "nifty50")
+    assert x.tried == len(COMBOS) == len(BUYS) * len(EXITS) * len(MARKETS) and x.today.key == "now.today.all"
+    assert len(x.signs) == len(strong.SIGNS) and x.rallies and sum(c.count for c in x.started) >= x.rallies
+    weaker = [min(r.first_half_pct, r.second_half_pct) for r in x.combos]
+    assert weaker == sorted(weaker, reverse=True) and all(r.rallies_traded <= x.rallies * 2 for r in x.combos)
+    assert all(r.late_pct is None or 0 <= r.late_pct <= 100 for r in x.combos)
+    # the row and the full result of the same combination agree
+    top = x.combos[0]
+    r = run_test(b, 6, "nifty50", lab.AMOUNT, rules=top.key)
+    assert (r.trades, r.net_profit, r.rallies.bought) == (top.trades, top.net_profit, top.rallies_bought) and r.rules_label == top.label
+    assert r.common and all(0 <= c.winners_pct <= 100 for c in r.common)
+    # a market filter only takes buys away
+    days = [d for d, v in market.items() if v & strong.BIT["breadth"]]
+    seen = report.views_of(list(stocks.values()), BY_KEY["any.atr3.breadth"], "2000-01-01", market)
+    assert {d for v in seen for d in v["signals"]} <= set(days)
+
+
+def test_the_job_tries_the_combinations_only_when_something_changed(monkeypatch):
+    monkeypatch.setattr(job, "FIRST_PASS_DAYS", 20)
+    monkeypatch.setattr(signals, "KEEP_DAYS", 40)
+    monkeypatch.setattr(lab, "PERIODS", (3,))
+    st, cs, kw = three_stocks()
+    bs = BundleStore()
+    assert job.run(st, cs, bs, **kw)["combinations_updated"]
+    assert set(bs.load("lab")["results"]) == {"nifty50:3", "nifty250:3", "nifty500:3"}
+    assert not job.run(st, cs, bs, **kw)["combinations_updated"]
+    app.dependency_overrides[get_bundle_store] = lambda: bs
+    try:
+        res = TestClient(app).get("/api/backtest?months=3").json()
+        assert res["lab"]["tried"] == len(COMBOS)
+        assert TestClient(app).get("/api/backtest?months=3&rules=any.atr3.breadth").json()["rules"] == "any.atr3.breadth"
+    finally:
+        app.dependency_overrides.pop(get_bundle_store)

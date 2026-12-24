@@ -11,14 +11,16 @@ When code shared by all rule sets changes, everything is worked out again. The t
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 import zlib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
-from app.backtest import signals
+from app.backtest import lab, signals, strong
 from app.backtest.rules import CALLED
 from app.backtest.store import BundleStore
 from app.cloud.candles import CandleStore
@@ -38,6 +40,7 @@ FIRST_PASS_DAYS = 380  # a year of evenings and a few before it, so a 1 year tes
 SAVE_RESERVE_S = 45
 PARTS = 20
 MERGE_RESERVE_S = 60  # kept free after the shares for putting them together
+MIN_LAB_S = 400  # trying the combinations is left to the next run with less time than this
 MIN_PART_S = 180  # a share is not started with less time than this left
 
 
@@ -108,6 +111,38 @@ def run_part(event: dict, candles: CandleStore, bundles: BundleStore, deadline: 
             "ready": sum(1 for e in stocks.values() if e.get("version") == current and e["done"] and not signals.missing(e, year))}
 
 
+def run_lab(event: dict, bundles: BundleStore) -> dict:
+    """The combinations and signs of one index (backtest/lab.py), for every period. event: lab = the index."""
+    ready, out = bundles.load("ready", fresh=True), {}
+    for months in lab.PERIODS:
+        try:
+            out[f"{event['lab']}:{months}"] = lab.build(ready, months, event["lab"]).model_dump()
+        except ValueError as e:  # nothing stored for this index or period yet
+            log.warning("no combinations for %s, %s months: %s", event["lab"], months, e)
+    return out
+
+
+def _lab(stocks: dict, indices: dict, nifty: dict, bundles: BundleStore, invoke: Callable[[dict], dict] | None, deadline: float | None, notes: dict) -> bool:
+    """Try the combinations again when prices, calls or their code changed. True when they were."""
+    code = hashlib.sha1(b"".join(f.read_bytes() for f in sorted(Path(lab.__file__).parent.glob("*.py")))).hexdigest()[:10]
+    stamp = [code, max(nifty, default=""), sum(len(e["done"]) for e in stocks.values()), sum(len(k["signals"]) for e in stocks.values() for k in e["rules"].values())]
+    old = bundles.load("lab", fresh=True) or {}
+    if old.get("stamp") == stamp or (deadline and deadline - time.monotonic() < MIN_LAB_S):
+        return False
+    call = invoke or (lambda event: run_lab(event, bundles))
+    results: dict = {}
+    try:
+        with ThreadPoolExecutor(len(indices) if invoke else 1) as pool:
+            for r in pool.map(lambda k: call({"lab": k}), indices):
+                results.update(r)
+    except Exception as e:  # the replay itself is saved; the next run tries again
+        log.exception("combinations failed")
+        notes["combinations"] = str(e)[:200]
+        return False
+    bundles.save("lab", {"stamp": stamp, "results": results})
+    return True
+
+
 def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | None = None, deadline: float | None = None,
         fetch: Callable[[str], list[dict]] = nse_eod.fetch_index_list, invoke: Callable[[dict], dict] | None = None, parallel: int = 1) -> dict:
     """deadline: time.monotonic() value at which the function would be cut off. invoke: runs one part somewhere else
@@ -146,15 +181,20 @@ def run(store: Store, candles: CandleStore, bundles: BundleStore, today: date | 
     first, complete = (all(r[k] for r in done.values()) for k in ("first", "complete"))
     ready = sum(r["ready"] for r in done.values())
     calls: dict[str, int] = {}
+    tried = False
     if first and any(r["stored"] for r in done.values()):
         stocks: dict[str, dict] = {}
         for n in parts:
             stocks.update((bundles.load(f"part-{n:02d}", fresh=True) or {}).get("stocks", {}))
-        bundles.save("ready", {"stocks": stocks, "indices": {k: [m["isin"] for m in v] for k, v in indices.items()}, "as_of": today.isoformat(),
+        nifty = {signals.ist_day(c).isoformat(): c.close for c in candles.load(NIFTY, "1d")}
+        market = strong.enrich(stocks, nifty)
+        bundles.save("ready", {"stocks": stocks, "market": market, "indices": {k: [m["isin"] for m in v] for k, v in indices.items()}, "as_of": today.isoformat(),
                                "stocks_ready": ready, "stocks_total": len(members),
-                               "nifty": {signals.ist_day(c).isoformat(): c.close for c in candles.load(NIFTY, "1d")}})
+                               "nifty": nifty})
         bundles.save("building", {"stocks_ready": len(members), "stocks_total": len(members)})
         calls = {r.key: sum(len({s[5] for s in e["rules"][r.key]["signals"].values()}) for e in stocks.values()) for r in CALLED}
+        if complete:
+            tried = _lab(stocks, indices, nifty, bundles, invoke, deadline, notes)
     return {"as_of": today.isoformat(), "partial": not complete, "stocks_ready": ready, "stocks_total": len(members),
             "no_candles": len(members) - sum(r["stored"] for r in done.values()), "setups_with_a_call": calls.get("now", 0),
-            "calls_by_rules": calls, "seconds": round(time.monotonic() - started), "parallel": parallel, "notes": notes}
+            "calls_by_rules": calls, "combinations_updated": tried, "seconds": round(time.monotonic() - started), "parallel": parallel, "notes": notes}

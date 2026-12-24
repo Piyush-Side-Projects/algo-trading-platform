@@ -1,0 +1,124 @@
+"""What the big rises had in common, and which way of buying and selling would have worked best.
+
+Worked out by the backtest job for every period and index with AMOUNT to start with (it is too much work for the API), and
+shown on the Test tab. Three guards against a result that only fits the past:
+- a sign is judged on every evening a stock had it, not only on those before a rise (`up_pct`), in both halves of the period;
+- combinations are ranked by their weaker half;
+- the combination that was best in the first half is shown with what it made in the second half, which it was not picked on.
+"""
+from __future__ import annotations
+
+from collections import Counter
+from itertools import combinations
+
+from pydantic import BaseModel
+
+from app.backtest import rallies
+from app.backtest.report import Count, RuleRow, period, rule_row
+from app.backtest.rules import COMBOS
+from app.backtest.strong import KNOWN, SIGNS, ahead
+from app.risk.rules import RiskParams
+
+AMOUNT = 100_000
+PERIODS = (3, 6, 12, 24)
+STARTED = 1.05  # a rise is looked at on the first evening it closed 5% above its low: before that nobody can tell
+MIN_TRADES = 30
+MIN_DAYS = 200  # evenings in each half a set of signs needs to be judged
+ROWS, GROUPS = 12, 8
+
+
+class SignRow(BaseModel):
+    label: str
+    rallies_pct: float  # of the rises, how many had it as they started
+    all_pct: float  # of all evenings, how many had it
+    up_pct: float | None  # of the evenings with it, how often +20% came before -10%
+    first_half_pct: float | None
+    second_half_pct: float | None
+
+
+class Lab(BaseModel):
+    amount: float = AMOUNT
+    rallies: int = 0  # rises that could be looked at as they started
+    up_pct: float | None = None  # the same chance on any evening
+    signs: list[SignRow] = []
+    groups: list[SignRow] = []  # two or three signs together
+    started: list[Count] = []  # rises by the month of their low
+    tried: int = 0
+    passed: int = 0  # made money in both halves with MIN_TRADES trades
+    combos: list[RuleRow] = []
+    today: RuleRow | None = None
+    widest: RuleRow | None = None  # of those that passed, the one with buys in the most rises
+    picked: RuleRow | None = None  # best of the first half, with MIN_TRADES / 2 trades or more
+
+
+def _pct(a: int, b: int) -> float | None:
+    return round(a / b * 100, 1) if b else None
+
+
+def build(bundle: dict, months: int, universe: str, params: RiskParams | None = None) -> Lab:
+    p = params or RiskParams()
+    stocks, days, _ = period(bundle, months, universe)
+    found = [(s, x) for s in stocks for x in rallies.find(s["h"], s["l"]) if days[0] <= s["days"][x.lo] <= days[-1]]
+    out = Lab()
+    _signs(out, stocks, days, found)
+    rows = []
+    for rule in COMBOS:
+        row = rule_row(rule, stocks, days, AMOUNT, p, found, bundle["market"])
+        if row:
+            rows.append(row)
+    out.tried = len(rows)
+    out.today = next((r for r in rows if r.key == "now.today.all"), None)
+    enough = [r for r in rows if r.trades >= MIN_TRADES]
+    good = [r for r in enough if min(r.first_half_pct, r.second_half_pct) > 0]
+    out.passed, out.widest = len(good), max(good, key=lambda r: (r.rallies_bought, r.net_profit), default=None)
+    out.combos = sorted(enough or rows, key=lambda r: -min(r.first_half_pct, r.second_half_pct))[:ROWS]
+    out.picked = max((r for r in rows if r.first_half_trades * 2 >= MIN_TRADES), key=lambda r: r.first_half_pct, default=None)
+    return out
+
+
+def _signs(out: Lab, stocks: list[dict], days: list[str], found: list[tuple[dict, rallies.Rally]]) -> None:
+    middle = days[len(days) // 2]
+    # (signs, half) -> evenings, and of those with an outcome: how many, how many rose
+    seen: Counter = Counter()
+    known: Counter = Counter()
+    rose: Counter = Counter()
+    for s in stocks:
+        for i, d in enumerate(s["days"]):
+            bits = s["signs"][i]
+            if not bits & KNOWN or not days[0] <= d <= days[-1]:
+                continue
+            key = (bits, d >= middle)
+            seen[key] += 1
+            up = ahead(s["h"], s["l"], s["c"], i)
+            if up is not None:
+                known[key] += 1
+                rose[key] += up
+    starts = []
+    for s, x in found:
+        i = next((i for i in range(x.lo, x.hi + 1) if s["c"][i] >= x.low * STARTED), None)
+        if i is not None and s["signs"][i] & KNOWN:
+            starts.append(s["signs"][i])
+    out.rallies = len(starts)
+    months = Counter(s["days"][x.lo][:7] for s, x in found)
+    out.started = [Count(label=m, count=months[m]) for m in sorted(months)]
+    total = sum(seen.values())
+    out.up_pct = _pct(sum(rose.values()), sum(known.values()))
+
+    def row(mask: int, label: str) -> tuple[SignRow, int]:
+        n = [sum(c for (b, h), c in known.items() if h == half and b & mask == mask) for half in (False, True)]
+        r = [sum(c for (b, h), c in rose.items() if h == half and b & mask == mask) for half in (False, True)]
+        return SignRow(label=label, rallies_pct=_pct(sum(b & mask == mask for b in starts), len(starts)) or 0.0,
+                       all_pct=_pct(sum(c for (b, _), c in seen.items() if b & mask == mask), total) or 0.0, up_pct=_pct(sum(r), sum(n)),
+                       first_half_pct=_pct(r[0], n[0]), second_half_pct=_pct(r[1], n[1])), min(n)
+
+    single = [row(1 << i, label)[0] for i, (_, label) in enumerate(SIGNS)]
+    out.signs = sorted(single, key=lambda x: -(x.up_pct or 0))
+    groups = []
+    for size in (2, 3):
+        for picked in combinations(range(len(SIGNS)), size):
+            x, least = row(sum(1 << i for i in picked), " + ".join(SIGNS[i][1] for i in picked))
+            if least >= MIN_DAYS:
+                groups.append(x)
+    out.groups = sorted(groups, key=lambda x: -min(x.first_half_pct or 0, x.second_half_pct or 0))[:GROUPS]
+
+

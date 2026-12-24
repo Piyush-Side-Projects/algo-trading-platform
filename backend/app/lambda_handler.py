@@ -160,9 +160,11 @@ def backtest(event, context):
     from app.backtest.store import get_bundle_store
     from app.cloud.candles import get_candle_store
     from app.cloud.store import get_store
-    from app.jobs.backtest import run, run_part
+    from app.jobs.backtest import run, run_lab, run_part
 
     left = context.get_remaining_time_in_millis() / 1000 if context else None
+    if event and "lab" in event:  # the combinations for one index
+        return run_lab(event, get_bundle_store())
     if event and "part" in event:  # one share of the stocks, called by the run below
         left = min(x for x in (left, event.get("seconds")) if x is not None)
         return run_part(event, get_candle_store(), get_bundle_store(), time.monotonic() + left)

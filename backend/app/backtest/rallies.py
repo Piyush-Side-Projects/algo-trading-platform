@@ -50,7 +50,7 @@ def filled(s: dict, signals: dict[str, list], r: Rally, min_rr: float = MIN_RR) 
         sig = signals.get(s["days"][i])
         if not sig:
             continue
-        action, price, stop, _, final, _ = sig
+        action, price, stop, _, final = sig[:5]
         o, low = s["o"][i + 1], s["l"][i + 1]
         if o <= stop:
             continue
@@ -78,4 +78,4 @@ def read(s: dict, signals: dict[str, list], setups: dict[str, list], r: Rally, d
     thin = set(s.get("thin", ()))
     if sum(d in thin for d in days) * 2 > len(days):
         return "thin", None, None
-    return ("no_dip" if dips else "no_breakout"), None, None
+    return ("no_dip" if dips else "no_buy"), None, None
