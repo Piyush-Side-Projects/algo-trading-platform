@@ -10,6 +10,7 @@ import { SutraLoader } from "../brand/SutraMark";
 import { PhaseMark } from "./bits";
 import { chartCall } from "./chartCall";
 import { TAG_TONE, readCall } from "./call";
+import { NEED, needOf, sayOf } from "./multibagger";
 
 type Overlay = "call" | "swings" | "structure" | "retests" | "ob" | "fvg" | "breaker" | "pd" | "ote" | "idm" | "liquidity" | "volume" | "vp";
 const OVERLAYS: { key: Overlay; label: string; title: string }[] = [
@@ -53,7 +54,7 @@ function layersFor(on: Set<Overlay>): Layers {
 const trendTone = (t: Trend | null | undefined) => (t === "bullish" ? "text-bull" : t === "bearish" ? "text-bear" : "text-fg-2");
 
 export default function ChartWorkspace() {
-  const { analysis, analysisError, analysisLoading, symbol, interval, setInterval, offline, scanning, live, selectedRow: row, calls, buys } = useDesk();
+  const { analysis, analysisError, analysisLoading, symbol, interval, setInterval, offline, scanning, live, selectedRow: row, calls, buys, multibagger } = useDesk();
   const q = live[symbol];
   const [theme] = useTheme();
   const [on, setOn] = useState<Set<Overlay>>(() => new Set(DEFAULT_ON));
@@ -77,8 +78,11 @@ export default function ChartWorkspace() {
   const call = useMemo(() => (analysis?.symbol === symbol ? chartCall(row, pos) : null),
     [analysis?.symbol, symbol, pos, buy, list, beat]); // eslint-disable-line react-hooks/exhaustive-deps
   // No order and nothing held: say why, so an empty-looking chart still answers "what is the call?".
-  const said = data && row && !pos && on.has("call") ? readCall(row, buys) : null;
-  const note = said && said.action !== "buy" ? said : null;
+  const growth = row?.buy ? undefined : multibagger?.rows.find((r) => r.symbol === symbol && r.stage !== "dropped"); // a live buy goes first
+  const need = growth && needOf(growth, false);
+  const said = data && row && !growth && !pos && on.has("call") ? readCall(row, buys) : null;
+  const note = data && growth && need && !pos && on.has("call") ? { ...NEED[need], tag: NEED[need].label, say: sayOf(growth, need) }
+    : said && said.action !== "buy" ? { ...said, tone: TAG_TONE[said.action] } : null;
   // Phase of the timeframe on screen; 4H shows the Daily phase.
   const phase = interval === "4h" ? phaseDetail?.current ?? data?.phase?.higher : data?.phase?.current;
   const stale = !!analysis && (analysisLoading || analysis.symbol !== symbol || analysis.interval !== interval);
@@ -151,7 +155,7 @@ export default function ChartWorkspace() {
         )}
         {note && !stale && (
           <p className="pointer-events-none absolute top-2 left-2 z-10 flex max-w-[calc(100%-96px)] items-center gap-2 rounded-sm border border-hairline bg-panel px-2 py-1 text-[12px] leading-snug text-fg" role="status">
-            <span className={cn("inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[11px] font-medium", TAG_TONE[note.action])}>{note.tag}</span>
+            <span className={cn("inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[11px] font-medium", note.tone)}>{note.tag}</span>
             {note.say}
           </p>
         )}

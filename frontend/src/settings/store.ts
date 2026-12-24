@@ -2,7 +2,7 @@
 // also kept in this browser so the page paints right before the API answers; the server copy wins once loaded.
 import { useEffect, useState } from "react";
 
-export interface AlertTypes { entries: boolean; management: boolean; fills: boolean; kite_login: boolean; digest: boolean }
+export interface AlertTypes { entries: boolean; management: boolean; fills: boolean; multibagger: boolean; kite_login: boolean; digest: boolean }
 export interface AppSettings {
   theme: "light" | "dark"; hide_amounts: boolean; push_enabled: boolean; telegram_enabled: boolean; alerts: AlertTypes;
 }

@@ -19,6 +19,7 @@ ALERT_GROUPS: dict[str, tuple[str, ...]] = {
     "entries": ("opportunity",),
     "management": ("manage_move_stop", "manage_book_partial", "manage_exit", "manage_stop", "manage_t1", "manage_final"),
     "fills": ("fill", "adopted", "closed_outside"),
+    "multibagger": ("growth_buy", "growth_review", "growth_news", "growth_results", "growth_screen"),
     "kite_login": ("kite_login",),
     "digest": ("digest", "data"),
 }
@@ -28,6 +29,7 @@ class AlertTypes(BaseModel):
     entries: bool = True  # a stock reached its buy zone
     management: bool = True  # change the stop-loss, book the partial, exit
     fills: bool = True  # new fills on Kite, holdings taken over
+    multibagger: bool = True  # the Multibagger list: time to buy, company news, results
     kite_login: bool = True  # the 8:30 AM login reminder
     digest: bool = True  # evening scan summary and data warnings
 

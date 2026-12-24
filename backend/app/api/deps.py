@@ -38,11 +38,18 @@ def against(symbol: str) -> dict[str, int]:
     return ((get_bundle_store().load(BUNDLE) or {}).get("against") or {}).get(symbol, {})
 
 
+def growth() -> dict[str, str]:
+    """Symbol -> stage of the Multibagger list (app/growth/book.py)."""
+    from app.cloud.store import get_store
+    from app.growth.book import followed
+    return {s: r["stage"] for s, r in followed(get_store()).items()}
+
+
 @lru_cache
 def desk() -> TradeDesk:
     """Trades, plans, feelings and gate settings are saved in the state store (DynamoDB on AWS) and replayed here."""
     from app.cloud.store import get_store
-    return TradeDesk(account(), gate(), chart, get_store(), against)
+    return TradeDesk(account(), gate(), chart, get_store(), against, growth, lambda s: data_provider().history(s, "1d", 1300))
 
 
 def fresh_gate() -> RiskGate:

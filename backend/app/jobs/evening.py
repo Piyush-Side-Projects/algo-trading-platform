@@ -9,8 +9,7 @@
 3. 1h candles from Upstox for universe members only (about 8 months on first load, then the last few days); 4H is
    built from them (9:15-13:15 and 13:15-15:30).
 4. The live rules (app/calls/breakout.py) on all index stocks at once -> Opportunity (a buy for the next open) / Radar (one step
-   away) / Universe. The Daily analysis adds the market phase, and Basing for a Universe stock near its range low; neither
-   changes a buy. Badges: sector, results soon, F&O ban.
+   away) / Universe. The Daily analysis adds the market phase, which never changes a buy. Badges: sector, results soon, F&O ban.
 5. Nifty 50 daily closes (NSE index files, Upstox if they fail) for the Report benchmark.
 6. Save the scan; write a call for every Opportunity and an alert for each buy the account has room for (once per stock and
    evening, so a retried job never alerts twice); a digest alert; a data alert when sources failed.
@@ -460,10 +459,7 @@ class EveningJob:
         chart = classify(self.analyse(sym, "1d"))
         for k in (*SETUP_FIELDS, "zone_state", "zone_label"):  # the old setup's levels: not part of the live rules
             chart.pop(k, None)
-        row = {**chart, **read, **base, "data": {"1d": dq, "4h": hq}}
-        if read["list"] == "universe" and chart["list"] == "basing":
-            row["list"], row["reason"] = "basing", chart["reason"]
-        return row
+        return {**chart, **read, **base, "data": {"1d": dq, "4h": hq}}
 
     def _daily(self, c: dict) -> dict:
         """Daily bars for one candidate; never raises (one bad stock must not stop the run)."""

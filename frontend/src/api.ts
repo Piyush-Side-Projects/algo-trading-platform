@@ -1,5 +1,5 @@
 // Backend calls. Read-only towards Kite: nothing here places, modifies or cancels an order.
-import type { AnalysisParamSpecs, MarketPhase, AnalysisResult, Buys, Candle, CheckIn, GateRisk, GuardStatus, Health, Journal, KiteSnapshot,
+import type { AnalysisParamSpecs, MarketPhase, AnalysisResult, Buys, Candle, CheckIn, GateRisk, GuardStatus, Health, Journal, KiteSnapshot, Multibagger,
   PositionCall, Quote, Report, Strategy, SyncResult, TestResult, TiltInfo } from "./types";
 
 // Reads are retried when the backend is busy or starting (Lambda cold starts and throttling answer 429 / 502-504, or
@@ -55,11 +55,15 @@ export const api = {
   journal: () => req<Journal>("/journal"),
   report: () => req<Report>("/report"),
   backtest: (months: number, universe: string, amount: number, rules = "now") => req<TestResult>(`/backtest?months=${months}&universe=${universe}&amount=${amount}&rules=${rules}`),
+  multibagger: () => req<Multibagger>("/multibagger"),
+  addMultibagger: (symbol: string) => req<Multibagger>("/multibagger", { method: "POST", body: JSON.stringify({ symbol }) }),
+  changeMultibagger: (symbol: string, change: { stage?: string; hand?: string[] }) => req<Multibagger>(`/multibagger/${encodeURIComponent(symbol)}`, { method: "PUT", body: JSON.stringify(change) }),
+  reviewedMultibagger: (symbol: string) => req<Multibagger>(`/multibagger/${encodeURIComponent(symbol)}/reviewed`, { method: "POST" }),
   scan: () => req<StoredScan>("/scan"),
   quotes: (symbols: string[]) => req<{ quotes: LiveQuote[] }>(`/quotes?symbols=${encodeURIComponent(symbols.join(","))}`),
 };
 
-// The evening job's scan (AWS): every universe stock sorted into Opportunity / Radar / Basing / Universe.
+// The evening job's scan (AWS): every universe stock sorted into Opportunity / Radar / Universe ("basing" on scans saved before that list was removed).
 export interface StoredScanRow {
   symbol: string; list: "opportunity" | "radar" | "basing" | "universe"; close?: number; change_pct?: number; htf_trend?: string | null;
   passed?: number; reason?: string;

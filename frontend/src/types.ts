@@ -341,8 +341,26 @@ export interface PositionCall {
   entry: number | null; stop: number | null; initial_stop: number | null; t1: number | null; target: number | null; t1_hit: boolean;
   action: CallAction; headline: string; detail: string; book_quantity: number | null; exit_reason: string | null; as_of: string | null;
   adopted: boolean; kite_avg_price: number | null;
-  rule: "breakout" | "old" | null; // bought on the live rules, or managed by the plan it had before them
-  average: number | null; // breakout: the 50-day average it is sold under
+  rule: "breakout" | "multibagger" | "old" | null; // bought on the live rules, held for the long run, or managed by the plan it had before them
+  average: number | null; // the average it is sold under: 50 days for a breakout, 40 weeks for a multibagger
+}
+
+// ---- The Multibagger list (backend app/growth) ----
+export interface GrowthCheck { key: string; ok?: boolean | null; text: string } // ok missing or null: not known
+export interface Filing { id: string; at: string; level: "serious" | "good" | "minor"; kind: string; title: string; text?: string; link?: string | null; reviewed?: boolean }
+export interface GrowthRow {
+  symbol: string; name: string | null; stage: "found" | "watching" | "dropped"; note: string | null; by: "you" | "screen";
+  hand: string[]; // hand checks he ticked
+  figures: { checks: GrowthCheck[]; passed: boolean; read: string; quarter?: string; stalled?: boolean } | null;
+  price: { day: string; close: number; change: number; beat: number; ready: boolean; checks: GrowthCheck[] } | null;
+  news: Filing[]; review: number; // filings waiting to be read
+  full_pct: number; // largest position, % of the account; half of it first
+}
+export interface Multibagger {
+  rows: GrowthRow[]; others: Record<string, Filing[]>; // filings of held stocks outside the list
+  hand_checks: { key: string; text: string; where: string }[]; sell: string[];
+  screen: { season?: string | null; finished?: string | null; total?: number | null; found?: number | null; unread?: number | null; note?: string | null; left: number; next: string };
+  news_checked: string | null; news_problem: boolean;
 }
 
 // ---- The live rules (backend app/calls/breakout.py) ----

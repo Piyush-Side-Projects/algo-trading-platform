@@ -2,7 +2,7 @@
 // position calls and the new-trade check-ins.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type AnalysisBody, type LiveQuote } from "../api";
-import type { AnalysisParamSpecs, AnalysisResult, Buys, CheckIn, GateRisk, GuardStatus, Health, KiteSnapshot,
+import type { AnalysisParamSpecs, AnalysisResult, Buys, CheckIn, GateRisk, GuardStatus, Health, KiteSnapshot, Multibagger,
   PositionCall, Quote, TiltInfo } from "../types";
 import { defaults } from "./layers";
 import { fromStored, unscanned, withDetail, type ScanRow } from "./scanner";
@@ -21,6 +21,7 @@ const SCAN_INTERVAL = "1d";
 const BARS: Record<string, number> = { "1w": 200, "1d": 500, "4h": 300 };
 const SCAN_BARS = 250;
 const SYNC_MS = 60_000; // read new Kite fills once a minute while connected
+const NEWS_MS = 300_000;
 const LIVE_MS = 15_000; // live prices refresh while the market is open and the app is on screen
 
 type Groups = Omit<AnalysisBody, "symbol" | "interval" | "bars" | "htf">;
@@ -52,6 +53,9 @@ interface Desk {
   buysFailed: boolean; // the last read of them failed
   kite: KiteSnapshot | null;
   kiteFailed: boolean; // the last read of the Kite account failed, so its balance is not used
+  multibagger: Multibagger | null;
+  multibaggerFailed: boolean; // the last read of the list failed
+  setMultibagger: (m: Multibagger) => void; // the answer of a change to the list
   calls: PositionCall[];
   checkIns: CheckIn[];
   answerCheckIn: (id: string, emotion: string, note: string) => Promise<void>;
@@ -83,6 +87,8 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [buysFailed, setBuysFailed] = useState(false);
   const [kite, setKite] = useState<KiteSnapshot | null>(null);
   const [kiteFailed, setKiteFailed] = useState(false);
+  const [multibagger, setMultibagger] = useState<Multibagger | null>(null);
+  const [multibaggerFailed, setMultibaggerFailed] = useState(false);
   const [calls, setCalls] = useState<PositionCall[]>([]);
   const [checkIns, setCheckIns] = useState<CheckIn[]>([]);
 
@@ -111,7 +117,13 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     api.buys().then((b) => { setBuys(b); setBuysFailed(false); }).catch(() => { setBuys(null); setBuysFailed(true); });
   }, []);
   useEffect(() => { const t = window.setInterval(refreshBuys, SYNC_MS); return () => window.clearInterval(t); }, [refreshBuys]);
+  // The list and its filings: read again with the account and every 5 minutes (the backend looks for news every 30).
+  const refreshMultibagger = useCallback(() => {
+    api.multibagger().then((m) => { setMultibagger(m); setMultibaggerFailed(false); }).catch(() => setMultibaggerFailed(true));
+  }, []);
+  useEffect(() => { const t = window.setInterval(refreshMultibagger, NEWS_MS); return () => window.clearInterval(t); }, [refreshMultibagger]);
   const refreshAccount = useCallback(() => {
+    refreshMultibagger();
     api.gateRisk().then(setGate).catch(() => {});
     api.tilt().then(setTilt).catch(() => {});
     api.guard().then(setGuard).catch(() => {});
@@ -119,7 +131,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     refreshBuys();
     api.positionCalls().then(setCalls).catch(() => {});
     api.checkIns().then(setCheckIns).catch(() => {});
-  }, [refreshKite, refreshBuys]);
+  }, [refreshKite, refreshBuys, refreshMultibagger]);
   useEffect(() => { refreshAccount(); }, [refreshAccount]);
 
   // New fills on Kite become trades in the journal (and a check-in) the moment the sync sees them.
@@ -218,7 +230,8 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const market = useMarketStatus();
   const [live, setLive] = useState<Record<string, LiveQuote>>({});
   const watched = useMemo(() => [...new Set([symbol, ...calls.map((c) => c.symbol),
-    ...scanner.filter((r) => r.list !== "universe").map((r) => r.symbol)].filter(Boolean))].sort().join(","), [symbol, calls, scanner]);
+    ...(multibagger?.rows ?? []).filter((r) => r.stage !== "dropped").map((r) => r.symbol),
+    ...scanner.filter((r) => r.list !== "universe").map((r) => r.symbol)].filter(Boolean))].sort().join(","), [symbol, calls, scanner, multibagger]);
   useEffect(() => {
     if (market.phase !== "open" || !watched || offline) return;
     let stop = false;
@@ -243,7 +256,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const value: Desk = {
     health, offline, quotes, symbol, setSymbol, interval, setInterval, analysis, analysisError, analysisLoading, scanner: liveScanner, live, selectedRow,
     scanning: (stored === null && !scanError && !offline), scanError, retryScan,
-    gate, tilt, guard, buys, buysFailed, kite, kiteFailed, calls, checkIns, answerCheckIn, refreshAccount,
+    gate, tilt, guard, buys, buysFailed, kite, kiteFailed, multibagger, multibaggerFailed, setMultibagger, calls, checkIns, answerCheckIn, refreshAccount,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

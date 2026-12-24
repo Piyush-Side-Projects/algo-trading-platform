@@ -19,6 +19,7 @@ queries the app makes, so nothing ever needs a table Scan:
   DESK                       <ts>#<kind>              the trade desk's events: Kite fills with their plan, adopted
                                                       holdings, check-in answers, gate settings (app/calls/desk.py
                                                       replays them into trades, journal, R results and tilt state)
+  GROWTH, GROWTHFIG, GROWTHPRICE, GROWTHNEWS, GROWTHSTATE   the Multibagger list (app/growth/book.py)
 
 Writes that must not happen twice (an alert for the same setup, a counter bump on a retried job) use DynamoDB
 conditional writes or atomic ADDs, so a retry or a double tap can't repeat them.

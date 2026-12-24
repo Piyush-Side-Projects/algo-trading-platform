@@ -168,3 +168,13 @@ def ltp(keys: list[str], timeout: float = 10) -> dict[str, dict]:
             if key and v.get("last_price") is not None:
                 out[key] = {"ltp": float(v["last_price"]), "prev_close": float(v["cp"]) if v.get("cp") else None}
     return out
+
+
+def fundamentals(isin: str, what: str, timeout: float = 20, **params: str) -> object:
+    """A company's results (free with the same token), rupees in crore: income-statement, cash-flow, key-ratios, share-holdings,
+    profile. `what` is the last part of the address."""
+    q = f"?{urllib.parse.urlencode(params)}" if params else ""
+    payload = _get(f"https://api.upstox.com/v2/fundamentals/{isin}/{what}{q}", timeout)
+    if payload.get("status") != "success":
+        raise UpstoxError(str((payload.get("errors") or [{}])[0].get("message") or payload))
+    return payload.get("data")
