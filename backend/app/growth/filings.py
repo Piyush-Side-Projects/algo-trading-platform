@@ -162,7 +162,7 @@ def read(store: Store, get: Callable[[str], bytes] = download) -> dict:
                 if old and old["as_of"] > fact["as_of"]:  # a late correction of an older one
                     continue
                 checks[key] = {**fact, "link": item["link"]}
-                if fact["ok"] is False and not (old and old["ok"] is False):
+                if fact["ok"] is False and not (old and old.get("ok") is False):
                     out["changed"].append(f"{sym} {key}")
                     _missed(store, sym, key, fact, item["link"])
             seen = item["sk"]

@@ -62,7 +62,7 @@ def _review(store: Store, rows: list[dict[str, Any]]) -> None:
 
 def checked(row: dict[str, Any], filed: dict[str, Any] | None = None) -> bool:
     """Every hand check is ticked by him or answered well by a filing. `filed`: the stock's FILED item."""
-    good = {k for k, c in ((filed or {}).get("checks") or {}).items() if c["ok"]}
+    good = {k for k, c in ((filed or {}).get("checks") or {}).items() if c.get("ok")}  # an open answer is stored without "ok"
     return {k for k, _, _ in HAND_CHECKS} <= {*(row.get("hand") or []), *good}
 
 

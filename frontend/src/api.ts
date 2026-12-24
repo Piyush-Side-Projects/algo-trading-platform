@@ -1,6 +1,6 @@
 // Backend calls. Read-only towards Kite: nothing here places, modifies or cancels an order.
 import type { AnalysisParamSpecs, MarketPhase, AnalysisResult, Buys, Candle, CheckIn, GateRisk, GuardStatus, Health, Journal, KiteSnapshot, MarketOverview, Multibagger,
-  PositionCall, Quote, Report, Strategy, SyncResult, TestResult, TiltInfo } from "./types";
+  PositionCall, Quote, Report, SyncResult, TestResult, TiltInfo } from "./types";
 
 // Reads are retried when the backend is busy or starting (Lambda cold starts and throttling answer 429 / 502-504, or
 // the connection drops), so a page load never gives up on the first try. Writes are never retried.
@@ -51,7 +51,6 @@ export const api = {
     req<CheckIn>(`/check-ins/${id}`, { method: "POST", body: JSON.stringify({ emotion, note }) }),
   positionCalls: () => req<PositionCall[]>("/calls/positions"),
   buys: () => req<Buys>("/calls/buys"),
-  strategy: () => req<Strategy>("/strategy"),
   journal: () => req<Journal>("/journal"),
   market: () => req<MarketOverview>("/market"),
   report: () => req<Report>("/report"),
