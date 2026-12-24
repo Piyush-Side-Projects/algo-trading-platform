@@ -6,7 +6,7 @@ backfills. It replaces Yahoo, which answers 429 to AWS servers.
 - Auth: the Upstox Analytics Token (read-only, valid one year, made at account.upstox.com/developer/apps#analytics).
   GitHub secret UPSTOX_ACCESS_TOKEN -> SSM /algo-trading/upstox/access_token (deploy workflow) -> Bearer header.
   Without it Upstox answers AWS with 403.
-- Live prices: GET /v3/market-quote/ltp?instrument_key=... (up to 500 keys a call) for the app's price refresh.
+- Live prices: GET /v3/market-quote/ltp?instrument_key=... for the app's price refresh.
 - Today's bars: GET .../historical-candle/intraday/{instrument_key}/{unit}/{interval} (the historical endpoint adds
   them only around 7 AM the next day).
 - Hourly bars go back to January 2022 and come at most one quarter per request, so longer ranges are split.
@@ -31,10 +31,11 @@ from app.core.models import Candle
 API = "https://api.upstox.com/v3/"
 BASE = API + "historical-candle/"
 TOKEN_SECRET = "upstox/access_token"
-UNITS = {"1h": ("hours", 1), "1d": ("days", 1)}
-CHUNK_DAYS = {"1h": 88, "1d": 3600}  # one quarter for hours, a decade for days
+UNITS = {"15m": ("minutes", 15), "1h": ("hours", 1), "1d": ("days", 1)}
+CHUNK_DAYS = {"15m": 28, "1h": 88, "1d": 3600}  # a month for minutes, one quarter for hours, a decade for days
 HOURLY_FROM = date(2022, 1, 1)
 HOURLY_DAYS = 240  # full hourly load: about 8 months, enough for 300 4H bars in 3 requests (2,000 per 30 min cap)
+LTP_KEYS = 250  # per call; Upstox allows 500, half of it keeps the address short
 MIN_GAP_S = 0.13  # about 7 requests a second at most, under 500 a minute
 RANGE_DAYS = {"5d": 7, "1mo": 35, "60d": 62}
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -158,8 +159,8 @@ def fetch_today(key: str, interval: str, timeout: float = 20) -> list[Candle]:
 def ltp(keys: list[str], timeout: float = 10) -> dict[str, dict]:
     """Last traded price by instrument key: {key: {"ltp", "prev_close"}}. Needs the token."""
     out: dict[str, dict] = {}
-    for i in range(0, len(keys), 500):
-        q = urllib.parse.quote(",".join(keys[i:i + 500]), safe=",")
+    for i in range(0, len(keys), LTP_KEYS):
+        q = urllib.parse.quote(",".join(keys[i:i + LTP_KEYS]), safe=",")
         payload = _get(f"{API}market-quote/ltp?instrument_key={q}", timeout)
         if payload.get("status") != "success":
             raise UpstoxError(str((payload.get("errors") or [{}])[0].get("message") or payload))

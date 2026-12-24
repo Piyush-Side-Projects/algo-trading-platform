@@ -150,12 +150,12 @@ new alerts go to Telegram and to every phone / iPad / desktop that allowed notif
   They aren't split-adjusted, so a stock's series starts after its last >35% overnight gap (split / bonus).
 - **NSE index close files** (`ind_close_all_DDMMYYYY.csv`): Nifty 50 daily bars for the Report benchmark.
 - **Upstox historical candles and live prices** (`api.upstox.com/v3`): needs the Upstox Analytics Token (read-only,
-  valid a year) as GitHub secret `UPSTOX_ACCESS_TOKEN`; without it Upstox answers AWS with 403. Used for 1h bars for 4H (about 8 months on first load, then the last few days) and
+  valid a year) as GitHub secret `UPSTOX_ACCESS_TOKEN`; without it Upstox answers AWS with 403. Used for live prices and today's candle in the app, 1h bars for 4H (about 8 months on first load, then the last few days) and
   split-adjusted daily history for backfills and splits. Hourly comes one quarter per request; calls are spaced under
   Upstox's limits (500 a minute, 2,000 per 30 minutes). After 8 failures in a row the job stops asking for that run;
   series then carry `status: stale | missing` and calls say "Daily-only". Yahoo was dropped: it answers AWS with 429.
-- **NSE lists**: Nifty 200 constituents (symbol, ISIN, sector), F&O ban (archive CSV), ASM/GSM and results calendar
-  (nseindia.com APIs, which often refuse cloud servers). Results dates fall back to the board meetings RSS on
+- **NSE lists**: Nifty 200 constituents (symbol, ISIN, sector), F&O ban (archive CSV), ASM/GSM (the daily surveillance
+  indicator file `REG1_IND`, archive CSV, read every evening) and the results calendar (a nseindia.com API, which often refuses cloud servers). Results dates fall back to the board meetings RSS on
   nsearchives, matched on company name; a results calendar outage only shows on the badge, not as a data alert. A list that can't be fetched shows as "not checked" in the
   universe checks and badges; it never silently passes or fails stocks.
 - **Instrument masters**: Upstox (`NSE.json.gz`, has ISIN) and Kite (`instruments/NSE`, no ISIN: matched through the
