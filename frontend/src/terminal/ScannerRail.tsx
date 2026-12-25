@@ -1,5 +1,5 @@
 // Left rail: open positions with their current call, then the lists of the live setup, best first (scanner.ts). Opportunity = a buy
-// for the next open, Radar = waits for its price or an open check, Universe = every stock whose numbers pass.
+// at the open or at a given lower price, Radar = its price is not strong enough, or a check is open, Universe = every stock whose numbers pass.
 import { useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import DataTable, { columnHelper, type ColMeta } from "@/components/DataTable";

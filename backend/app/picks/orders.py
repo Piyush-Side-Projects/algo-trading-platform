@@ -39,6 +39,7 @@ class BuyOrder(BaseModel):
     price: float  # the price the shares are worked out at: live in market hours, else `close`
     stop: float
     highest: float  # don't pay more than this
+    until: str | None = None  # a lower price is asked: `highest`, on Kite until this day. None = buy at the open
     target: float | None = None
     shares: int | None = None
     amount: float | None = None
@@ -77,13 +78,16 @@ def plan(rows: list[dict], gate: RiskGate, bal: KiteBalance | None, now: datetim
     for n, r in enumerate(calls, 1):
         sym, model = r["symbol"], exits.NOTICE if r.get("notice") else exits.MODEL
         close, price, theme = r["close"], live.get(r["symbol"]) or r["close"], r.get("theme") or ""
+        ask = b if (b := r.get("buy") or {}).get("kind") == "limit" else None
+        if ask:
+            price = min(price, ask["price"])
         o = BuyOrder(symbol=sym, rank=n, model=model, state="buy", session=session.isoformat(), close=close, price=price, stop=exits.stop_for(price, model),
-                     highest=round(close * (1 + OVERPAY), 2), target=exits.target_for(price) if model == exits.NOTICE else None,
+                     highest=ask["price"] if ask else round(close * (1 + OVERPAY), 2), until=ask["until"] if ask else None, target=exits.target_for(price) if model == exits.NOTICE else None,
                      ways=exits.NOTICE_WAYS if model == exits.NOTICE else exits.WAYS)
         out.append(o)
         if gate.held(sym) > 0 or bal and sym in bal.held:
             o.state, o.why = "held", "You already hold it."
-        elif now > closes:
+        elif now > closes and not ask:
             o.state, o.why = "over", f"This buy was for the open on {session:%d %b}. Tonight's check says if it still is one."
         elif paused:
             o.state, o.why = "paused", f"The account is {PAUSE:.0%} under its peak of {rupees(account['peak'])}. No new buys until you have looked at why."
@@ -95,7 +99,7 @@ def plan(rows: list[dict], gate: RiskGate, bal: KiteBalance | None, now: datetim
             o.state, o.why = "full", f"All {PLACES} places are taken. It needs one to be sold."
         elif model == exits.MODEL and theme and themes.count(theme) >= A_THEME:
             o.state, o.why = "theme", f"You already have {A_THEME} stocks of one theme: {theme}."
-        elif room <= 0:
+        elif room <= 0 and not ask:  # an order that waits is no trade of today
             o.state, o.why = "spare", f"{params.max_new_trades_day} new trades a day is your limit. If it still passes tonight, it comes up again."
         if o.state != "buy":
             continue
@@ -116,7 +120,7 @@ def plan(rows: list[dict], gate: RiskGate, bal: KiteBalance | None, now: datetim
                 continue
             o.shares, o.amount, o.risk, o.pct = shares, shares * price, shares * (price - o.stop), round(money / bal.equity * 100, 2)
             free -= o.amount + buy_charges(o.amount).total
-        taken, room = taken + 1, room - 1
+        taken, room = taken + 1, room - (0 if ask else 1)
         if model == exits.MODEL:
             themes.append(theme)
     return out
@@ -125,7 +129,11 @@ def plan(rows: list[dict], gate: RiskGate, bal: KiteBalance | None, now: datetim
 def buy_text(o: BuyOrder, row: dict) -> tuple[str, str]:
     """Title and body of a buy alert: how much, why now, and every way out."""
     day = f"{date.fromisoformat(o.session):%d %b}"
+    wrong = f" Wrong if: {row['wrong_if'][0].lower()}{row['wrong_if'][1:]}" if row.get("wrong_if") else ""
+    if o.until:
+        title = f"Ask ₹{o.highest:,.2f} for {o.symbol}" + (f": {o.shares:,} {'share' if o.shares == 1 else 'shares'}, {rupees(o.amount)}" if o.shares else "")
+        how = f"Set a buy order (GTT) at ₹{o.highest:,.2f} on Kite, valid until {date.fromisoformat(o.until):%d %b}. Once it is bought, set the stop-loss at ₹{o.stop:,.2f}."
+        return title, " ".join(x for x in ("" if o.shares else o.why, row.get("reason") or "", how, *o.ways[1:]) if x) + wrong
     title = f"Buy {rupees(o.amount)} of {o.symbol} at the open: {o.shares:,} {'share' if o.shares == 1 else 'shares'}" if o.shares else f"Buy {o.symbol} at the open on {day}"
     how = f"Buy it at the market open on {day}, not above ₹{o.highest:,.2f}, then set the stop-loss at ₹{o.stop:,.2f} on Kite" + (f" and a sell order at ₹{o.target:,.2f}." if o.target else ".")
-    wrong = f" Wrong if: {row['wrong_if'][0].lower()}{row['wrong_if'][1:]}" if row.get("wrong_if") else ""
     return title, " ".join(x for x in ("" if o.shares else o.why, row.get("reason") or "", how, *o.ways[0 if o.model == exits.NOTICE else 1:]) if x) + wrong

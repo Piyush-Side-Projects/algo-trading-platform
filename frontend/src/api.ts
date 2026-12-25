@@ -69,11 +69,13 @@ export const api = {
 export interface PickCheck { key: string; ok: boolean | null; text: string; link?: string | null; look?: string; by?: "you"; sites?: { site: string; state: "blocked" | "failed" }[] } // ok null = open: not answered yet, never a pass; sites = where the app looked and got nothing
 // How the companies of its theme do (backend app/picks/themes.py): context, never a condition. six = the middle price change in 6 months.
 export interface ThemeTrend { companies: number; growing: number; six: number | null; pe: number }
+export interface SpeedSign { key: string; on: boolean; text: string; limit: string }
 export interface StoredScanRow {
   symbol: string; list: "opportunity" | "radar" | "universe" | "own"; close?: number; change_pct?: number; name?: string; theme?: string | null;
   reason?: string; notice?: string; // "bonus shares" or "a stock split": a short trade, apart from the company picks
   theme_trend?: ThemeTrend; phase?: MarketPhase; phase_confidence?: "clear" | "early";
-  pick?: { value: number; pe: number; year: number; half: number; six: number | null; high: number; average: number | null; over: number | null; strong: boolean };
+  pick?: { value: number; pe: number; year: number; half: number; six: number | null; high: number; average: number | null; over: number | null; strong: boolean; news?: { day: string; text: string } | null };
+  signs?: SpeedSign[]; // six signs that the price ran too fast: from three on a lower price is asked first (backend app/picks/timing.py)
   ready?: boolean; open?: number; // the price is ready; company checks not answered yet
   checks?: PickCheck[]; company?: PickCheck[]; wrong_if?: string;
 }

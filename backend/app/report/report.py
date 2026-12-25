@@ -158,6 +158,11 @@ def judge_call(call: dict, bars: list[Candle]) -> CallOutcome:
     if not as_of or stop is None or target is None:
         return out
     start = date.fromisoformat(as_of)
+    if call.get("until"):  # a lower price was asked: the trade starts on the day it was reached
+        hit = next((d for b in bars if start < (d := ist_day(b.ts)) <= date.fromisoformat(call["until"]) and b.low <= out.entry), None)
+        if hit is None:
+            return out
+        start = hit - timedelta(days=1)
     for b in bars:
         d = ist_day(b.ts)
         if d <= start:

@@ -130,7 +130,7 @@ export default function ChartWorkspace() {
           <div className="ml-auto flex items-center gap-3 text-[11px]">
             <span><span className="label mr-1 text-[10px]">Ext</span><span className={trendTone(data.external.trend)}>{data.external.trend}</span></span>
             <span><span className="label mr-1 text-[10px]">Int</span><span className={trendTone(data.internal.trend)}>{data.internal.trend}</span></span>
-            {phase && (
+            {phase && !row?.pick && ( // no rule of the live setup reads it: for its stocks it is in the panel's Background
               <span className="flex items-center" title={phase.reason}>
                 <span className="label mr-1.5 text-[10px]">Phase</span><PhaseMark phase={phase.phase} early={phase.confidence === "early"} />
               </span>

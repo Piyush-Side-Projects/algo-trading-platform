@@ -11,7 +11,7 @@ import { SutraLoader } from "../brand/SutraMark";
 import { ActionTag } from "./bits";
 import { price as fmt, readCall, type Call } from "./call";
 import MultibaggerPanel, { Filings } from "./MultibaggerPanel";
-import { Head, More, PhaseSection, Row, TimingSection, WhySection, ratio } from "./PanelParts";
+import { Background, Head, More, Row, WhySection, ratio } from "./PanelParts";
 import PickPanel, { CompanySection } from "./PickPanel";
 import { heldTarget, rewardOf } from "./plan";
 import type { ScanRow } from "./scanner";
@@ -73,7 +73,7 @@ function Verdict({ call }: { call: Call }) {
       ) : clear ? (
         <a href={KITE_URL} target="_blank" rel="noreferrer"
           className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-sm bg-cta-fill text-[12px] font-medium text-[var(--on-accent)] transition-opacity hover:opacity-90">
-          Buy {count(o.shares ?? 0)} on Kite <ExternalLink size={12} strokeWidth={1.5} />
+          {o.until ? `Set the order for ${count(o.shares ?? 0)}` : `Buy ${count(o.shares ?? 0)}`} on Kite <ExternalLink size={12} strokeWidth={1.5} />
         </a>
       ) : <button type="button" disabled className="mt-2 h-7 w-full rounded-sm bg-elevated text-[12px] text-fg-3">Don't take this trade</button>}
     </div>
@@ -111,7 +111,7 @@ function Held({ c, row, company, children }: { c: PositionCall; row?: ScanRow; c
         {target && <Row k={c.t1 != null ? "Final target" : "Target"} v={fmt(target.price)} note={target.from === "its plan" ? undefined : "guide"} title={target.from} tone="text-bull" />}
         {left !== null && <Row k="Risk to reward from here" v={ratio(left)} strong />}
       </dl>
-      {row && <><TimingSection row={row} ltp={c.ltp} held /><PhaseSection ph={row.phaseDetail} /><WhySection row={row} ltp={c.ltp} /></>}
+      {row && <><WhySection row={row} ltp={c.ltp} /><Background row={row} ltp={c.ltp} /></>}
       {children}
       {c.rule && <More title="When it is sold"><p className="text-[12px] leading-snug text-fg">{SOLD_BY[c.rule]}</p></More>}
     </section>
