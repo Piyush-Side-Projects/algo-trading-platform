@@ -6,6 +6,8 @@ export const HIGH_BARS = 250; // a buy is within 10% of the high of the last yea
 export const VOLUME_BARS = 20; // "usual volume": the average of the 20 days before
 export const LEAD_VOLUME = 1.5; // times the usual volume: drawn in full colour
 
+export const STRENGTH_BARS = 63; // sessions: 3 months
+
 export interface Point { ts: string; value: number }
 
 // Average close of the last n candles, the candle itself included.
@@ -31,23 +33,24 @@ export function usualVolume(c: Candle[], n = VOLUME_BARS): (number | null)[] {
   });
 }
 
-// The Nifty 50 beside every candle: its last Daily close before the next candle starts, so it fits 1W, 1D and 4H alike.
-export function niftyBeside(c: Candle[], nifty: Candle[]): (number | null)[] {
-  let at = -1;
-  const days = nifty.map((k) => Date.parse(k.ts)), last = days[days.length - 1] ?? 0;
-  return c.map((k, i) => {
-    const start = Date.parse(k.ts), end = i + 1 < c.length ? Date.parse(c[i + 1].ts) : Infinity;
-    while (at + 1 < days.length && days[at + 1] < end) at++;
-    return at < 0 || start - last > 86_400_000 ? null : nifty[at].close; // nothing for a candle newer than the stored index
-  });
-}
+const day = (ts: string) => new Date(Date.parse(ts) + 330 * 60_000).toISOString().slice(0, 10); // in India
 
-// Drawn from the stock's own price at candle `from`, the first one on screen: the stock above the line has beaten the index since then.
-export function niftyFrom(c: Candle[], beside: (number | null)[], from: number): Point[] {
-  const first = beside.findIndex((v, i) => i >= from && v !== null);
-  if (first < 0) return [];
-  const scale = c[first].close / beside[first]!;
-  return c.flatMap((k, i) => (beside[i] === null ? [] : [{ ts: k.ts, value: beside[i]! * scale }]));
+// For each candle, how much more (+) or less (-) the stock made than the Nifty 50 over the 3 months up to it, in percentage points.
+// Read from Daily closes on every timeframe, and only from days up to the candle, so a date says the same wherever the chart stands.
+// null = under 3 months of prices before it, or no evening close yet.
+export function strength(c: Candle[], daily: Candle[], nifty: Candle[]): (number | null)[] {
+  const days = daily.map((k) => day(k.ts)), index = nifty.map((k) => day(k.ts)), first = days[0], last = days[days.length - 1];
+  const upTo = (list: string[], d: string) => { let lo = 0, hi = list.length; while (lo < hi) { const m = (lo + hi) >> 1; if (list[m] <= d) lo = m + 1; else hi = m; } return lo - 1; };
+  return c.map((k, i) => {
+    const next = i + 1 < c.length ? day(c[i + 1].ts) : null, own = day(k.ts);
+    if (!last || own > last) return null;
+    // the last day inside the candle: its own on 1D and 4H, the week's last on 1W
+    const edge = next === null ? days.length - 1 : upTo(days, next), at = next !== null && next !== own && days[edge] === next ? edge - 1 : edge;
+    const now = at < 0 ? -1 : upTo(index, days[at]), then = now - STRENGTH_BARS;
+    if (then < 0 || index[then] < first || days[at] > index[index.length - 1]) return null;
+    const before = daily[upTo(days, index[then])].close;
+    return (daily[at].close / before - nifty[now].close / nifty[then].close) * 100;
+  });
 }
 
 // 1,24,000 -> 1.24L, as volumes are read in India.

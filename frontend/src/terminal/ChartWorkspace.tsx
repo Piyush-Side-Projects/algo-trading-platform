@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import PriceChart, { withToday, type Shown } from "../components/PriceChart";
-import { LEAD_VOLUME, shortVolume, usualVolume } from "../components/indicators";
+import { LEAD_VOLUME, shortVolume, strength, usualVolume } from "../components/indicators";
 import { useTheme } from "../theme";
 import { cn } from "@/lib/utils";
 import type { Candle, Trend } from "../types";
@@ -21,7 +21,7 @@ const INDICATORS: { key: Key; label: string; title: string; on: string[]; swatch
   { key: "fair", label: "Premium / discount", title: "The 1-year range. Above its middle (the fair price, Fibonacci 50%) the stock is at a premium, under it at a discount. A guide, not a buy rule", on: ["1w", "1d", "4h"] },
   { key: "average50", label: "50-day average", title: "Up to 5% over it is a good price for a strong stock. An older breakout trade is sold under it when it is also weaker than the Nifty 50 and its sector", on: ["1d"], swatch: "var(--series-7)" },
   { key: "high", label: "1-year high", title: "The highest price of the year before. A buy has to be within 10% of it", on: ["1d"], swatch: "var(--warn-mark)" },
-  { key: "nifty", label: "vs Nifty 50", title: "The Nifty 50, started at this stock's price at the left edge of the chart. The stock above the line has beaten it since then", on: ["1w", "1d", "4h"], swatch: "var(--series-3)" },
+  { key: "nifty", label: "vs Nifty 50", title: "The strip under the chart: what the stock made in the 3 months before each date, less what the Nifty 50 made. Green over the line = it did better", on: ["1w", "1d", "4h"] },
   { key: "average40w", label: "40-week average", title: "A Multibagger stock is sold after two weekly closes under it", on: ["1w"], swatch: "var(--series-7)" },
 ];
 const SAVED = "chartIndicators"; // the ones switched off, kept in this browser
@@ -50,11 +50,21 @@ export default function ChartWorkspace() {
     api.history("NIFTY50", "1d", 1000).then((c) => { if (on) setNifty(c); }).catch(() => {});
     return () => { on = false; };
   }, [wantNifty, nifty, symbol]);
+  // Daily closes of the open stock, further back than the chart, so the comparison reads the same on every timeframe.
+  const [daily, setDaily] = useState<{ symbol: string; candles: Candle[] } | null>(null);
+  useEffect(() => {
+    if (!wantNifty || !symbol) return;
+    let on = true;
+    api.history(symbol, "1d", 1000).then((candles) => { if (on) setDaily({ symbol, candles }); }).catch(() => {});
+    return () => { on = false; };
+  }, [wantNifty, symbol]);
   // The strip only describes the open stock: while another stock's chart is still drawn (faded, loading), it stays empty.
   const data = analysis && analysis.symbol === symbol ? analysis : null;
   const range = has("fair") ? row?.reading?.range ?? null : null;
   const volumeOn = has("volume"), highOn = has("high"), averageOf = has("average50") ? 50 : has("average40w") ? 40 : null;
-  const shown = useMemo<Shown>(() => ({ volume: volumeOn, high: highOn, average: averageOf, nifty: wantNifty ? nifty : null, range: data ? range : null }), [volumeOn, highOn, averageOf, wantNifty, nifty, data, range]);
+  const against = useMemo(() => (wantNifty && data && nifty && daily?.symbol === symbol ? strength(data.candles, daily.candles, nifty) : null), [wantNifty, data, nifty, daily, symbol]);
+  const points = useMemo(() => against && data!.candles.flatMap((k, n) => (against[n] === null ? [] : [{ ts: k.ts, value: against[n]! }])), [against]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = useMemo<Shown>(() => ({ volume: volumeOn, high: highOn, average: averageOf, strength: points, range: data ? range : null }), [volumeOn, highOn, averageOf, points, data, range]);
   const today = data && data.interval === interval ? liveCandles : NONE;
   const candles = useMemo(() => (data ? withToday(data.candles, today) : []), [data, today]);
   const i = hover ?? pinned ?? candles.length - 1;
@@ -105,6 +115,11 @@ export default function ChartWorkspace() {
               <div className="flex gap-1" title="Volume, and how many times the average of the 20 candles before">
                 <dt className="text-fg-3">Vol</dt><dd className="text-fg">{shortVolume(c.volume)}</dd>
                 {usual[i] ? <dd className={c.volume >= LEAD_VOLUME * usual[i]! ? "text-bull" : "text-fg-2"}>{(Math.floor((c.volume / usual[i]!) * 10) / 10).toFixed(1)}x</dd> : null}
+              </div>
+            )}
+            {against?.[i] != null && (
+              <div className="flex gap-1" title="What the stock made in the 3 months up to this candle, less what the Nifty 50 made">
+                <dt className="text-fg-3">vs Nifty</dt><dd className={against[i]! >= 0 ? "text-bull" : "text-bear"}>{against[i]! >= 0 ? "+" : "−"}{Math.abs(against[i]!).toFixed(1)}%</dd>
               </div>
             )}
             {liveFailed ? <dd className="font-sans text-warn">{liveAt ? `Prices stopped at ${clock(liveAt)}` : "No live prices"}</dd>
