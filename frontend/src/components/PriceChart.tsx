@@ -2,11 +2,11 @@
 // price lines of the call, and the indicators the live rules read (indicators.ts), each switched on or off by the parent.
 import { useEffect, useRef } from "react";
 import {
-  CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineType, createChart, createSeriesMarkers,
+  BaselineSeries, CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, LineType, createChart, createSeriesMarkers,
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import { chartColors } from "./chartTheme";
-import { LEAD_VOLUME, average, highBefore, niftyBeside, niftyFrom, usualVolume, type Point } from "./indicators";
+import { LEAD_VOLUME, average, highBefore, usualVolume, type Point } from "./indicators";
 import { ZonesPrimitive } from "./zones";
 import { fibAt, type YearRange } from "../terminal/plan";
 import type { Candle } from "../types";
@@ -31,7 +31,8 @@ export function withToday(candles: Candle[], today: Candle[]): Candle[] {
     : [...candles.filter((c) => Date.parse(c.ts) < from), ...today];
 }
 
-export interface Shown { volume: boolean; average: number | null; high: boolean; nifty: Candle[] | null; range: YearRange | null } // average: candles in it
+export interface Shown { volume: boolean; average: number | null; high: boolean; strength: Point[] | null; range: YearRange | null } // average: candles in it; strength: against the Nifty 50
+const STRIP = 104; // px, the height of the strength strip
 
 interface Props {
   candles: Candle[]; // from the evening job; a new array resets the view, so keep it stable while prices move
@@ -50,7 +51,7 @@ export default function PriceChart({ candles, today, interval, call, shown, sele
   const chart = useRef<IChartApi | null>(null);
   const series = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const markers = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
-  const lines = useRef<Record<"average" | "high" | "nifty" | "usual", ISeriesApi<"Line">> | null>(null);
+  const lines = useRef<Record<"average" | "high" | "usual", ISeriesApi<"Line">> | null>(null);
   const volume = useRef<ISeriesApi<"Histogram"> | null>(null);
   const priceLines = useRef<IPriceLine[]>([]);
   const zones = useRef<ZonesPrimitive | null>(null);
@@ -65,7 +66,7 @@ export default function PriceChart({ candles, today, interval, call, shown, sele
     const k = (colors.current = chartColors());
     const c = createChart(box.current!, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: k.text, fontFamily: k.font, fontSize: 11, attributionLogo: true },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: k.text, fontFamily: k.font, fontSize: 11, attributionLogo: true, panes: { enableResize: false, separatorColor: k.border } },
       grid: { vertLines: { color: k.grid }, horzLines: { color: k.grid } },
       rightPriceScale: { borderColor: k.border },
       timeScale: { borderColor: k.border, secondsVisible: false },
@@ -79,7 +80,6 @@ export default function PriceChart({ candles, today, interval, call, shown, sele
     const line = (color: string, extra = {}) => c.addSeries(LineSeries, { color, lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, ...extra });
     lines.current = {
       average: line(k.average), high: line(k.warn, { lineType: LineType.WithSteps }),
-      nifty: line(k.nifty),
       usual: line(k.muted, { priceScaleId: "vol" }),
     };
     markers.current = createSeriesMarkers(series.current, []);
@@ -166,22 +166,30 @@ export default function PriceChart({ candles, today, interval, call, shown, sele
     })));
   }, [candles, today, shown]);
 
-  // The Nifty 50 starts at the stock's price at the left edge, over the whole width, and starts anew when he scrolls or zooms.
+  // Stock against the Nifty 50, in its own strip under the candles: green over the zero line = it made more than the index.
+  const strong = shown.strength;
   useEffect(() => {
-    const nifty = shown.nifty, line = lines.current!.nifty, scale = chart.current!.timeScale();
-    if (!nifty?.length || !candles.length) { line.setData([]); return; }
-    const all = withToday(candles, today), beside = niftyBeside(all, nifty);
-    let from = -1;
-    const draw = () => {
-      const edge = Math.min(all.length - 1, Math.max(0, Math.ceil(scale.getVisibleLogicalRange()?.from ?? 0)));
-      if (edge === from) return;
-      from = edge;
-      line.setData(niftyFrom(all, beside, edge).map((p) => ({ time: toTime(p.ts), value: p.value })));
-    };
-    draw();
-    scale.subscribeVisibleLogicalRangeChange(draw);
-    return () => scale.unsubscribeVisibleLogicalRangeChange(draw);
-  }, [candles, today, shown.nifty]);
+    const c = chart.current!, k = colors.current;
+    if (!strong) return;
+    const s = c.addSeries(BaselineSeries, {
+      baseValue: { type: "price", price: 0 }, lineWidth: 1, priceLineVisible: false, crosshairMarkerVisible: false,
+      topLineColor: k.bull, topFillColor1: `${k.bull}40`, topFillColor2: `${k.bull}40`, bottomLineColor: k.bear, bottomFillColor1: `${k.bear}40`, bottomFillColor2: `${k.bear}40`,
+      priceFormat: { type: "custom", minMove: 0.1, formatter: (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(0)}%` },
+    }, 1);
+    s.setData(strong.map((p) => ({ time: toTime(p.ts), value: p.value })));
+    s.priceScale().applyOptions({ scaleMargins: { top: 0.26, bottom: 0.08 } }); // room for the label over the strip
+    s.createPriceLine({ price: 0, color: k.muted, lineWidth: 1, lineStyle: LineStyle.Solid, axisLabelVisible: false, title: "" });
+    const size = () => c.panes()[1]?.setHeight(STRIP);
+    size();
+    const watch = new ResizeObserver(() => requestAnimationFrame(size));
+    watch.observe(box.current!);
+    return () => { watch.disconnect(); if (chart.current === c) c.removeSeries(s); };
+  }, [strong]);
 
-  return <div ref={box} className="h-full" />;
+  return (
+    <div className="relative h-full">
+      <div ref={box} className="h-full" />
+      {strong && <p className="pointer-events-none absolute left-2 z-10 bg-canvas px-1 text-[11px] text-fg-2" style={{ bottom: STRIP + 8 }}>Against the Nifty 50, over the 3 months before each date</p>}
+    </div>
+  );
 }

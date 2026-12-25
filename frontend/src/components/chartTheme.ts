@@ -13,7 +13,6 @@ export function chartColors() {
     text: css("--fg-2", "#475569"),
     muted: css("--fg-3", "#64748B"),
     average: css("--series-7", "#6a4ce2"),
-    nifty: css("--series-3", "#00b894"),
     grid: css("--chart-grid", "#EEF2F6"),
     border: css("--hairline", "#E2E8F0"),
     canvas: css("--canvas", "#F8FAFC"),
