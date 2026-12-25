@@ -62,13 +62,15 @@ def call_for_buy(calls: list[dict], symbol: str, bought: date) -> dict | None:
 
 
 def manage(plan: TradePlan, candles: Sequence[Candle], opened: date, held: int, entry_qty: int, avg_price: float, ltp: float,
-           half_year: float | None = None) -> PositionCall:
+           half_year: float | None = None, split: float = 1.0) -> PositionCall:
     """`half_year`: growth of the yearly profit over the last 6 months (profits.py), None when NSE gives none. The first way out that
-    was met stands until the shares are sold."""
+    was met stands until the shares are sold. `split`: what splits and bonuses since the buy multiply its price by."""
     notice = plan.entry_model == NOTICE
     first = next((i for i, c in enumerate(candles) if ist_day(c) >= opened), None)
     scale = 1.0
-    if first is not None and candles[first].high < plan.entry * SPLIT:  # the price paid is from before a split or bonus
+    if first is not None and split < 1 and candles[first].high < plan.entry * (1 + split) / 2:  # else the candles aren't adjusted yet
+        scale = split
+    elif first is not None and candles[first].high < plan.entry * SPLIT:  # the price paid is from before a split or bonus
         scale = candles[first].open / plan.entry
     paid, stop = avg_price * scale, round(plan.stop * scale, 2)
     risk = (avg_price - plan.stop) * entry_qty

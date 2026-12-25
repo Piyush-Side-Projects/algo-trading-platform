@@ -27,7 +27,7 @@ from app.backtest.rules import CALLED
 from app.backtest.store import BundleStore
 from app.cloud.candles import CandleStore
 from app.cloud.store import Store
-from app.data import nse_eod
+from app.data import nse_eod, splits
 from app.report.report import NIFTY
 
 log = logging.getLogger(__name__)
@@ -75,8 +75,10 @@ class LongHistory:
     Upstox is asked once per stock (split-adjusted); after that each evening's new live candle is added. When a price no
     longer matches the live one, a split changed the past, and it is asked again."""
 
-    def __init__(self, candles: CandleStore, today: date, fetch: Callable[[str, date, date], list] | None) -> None:
-        self.candles, self.today, self.fetch = candles, today, fetch
+    def __init__(self, candles: CandleStore, today: date, fetch: Callable[[str, date, date], list] | None,
+                 events: dict[str, list[splits.Event]] | None = None) -> None:
+        """events: ISIN -> its splits and bonuses; Upstox leaves some of them in its prices."""
+        self.candles, self.today, self.fetch, self.events = candles, today, fetch, events or {}
         self.name = f"1d-{signals.HISTORY_YEARS}y"
         self.failed: list[str] = []
 
@@ -84,7 +86,10 @@ class LongHistory:
         live = self.candles.load(key, "1d")
         if not live or self.fetch is None:
             return live
-        old = self.candles.load(key, self.name)
+        have = self.candles.load(key, self.name)
+        old = splits.fix(have, self.events.get(key, []))
+        if old is not have:
+            self.candles.save(key, self.name, old, replace=True)
         closes = {signals.ist_day(c): c.close for c in live}
         both = [c for c in old if signals.ist_day(c) in closes]
         if not both or abs(both[-1].close / closes[signals.ist_day(both[-1])] - 1) > SAME_PRICE:
@@ -98,6 +103,7 @@ class LongHistory:
                 return live
             if not old:
                 return live
+            old = splits.fix(old, self.events.get(key, []))
             self.candles.save(key, self.name, old, replace=True)
         last = signals.ist_day(old[-1])
         new = [c for c in live if signals.ist_day(c) > last]
@@ -143,7 +149,8 @@ def run_part(event: dict, candles: CandleStore, bundles: BundleStore, deadline: 
     name, members, today = f"part-{event['part']:02d}", event["members"], date.fromisoformat(event["today"])
     stop = (lambda: time.monotonic() > deadline - SAVE_RESERVE_S) if deadline else (lambda: False)
     notes: dict[str, str] = {}
-    history = LongHistory(candles, today, long_history)
+    known = splits.load(bundles)
+    history = LongHistory(candles, today, long_history, {i: known[s] for i, s in members.items() if s in known})
     old = (bundles.load(name, fresh=True) or {}).get("stocks", {})
     stocks = {i: old[i] for i in members if i in old}
     first = complete = False

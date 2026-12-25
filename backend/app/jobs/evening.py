@@ -43,7 +43,7 @@ from app.cloud.candles import CandleStore
 from app.cloud.store import Store
 from app.config import settings
 from app.core.models import Candle
-from app.data import instruments, nse_eod, upstox
+from app.data import instruments, nse_eod, splits, upstox
 from app.data.nse_eod import BhavRow
 from app.data.stored import StoredDataProvider
 from app.growth.news import companies as company_names, names_of
@@ -156,6 +156,7 @@ class EveningJob:
         self._upstox_by_symbol: dict[str, str] | None = None
         self._recent_bhav: dict[str, BhavRow] | None = None
         self.notes: dict[str, str] = {}
+        self.splits: dict[str, list[splits.Event]] = splits.load(self.bundles)
         self.rules = uni.FilterRules(settings.min_turnover_cr, settings.min_price, settings.min_history_days)
 
     # ---------- outside fetches ----------
@@ -289,10 +290,28 @@ class EveningJob:
         return state
 
     # ---------- candles ----------
+    def read_splits(self) -> None:
+        """Tonight's splits and bonuses, before any price is stored."""
+        self.notes["splits"] = splits.update(self.bundles, self.today, self.src.day_report)
+        self.splits = splits.load(self.bundles)
+
+    def put(self, sym: str, isin: str, interval: str, new: list[Candle], stored: list[Candle] | None = None) -> list[Candle]:
+        """Save new bars, joined to the stored ones if given, with every split and bonus taken out of the prices."""
+        events = self.splits.get(sym, [])
+        if not events and stored is not None:
+            return self.candles.save(isin, interval, new)
+        return self.candles.save(isin, interval, splits.fix(splits.join(stored or [], new, events), events), replace=True)
+
+    def stored(self, sym: str, isin: str, interval: str) -> list[Candle]:
+        """The stored bars, put right first if a split or bonus is still in them."""
+        have = self.candles.load(isin, interval)
+        right = splits.fix(have, self.splits.get(sym, []))
+        return have if right is have else self.candles.save(isin, interval, right, replace=True)
+
     def backfill_from_nse(self, cands: list[dict]) -> None:
         """Daily history from NSE's own daily files (one file = every stock for one day), for stocks with short history.
-        It needs no outside account and is one request per day for every stock. NSE prices aren't split-adjusted, so a series is cut
-        after its last >35% overnight gap (a split or bonus) rather than mixing pre- and post-split prices."""
+        It needs no outside account and is one request per day for every stock. NSE prices aren't adjusted: splits and bonuses are taken
+        out here, and a series is cut after its last >35% overnight gap that is left (a demerger)."""
         from app.report.report import NIFTY
         short = {c["symbol"]: c["isin"] for c in cands if len(self.candles.load(c["isin"], "1d")) < HISTORY_TARGET}
         need_index = len(self.candles.load(NIFTY, "1d")) < HISTORY_TARGET
@@ -345,8 +364,8 @@ class EveningJob:
         for s, isin in short.items():
             if not bars[s]:
                 continue
-            have = {ist_date(c.ts) for c in self.candles.load(isin, "1d")}  # Upstox's stay: they are split-adjusted
-            series = self.candles.save(isin, "1d", [c for c in bars[s] if ist_date(c.ts) not in have])
+            have = {ist_date(c.ts) for c in self.stored(s, isin, "1d")}
+            series = self.candles.save(isin, "1d", [c for c in splits.unadjusted(bars[s], self.splits.get(s, [])) if ist_date(c.ts) not in have])
             cut = _after_last_split(series)
             if cut is not series:
                 self.candles.save(isin, "1d", cut, replace=True)
@@ -360,7 +379,7 @@ class EveningJob:
         return short <= len(cands) // 2
     def update_daily(self, c: dict) -> dict:
         isin, sym = c["isin"], c["symbol"]
-        stored = self.candles.load(isin, "1d")
+        stored = self.stored(sym, isin, "1d")
         row = self.bhav.get(sym)
         new = row.candle if row and row.series == "EQ" else None
         source, note = "nse", ""
@@ -368,25 +387,26 @@ class EveningJob:
         gap = bool(stored) and (self.today - ist_date(stored[-1].ts)).days > 7
         if len(stored) < BACKFILL_BELOW or gap:
             try:
-                stored = self.candles.save(isin, "1d", self.history(isin, "1d"), replace=not gap)
+                stored = self.put(sym, isin, "1d", self.history(isin, "1d"), stored if gap else None)
                 source, note = "upstox", "history backfilled from Upstox (split-adjusted)"
             except upstox.UpstoxError as e:
                 note = f"backfill failed: {e}"
         if new and (not stored or ist_date(new.ts) > ist_date(stored[-1].ts)):
-            last = stored[-1] if stored else None
+            series = self.put(sym, isin, "1d", [new], stored)
+            last = series[-2] if len(series) > 1 else None  # a split NSE named is out of it by now
             jump = abs(new.open / last.close - 1) if last and last.close else 0
             if jump > SPLIT_GAP:
                 try:
-                    stored = self.candles.save(isin, "1d", self.history(isin, "1d"), replace=True)
+                    stored = self.put(sym, isin, "1d", self.history(isin, "1d"))
                     source, note = "upstox", f"{jump:.0%} gap: split/bonus suspected, adjusted history refetched"
                 except upstox.UpstoxError as e:
-                    stored = self.candles.save(isin, "1d", [new])
+                    stored = series
                     note = f"{jump:.0%} gap looks like a split/bonus but Upstox failed ({e}); history unadjusted"
             else:
-                stored = self.candles.save(isin, "1d", [new])
+                stored = series
         elif not new and not self.notes.get("bhavcopy", "").startswith(("ok", "not published")):
             try:  # NSE unreachable: take Upstox's last few daily bars instead
-                stored = self.candles.save(isin, "1d", self.history(isin, "1d", "5d"))
+                stored = self.put(sym, isin, "1d", self.history(isin, "1d", "5d"), stored)
                 source, note = "upstox", "NSE unreachable; Upstox daily bar used"
             except upstox.UpstoxError as e:
                 note = f"NSE and Upstox both failed ({e})"
@@ -427,14 +447,14 @@ class EveningJob:
 
     def update_hourly(self, c: dict, daily_last: str | None) -> dict:
         isin, sym = c["isin"], c["symbol"]
-        stored = self.candles.load(isin, "1h")
+        stored = self.stored(sym, isin, "1h")
         rng = None  # the full ~730 days
         if stored:
             gap = (self.today - ist_date(stored[-1].ts)).days
             rng = "5d" if gap <= 4 else "60d" if gap <= 55 else None
         note = ""
         try:
-            stored = self.candles.save(isin, "1h", self.history(isin, "1h", rng))
+            stored = self.put(sym, isin, "1h", self.history(isin, "1h", rng), stored)
         except upstox.UpstoxError as e:
             note = f"Upstox 1h failed: {e}"
         if not stored:
@@ -501,7 +521,7 @@ class EveningJob:
             if self.candles.load(c["isin"], "1d"):
                 return
             try:
-                self.candles.save(c["isin"], "1d", self.history(c["isin"], "1d"), replace=True)
+                self.put(c["symbol"], c["isin"], "1d", self.history(c["isin"], "1d"))
             except OutOfTime:
                 self.skipped.add(c["symbol"] + ":1d")
             except upstox.UpstoxError as e:
@@ -597,6 +617,7 @@ class EveningJob:
         cands = self.candidates()
         extras = self.extra_candidates(cands)
         bundle = self.read_profits()
+        self.read_splits()
         picks = self.pick_candidates(bundle, {c["symbol"]: c for c in [*extras, *cands]})
         self.first_history(picks)
         self.backfill_from_nse(cands + extras)

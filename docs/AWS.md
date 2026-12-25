@@ -148,7 +148,13 @@ new alerts go to Telegram and to every phone / iPad / desktop that allowed notif
 
 - **NSE bhavcopy** (`nsearchives.nseindia.com`), daily at about 6 PM IST: official daily OHLCV with ISIN, series and
   turnover. It keeps about 2 years (500 sessions) of daily history, built from the archived daily files (works from AWS).
-  They aren't split-adjusted, so a stock's series starts after its last >35% overnight gap (split / bonus).
+  They aren't adjusted: splits and bonuses are taken out (next point), and a series starts after its last >35% overnight gap
+  that is left (a demerger).
+- **Splits and bonuses** (`Bc<date>.csv` in NSE's daily report zip, `app/data/splits.py`): every stored series, daily and
+  hourly, NSE's or Upstox's, is checked on the day of each split or bonus and corrected if it is still in the prices.
+  `app/data/splits.csv` has those of November 2022 to 24 Dec 2026, the evening job adds new ones. On the day itself the
+  chart is right after that evening's run. Demergers aren't corrected (NSE gives no ratio), and a stock that changed its
+  symbol since is not matched to its older splits.
 - **NSE index close files** (`ind_close_all_DDMMYYYY.csv`): Nifty 50 daily bars for the Report benchmark.
 - **Upstox historical candles and live prices** (`api.upstox.com/v3`): needs the Upstox Analytics Token (read-only,
   valid a year) as GitHub secret `UPSTOX_ACCESS_TOKEN`; without it Upstox answers AWS with 403. Used for live prices and today's candle in the app, 1h bars for 4H (about 8 months on first load, then the last few days) and

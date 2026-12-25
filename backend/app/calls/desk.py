@@ -105,14 +105,16 @@ class TradeDesk:
     def __init__(self, account: BrokerAccount, gate: RiskGate, chart: Callable[[str], AnalysisResult],
                  store: Store | None = None, against: Callable[[str], dict[str, int]] | None = None,
                  growth: Callable[[], dict[str, str]] | None = None, history: Callable[[str], list[Candle]] | None = None,
-                 half_year: Callable[[str], float | None] | None = None) -> None:
+                 half_year: Callable[[str], float | None] | None = None, split: Callable[[str, date], float] | None = None) -> None:
         """growth() -> symbol -> stage of the Multibagger list. history(symbol) -> its Daily candles, longer than the chart's.
         half_year(symbol) -> growth of its yearly profit over the last 6 months (picks/profits.py).
+        split(symbol, day) -> what splits and bonuses since then multiply its price by (data/splits.py).
         against(symbol) -> evening -> how the stock did next to the Nifty 50 and its sector (breakout.read_market)."""
         self.account, self.gate, self.chart, self.store = account, gate, chart, store
         self.against = against or (lambda _: {})
         self.growth = growth or dict
         self.half_year = half_year or (lambda _: None)
+        self.split = split or (lambda *_: 1.0)
         self.history = history or (lambda s: self.chart(s).candles)
         self._params0 = gate.params.model_copy()
         self._lock = threading.RLock()
@@ -372,7 +374,7 @@ class TradeDesk:
         ltp = a.candles[-1].close if a.candles else avg
         opened = (rec.opened_at or datetime.now(timezone.utc)).astimezone(breakout.IST).date()
         if plan.entry_model in exits.MODELS:
-            return exits.manage(plan, self.history(plan.symbol), opened, held, qty0, avg, ltp, self.half_year(plan.symbol))
+            return exits.manage(plan, self.history(plan.symbol), opened, held, qty0, avg, ltp, self.half_year(plan.symbol), self.split(plan.symbol, opened))
         if self._slow(plan):
             call = hold.manage(plan, self.history(plan.symbol), opened, held, qty0, avg, ltp)
             return call.model_copy(update={"adopted": True, "kite_avg_price": rec.kite_avg_price}) if rec.adopted else call
