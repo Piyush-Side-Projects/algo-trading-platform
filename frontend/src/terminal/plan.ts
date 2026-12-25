@@ -1,11 +1,11 @@
 // The numbers the call panel and the chart share, worked out from the open stock's Daily candles: the buy zone, when the price is
 // right and when it ran too far, premium or discount in the 1-year range, a guide target, and the reward for each rupee at risk.
-// Reading only: the call itself comes from the backend (app/picks), and only the buy zone's 0 to 5% is one of its rules.
+// Reading only: the call and its price come from the backend (app/picks).
 import type { ScanRow } from "./scanner";
 import type { AnalysisResult, Candle, PositionCall } from "../types";
 
 const YEAR_BARS = 250, AVERAGE_BARS = 50, RSI_BARS = 14;
-export const ZONE = 0.05; // CLOSE_BY in backend app/picks/rules.py: keep equal
+const ZONE = 0.05; // a guide for the older Multibagger list; the live setup has its own buy price (backend app/picks/timing.py)
 export const STOP = 0.2; // STOP in backend app/picks/exits.py: keep equal
 // My limits, the usual ones, untested as buy rules: RSI from 70, and this far over the 50-day average.
 const OVERBOUGHT = 70, OVERSOLD = 30, TOO_HIGH = 0.15;
@@ -99,23 +99,31 @@ export const rewardOf = (target: number, price: number, stop: number) => (price 
 
 export interface Plan {
   zone: [number, number] | null; // the 50-day average, and 5% over it
-  buy: number; // the price the plan is worked out at: an order's, else the price now or the nearest edge of the zone
+  reading?: boolean; // the chart is still being read, so the target isn't known yet
+  buy: number; // the price the plan is worked out at: a call's, else the price now or the nearest edge of the zone
   stop: number;
   target: Target | null;
   planned: number | null; // reward to risk at `buy`
   now: { stop: number; reward: number | null } | null; // bought at the price now, when that is over the zone
 }
 
-export function planOf(r: Reading | null, ltp: number, order?: { price: number; stop: number; target: number | null } | null): Plan | null {
+/** For a stock without a call of the live setup. */
+export function planOf(r: Reading | null, ltp: number): Plan | null {
   if (!r) return null;
   const zone: Plan["zone"] = r.average === null ? null : [r.average, r.average * (1 + ZONE)];
-  const buy = order ? order.price : zone ? Math.min(zone[1], Math.max(zone[0], ltp > 0 ? ltp : zone[1])) : null;
+  const buy = zone ? Math.min(zone[1], Math.max(zone[0], ltp > 0 ? ltp : zone[1])) : null;
   if (buy === null) return null;
-  const stop = order ? order.stop : buy * (1 - STOP);
-  const target = order?.target ? { price: order.target, from: "sell order" } : targetOf(r, buy, stop, LONG_EXTENSION);
-  const other = !order && ltp > buy * 1.001, // under the zone it only looks cheap: the timing says don't
+  const stop = buy * (1 - STOP);
+  const target = targetOf(r, buy, stop, LONG_EXTENSION);
+  const other = ltp > buy * 1.001, // under the zone it only looks cheap: the timing says don't
      nowStop = ltp * (1 - STOP);
   return { zone, buy, stop, target, planned: target && rewardOf(target.price, buy, stop), now: other ? { stop: nowStop, reward: target && rewardOf(target.price, ltp, nowStop) } : null };
+}
+
+/** A buy of the live setup: its own price and stop, never a second price beside them. */
+export function planOfOrder(r: Reading | null, o: { price: number; stop: number; target: number | null }): Plan {
+  const target = o.target ? { price: o.target, from: "sell order" } : r && targetOf(r, o.price, o.stop, LONG_EXTENSION);
+  return { zone: null, buy: o.price, stop: o.stop, target, planned: target && rewardOf(target.price, o.price, o.stop), now: null, reading: !r && !o.target };
 }
 
 /** A held stock: the target of its own plan, else the same guide, read from the price it was bought at. */

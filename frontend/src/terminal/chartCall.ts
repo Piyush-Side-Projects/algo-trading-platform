@@ -3,7 +3,6 @@
 import type { ChartCall, ChartCallLine } from "../components/PriceChart";
 import type { BuyOrder, PositionCall } from "../types";
 import { price as px } from "./call";
-import { ZONE } from "./plan";
 import type { ScanRow } from "./scanner";
 
 const inR = (p: number, ref: number | null, stop: number | null) => (ref != null && stop != null && ref > stop ? `, ${((p - ref) / (ref - stop)).toFixed(1)}R` : "");
@@ -22,7 +21,7 @@ const NEAR_HIGH = 0.9; // of the 1-year high: backend app/picks/rules.py
 export function chartCall(row: ScanRow | undefined, pos: PositionCall | undefined, order: BuyOrder | null): ChartCall | null {
   if (pos) return fromPosition(pos);
   if (order) return { kind: "live", lines: [
-    { price: order.price, tone: "buy", label: `Buy near ${px(order.price)}` },
+    { price: order.price, tone: "buy", label: `Buy ${order.until ? "at" : "near"} ${px(order.price)}` },
     { price: order.stop, tone: "stop", label: `Stop ${px(order.stop)}` },
     ...(order.target ? [{ price: order.target, tone: "target" as const, main: true, label: `Target ${px(order.target)}` }] : []),
   ] };
@@ -30,7 +29,6 @@ export function chartCall(row: ScanRow | undefined, pos: PositionCall | undefine
   if (!p || row.list === "opportunity") return null;
   const lines: ChartCallLine[] = [];
   if (row.list === "radar" && row.price.find((c) => c.key === "high")?.ok === false) lines.push({ price: p.high * NEAR_HIGH, tone: "watch", label: `Near its high ${px(p.high * NEAR_HIGH)}`, sub: "needs a close above" });
-  if (p.average !== null && (p.over ?? 0) > ZONE) lines.push({ price: p.average * (1 + ZONE), tone: "watch", label: `Buy zone under ${px(p.average * (1 + ZONE))}` });
   if (lines.length) return { kind: "watch", lines };
   return null;
 }

@@ -63,13 +63,11 @@ def test_growth_is_value_over_pe_against_the_older_files():
     assert profits.fresh(b, TODAY + timedelta(days=10)) and not profits.fresh(b, TODAY + timedelta(days=11))
 
 
-def test_price_says_strong_and_a_reason_to_buy_now():
+def test_price_says_strong_and_what_is_new():
     n = [10_000, 40, .5, .25]
     near = rules.read_price(n, bars(STRONG), None)
-    assert near["strong"] and near["why"]["kind"] == "price" and 0 <= near["over"] <= rules.CLOSE_BY
-    ran = rules.read_price(n, bars(STRONG[1:] + [900.0]), None)
-    assert ran["strong"] and ran["why"] is None
-    assert rules.read_price(n, bars(STRONG[1:] + [900.0]), ("2026-12-22", "It won an order"))["why"]["text"] == "It won an order"
+    assert near["strong"] and near["news"] is None and near["pace"]["over"] == pytest.approx(near["over"], abs=1e-4)
+    assert rules.read_price(n, bars(STRONG[1:] + [900.0]), ("2026-12-22", "It won an order"))["news"] == {"day": "2026-12-22", "text": "It won an order"}
     assert not rules.read_price(n, bars(FLAT), None)["strong"]
     assert rules.read_price(n, bars(STRONG, volume=50_000), None) is None  # ₹3.7 crore a day
     young = rules.read_price(n, bars([500.0] * 60), None)
@@ -106,7 +104,7 @@ def place(store, r=None):
 
 def test_a_buy_needs_every_check_answered():
     r = place(answered())
-    assert r["list"] == "opportunity" and r["open"] == 0 and "50-day average" in r["reason"]
+    assert r["list"] == "opportunity" and r["open"] == 0 and r["buy"] == {"kind": "open"} and "Buy at the next open" in r["reason"]
     # order news alone never makes a buy: the price has to be strong and the company checked
     order = (TODAY.isoformat(), "It won an order")
     assert place(answered(), row(closes=FLAT, news=order))["list"] == "radar"

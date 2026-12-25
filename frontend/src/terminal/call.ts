@@ -17,7 +17,7 @@ const REFUSED: Record<Exclude<BuyState, "buy">, { tag: string; block: string }> 
   blocked: { tag: "Don't buy", block: "account rule" }, skip: { tag: "Don't buy", block: "price moved too far" }, no_money: { tag: "Don't buy", block: "not enough money" }, over: { tag: "Too late", block: "the buy day is over" },
 };
 const COMPANY: Record<string, string> = { growth: "last quarter too weak", cash: "profit without cash", one_off: "one-time profit", auditor: "auditor objects", pledge: "promoter shares pledged", news: "filing to read first" };
-const PRICE: Record<string, string> = { strong: "price not strong enough", high: "too far under its high", why: "no reason to buy now" };
+const PRICE: Record<string, string> = { strong: "price not strong enough", high: "too far under its high" };
 
 // null while the buys of the scan are still loading.
 export function readCall(row: ScanRow, buys: Buys | null): Call | null {
@@ -26,6 +26,8 @@ export function readCall(row: ScanRow, buys: Buys | null): Call | null {
     const o = buys.orders.find((x) => x.symbol === row.symbol) ?? null;
     if (o && (o.state === "buy" || o.state === "login")) {
       const sell = o.target ? ` and a sell order at ${price(o.target)}` : "";
+      if (o.until) return { action: "buy", tag: `Buy at ${price(o.highest)}`, order: o, block: o.state === "login" ? REFUSED.login.block : "",
+        say: `Set a buy order at ${price(o.highest)} on Kite, valid until ${dayOf(o.until)}. If it isn't reached by then, buy at the open after that.` };
       return { action: "buy", tag: "Buy at the open", order: o, block: o.state === "login" ? REFUSED.login.block : "",
         say: `Buy at the market open on ${dayOf(o.session)}, then set the stop-loss${sell} on Kite. Skip it if it opens above ${price(o.highest)}.` };
     }

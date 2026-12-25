@@ -88,15 +88,16 @@ const away = (p: number, from: number) => { const v = ((p - from) / from) * 100;
 export const ratio = (r: number | null) => (r === null ? "–" : `1 : ${r.toFixed(1)}`);
 
 // Buy zone, stop-loss, target, and the reward for each rupee at risk: at the planned price, and at the price now when that is another one.
-export function PlanRows({ plan, extra }: { plan: Plan; extra?: ReactNode }) {
+export function PlanRows({ plan, lead, extra }: { plan: Plan; lead?: ReactNode; extra?: ReactNode }) {
   const t = plan.target, tone = (r: number | null) => (r !== null && r < 1 ? "text-bear" : undefined);
   return (
     <dl className="flex flex-col gap-2 text-[13px]" aria-label="Prices">
+      {lead}
       {plan.zone && <Row k="Buy zone" v={`${fmt(plan.zone[0])} – ${fmt(plan.zone[1])}`} strong title="From the 50-day average to 5% over it" />}
       <Row k="Stop-loss" v={fmt(plan.stop)} note={away(plan.stop, plan.buy)} tone="text-bear" />
-      <Row k="Target" v={t ? fmt(t.price) : "None"} note={t ? `${t.from === "sell order" ? "" : "guide, "}${away(t.price, plan.buy)}` : undefined} tone={t ? "text-bull" : undefined}
+      <Row k="Target" v={t ? fmt(t.price) : plan.reading ? "…" : "None"} note={t ? `${t.from === "sell order" ? "" : "guide, "}${away(t.price, plan.buy)}` : undefined} tone={t ? "text-bull" : undefined}
         title={t ? (t.from === "sell order" ? "Place it as a sell order on Kite" : `${t.from}. A guide: a rising stock is held past it until an exit rule sells it`) : undefined} />
-      <Row k="Risk to reward" v={ratio(plan.planned)} tone={tone(plan.planned)} strong title={`Bought at ${fmt(plan.buy)}: what the target pays for each rupee lost at the stop-loss`} />
+      <Row k="Risk to reward" v={plan.reading ? "…" : ratio(plan.planned)} tone={tone(plan.planned)} strong title={`Bought at ${fmt(plan.buy)}: what the target pays for each rupee lost at the stop-loss`} />
       {plan.now && <Row k="If you buy now" v={ratio(plan.now.reward)} tone={tone(plan.now.reward)} note={`stop ${fmt(plan.now.stop)}`} />}
       {extra}
     </dl>
@@ -106,15 +107,14 @@ export function PlanRows({ plan, extra }: { plan: Plan; extra?: ReactNode }) {
 const TONE: Record<Tone, string> = { good: "text-bull", warn: "text-warn", bad: "text-bear", plain: "text-fg" };
 const Words = ({ children }: { children: ReactNode }) => <span className="font-sans font-medium">{children}</span>;
 
-/** When to buy and when not to. `held`: no verdict, the stock is bought. `buying`: the rules say buy, so a price that ran is a caution, not a no. */
-export function TimingSection({ row, ltp, held, buying }: { row: ScanRow; ltp: number; held?: boolean; buying?: boolean }) {
+/** When to buy and when not to, for a stock the live setup gives no call on. */
+export function TimingSection({ row, ltp }: { row: ScanRow; ltp: number }) {
   const t = timingOf(row, ltp), r = row.reading;
   if (!t || !r) return null;
-  const v = t.verdict, clash = buying && v.tone !== "good", theme = row.themeTrend;
+  const v = t.verdict, theme = row.themeTrend;
   return (
     <Section title="Timing">
-      {!held && <p className={cn("mb-2 text-[13px] leading-snug font-medium", clash ? "text-warn" : TONE[v.tone])}>
-        {clash ? `The rules say buy, but be careful: ${t.price.tone !== "good" ? `price ${t.price.say.toLowerCase()}` : t.heat?.tone === "warn" ? "overbought" : "the phase is falling"}` : v.say}</p>}
+      <p className={cn("mb-2 text-[13px] leading-snug font-medium", TONE[v.tone])}>{v.say}</p>
       <dl className="flex flex-col gap-2 text-[13px]">
         <Row k="Price" v={<Words>{t.price.say}</Words>} tone={TONE[t.price.tone]} title={`50-day average ${fmt(r.average!)}`} />
         {t.heat && <Row k="RSI" note={`${r.rsiDay!.toFixed(0)} day${r.rsiWeek !== null ? `, ${r.rsiWeek.toFixed(0)} week` : ""}`} v={<Words>{t.heat.say}</Words>} tone={TONE[t.heat.tone]} title="From 70 on either timeframe it is overbought" />}
@@ -123,6 +123,24 @@ export function TimingSection({ row, ltp, held, buying }: { row: ScanRow; ltp: n
       </dl>
       <RangeBar y={r.range} ltp={ltp} />
     </Section>
+  );
+}
+
+/** The same readings for a stock with a call: closed and without colours, because none of them decides it. */
+export function Background({ row, ltp }: { row: ScanRow; ltp: number }) {
+  const t = timingOf(row, ltp), r = row.reading, ph = row.phaseDetail;
+  if (!t || !r) return null;
+  return (
+    <div className="border-t border-hairline pt-3">
+      <More title="Background, not part of the call">
+        <dl className="flex flex-col gap-2 text-[13px]">
+          {t.heat && <Row k="RSI" v={<Words>{t.heat.say}</Words>} note={`${r.rsiDay!.toFixed(0)} day${r.rsiWeek !== null ? `, ${r.rsiWeek.toFixed(0)} week` : ""}`} />}
+          {t.value && row.pick && <Row k="Value" v={<Words>{t.value.say}</Words>} note={`P/E ${row.pick.pe.toFixed(0)}`} />}
+          {ph && <><PhaseRow k="Weekly phase" p={ph.higher} /><PhaseRow k="Daily phase" p={ph.current} /></>}
+        </dl>
+        <RangeBar y={r.range} ltp={ltp} />
+      </More>
+    </div>
   );
 }
 
@@ -168,7 +186,7 @@ const signed = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixe
 
 /** Why this stock: its profit, its strength, the trend of its theme. */
 export function WhySection({ row, ltp }: { row: ScanRow; ltp: number }) {
-  const p = row.pick, t = row.themeTrend, now = row.price.find((c) => c.key === "why" && c.ok);
+  const p = row.pick, t = row.themeTrend, news = p?.news;
   if (!p && !row.theme) return null;
   const under = p && ltp > 0 ? Math.max(0, 1 - ltp / p.high) : null;
   const trend = !t || t.six === null ? null : t.six < 0 ? { say: "Falling", tone: "text-bear" } : t.growing / t.companies >= 0.6 ? { say: "Rising", tone: "text-bull" } : { say: "Mixed", tone: "text-fg" };
@@ -181,7 +199,7 @@ export function WhySection({ row, ltp }: { row: ScanRow; ltp: number }) {
         {row.theme && <Row k="Theme" v={<Words>{row.theme}</Words>} />}
         {row.theme && <Row k="Theme trend" v={trend ? <Words>{trend.say}</Words> : <span className="font-sans text-fg-3">Not known yet</span>} tone={trend?.tone}
           note={t ? `${t.growing} of ${t.companies} growing${t.six !== null ? `, price ${signed(t.six)}` : ""}` : undefined} title={t ? "Companies with yearly profit up over 25%, and the middle price change in 6 months" : undefined} />}
-        {now && <Row k="Why now" v={<span className="font-sans">{now.text}</span>} />}
+        {news && <Row k="News" v={<span className="font-sans">{news.text}</span>} title="Information only: news decides nothing" />}
       </dl>
     </Section>
   );

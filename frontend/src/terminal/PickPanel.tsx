@@ -1,5 +1,5 @@
 // The call of the live setup for a stock that isn't held, in the order every call panel has (PanelParts.tsx): name and price, what to
-// do, buy zone to risk and reward, timing, phase, why this stock; below them the checklist and how the trade ends. The app answers the checks from results and filings; one it could not answer is shown as open, and he can tick it after reading
+// do, the one buy price to risk and reward, how fast it ran, why this stock; below them the checklist, how the trade ends and, closed, the readings that decide nothing. The app answers the checks from results and filings; one it could not answer is shown as open, and he can tick it after reading
 // the filing. Texts and rules come from backend app/picks.
 import { Fragment, useState } from "react";
 import { CircleDashed, ExternalLink } from "lucide-react";
@@ -7,11 +7,11 @@ import { cn } from "@/lib/utils";
 import { api, type PickCheck } from "../api";
 import { mask, useShowMoney } from "../format";
 import type { Filing } from "../types";
-import { Head, More, PhaseSection, PlanRows, Row, Section, StatusIcon, Tag, TimingSection, WhySection } from "./PanelParts";
+import { Background, Head, More, PlanRows, Row, Section, StatusIcon, Tag, WhySection } from "./PanelParts";
 import { TAG_TONE, dayOf, price as fmt, type Call } from "./call";
 import { useDesk } from "./desk";
 import { Filings } from "./MultibaggerPanel";
-import { planOf } from "./plan";
+import { planOfOrder } from "./plan";
 import type { ScanRow } from "./scanner";
 
 const PLAIN = "flex h-7 items-center justify-center rounded-sm border border-hairline px-3 text-[12px] text-fg transition-colors hover:bg-elevated disabled:opacity-50";
@@ -24,7 +24,7 @@ export default function PickPanel({ call, row, filings }: { call: Call; row: Sca
   const [showMoney] = useShowMoney();
   const rs = (v: number) => { const t = Math.round(v).toLocaleString("en-IN"); return `₹${showMoney ? t : mask(t)}`; };
   const o = call.order, buying = call.action === "buy" && o, cash = kite?.funds?.cash;
-  const plan = planOf(row.reading, row.ltp, o);
+  const plan = buying ? planOfOrder(row.reading, o) : null; // no prices without a buy, so nothing invites one the rules don't make
   const ends = o?.ways.length ? o.ways : WAYS;
   return (
     <section className="flex flex-col gap-4 p-3" aria-label="Entry call">
@@ -32,23 +32,25 @@ export default function PickPanel({ call, row, filings }: { call: Call; row: Sca
       <div>
         {buying && (
           <p className="text-[16px] leading-snug font-semibold text-fg">
-            Buy {o.amount != null && o.shares != null ? <><span className="num">₹{Math.round(o.amount).toLocaleString("en-IN")}</span> worth, <span className="num">{o.shares.toLocaleString("en-IN")}</span> {o.shares === 1 ? "share" : "shares"}</> : "at the open"}
+            Buy {o.amount != null && o.shares != null ? <><span className="num">₹{Math.round(o.amount).toLocaleString("en-IN")}</span> worth, <span className="num">{o.shares.toLocaleString("en-IN")}</span> {o.shares === 1 ? "share" : "shares"}</> : o.until ? `at ${fmt(o.highest)}` : "at the open"}
           </p>
         )}
         <p className={cn("text-[13px] leading-snug", buying ? "mt-0.5 text-fg-2" : "text-fg")}>
-          {buying ? `At the open on ${dayOf(o.session)}${o.state === "login" ? ". Log in to Kite for the share count." : ""}` : call.say}
+          {buying && o.until ? `Set a buy order (GTT) at ${fmt(o.highest)} on Kite. If it isn't reached by ${dayOf(o.until)}, buy at the open after that.${o.state === "login" ? " Log in to Kite for the share count." : ""}`
+            : buying ? `At the open on ${dayOf(o.session)}${o.state === "login" ? ". Log in to Kite for the share count." : ""}` : call.say}
         </p>
         {o?.state === "paused" && buys?.paused && <Resume />}
       </div>
 
-      {plan && <PlanRows plan={plan} extra={buying && <>
-        <Row k="Don't pay more than" v={fmt(o.highest)} />
+      {plan && buying && <PlanRows plan={plan} lead={o.until ? <>
+        <Row k="Buy at" v={fmt(o.highest)} note={`${fmt(o.close)} now`} strong title="The last close less one average day's move" />
+        <Row k="Valid until" v={dayOf(o.until)} />
+      </> : <Row k="Buy at the open, up to" v={fmt(o.highest)} strong />} extra={<>
         {o.risk != null && <Row k="Loss at the stop" v={rs(o.risk)} note={o.pct != null ? `on ${o.pct.toFixed(1)}% of account` : undefined} tone="text-bear" />}
         {o.shares != null && cash != null && <Row k="Free on Kite" v={rs(cash)} />}
       </>} />}
+      {row.signs.length > 0 && buying && <Speed row={row} waited={!!o.until} />}
 
-      <TimingSection row={row} ltp={row.ltp} buying={!!buying} />
-      <PhaseSection ph={row.phaseDetail} />
       <WhySection row={row} ltp={row.ltp} />
 
       {filings?.length ? <Filings symbol={row.symbol} items={filings} /> : null}
@@ -68,7 +70,25 @@ export default function PickPanel({ call, row, filings }: { call: Call; row: Sca
           </ul>
         </More>
       )}
+      <Background row={row} ltp={row.ltp} />
     </section>
+  );
+}
+
+/** Why the price is what it is: buy now, or ask less first. */
+function Speed({ row, waited }: { row: ScanRow; waited: boolean }) {
+  const on = row.signs.filter((s) => s.on).length;
+  return (
+    <More title={`${on >= 3 ? "Ran fast" : "Calm"}: ${on} of 6 signs${waited ? ", so ask less first" : ""}`}>
+      <ul className="flex flex-col gap-1.5 text-[12px]">
+        {row.signs.map((s) => (
+          <li key={s.key} className="flex items-baseline justify-between gap-3">
+            <span className={cn("text-fg", s.on && "font-medium")}>{s.text}</span>
+            <span className={cn("shrink-0", s.on ? "text-warn" : "text-fg-3")}>{s.on ? "Yes" : "No"}, {s.limit}</span>
+          </li>
+        ))}
+      </ul>
+    </More>
   );
 }
 
