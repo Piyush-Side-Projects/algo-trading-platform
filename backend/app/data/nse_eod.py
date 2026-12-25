@@ -15,9 +15,11 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
+import math
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import urllib.error
 import urllib.request
 import zipfile
@@ -25,6 +27,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from app.core.models import Candle
 
+log = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
 URL = "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{d:%Y%m%d}_F_0000.csv.zip"
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
@@ -175,6 +178,7 @@ class DayReport:
     """What the setup reads from NSE's daily report zip."""
     caps: dict[str, float]  # symbol -> company value in crore
     news: list[tuple[str, str]]  # (symbol, text) of every announcement since the afternoon before
+    splits: dict[str, tuple[float, float]] = field(default_factory=dict)  # parse_splits: that day's splits and bonuses
 
 
 def parse_market_caps(raw_csv: str) -> dict[str, float]:
@@ -200,11 +204,49 @@ def parse_announcements(raw: str) -> list[tuple[str, str]]:
     return out
 
 
+BONUS = re.compile(r"BONUS\s*-?\s*(\d+)\s*:\s*(\d+)", re.I)
+SPLIT = re.compile(r"FV\s*SPL\w*\s*FRM\s*R[SE]\.?\s*([\d.]+)\s*TO\s*(?:R[SE]\.?)?\s*([\d.]+)", re.I)
+NOT_SHARES = re.compile(r"NCRPS|NCD|DEBENT|WARR|DVR", re.I)  # a "bonus" of something else
+
+
+def parse_splits(actions_csv: str, prices_csv: str, day: date) -> dict[str, tuple[float, float]]:
+    """Symbol -> (factor, gap) of the shares that trade after a split or bonus from `day` on. Factor: what the prices before it are
+    multiplied by, 0.5 for a 1:1 bonus. Gap: the day's open against the close before, as traded: a stored series with this gap was not
+    adjusted yet. NSE's list also names the days to come, which can still move, so only the day itself counts."""
+    parts: dict[str, dict[str, float]] = {}
+    for row in csv.reader(io.StringIO(actions_csv)):
+        if len(row) < 10 or row[0].strip() not in ("EQ", "BE") or NOT_SHARES.search(row[9]):
+            continue
+        at = row[6].strip()  # 14/08/2025, since 2026 also 2026-11-06
+        if at not in (day.isoformat(), f"{day:%d/%m/%Y}"):
+            continue
+        mine = parts.setdefault(row[1].strip(), {})  # both on one day are two rows, or one row with both
+        if (m := BONUS.search(row[9])) and int(m[2]):
+            mine["bonus"] = int(m[2]) / (int(m[1]) + int(m[2]))
+        if (m := SPLIT.search(row[9])) and float(m[1]):
+            mine["split"] = float(m[2]) / float(m[1])
+    out: dict[str, tuple[float, float]] = {}
+    for raw in csv.DictReader(io.StringIO(prices_csv)):
+        row = {(k or "").strip(): (v or "").strip() for k, v in raw.items() if isinstance(v, str)}
+        factor = math.prod(parts.get(row.get("SYMBOL", ""), {}).values())
+        if row.get("SERIES") not in ("EQ", "BE") or factor == 1:
+            continue
+        try:
+            out[row["SYMBOL"]] = (round(factor, 6), round(float(row["OPEN_PRICE"]) / float(row["PREV_CL_PR"]), 4))
+        except (KeyError, ValueError, ZeroDivisionError):
+            continue
+    return out
+
+
 def fetch_day_report(d: date, timeout: float = 30) -> DayReport:
     try:
         with zipfile.ZipFile(io.BytesIO(_get(PR_URL.format(d=d), timeout=timeout))) as z:
             read = lambda start: z.read(next(n for n in z.namelist() if re.match(rf"{start}\d", n.lower()))).decode("latin-1")
             out = DayReport(parse_market_caps(read("mcap")), parse_announcements(read("an")))
+            try:
+                out.splits = parse_splits(read("bc"), read("pd"), d)
+            except StopIteration:  # the company values are still worth reading
+                log.warning("daily report of %s has no list of splits", d)
     except urllib.error.HTTPError as e:
         if e.code == 404:
             raise NotPublished(f"No daily report for {d}")

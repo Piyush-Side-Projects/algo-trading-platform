@@ -1,4 +1,5 @@
 """Wires concrete implementations together once, based on settings."""
+from datetime import date
 from functools import lru_cache
 
 from app.analysis.pipeline import AnalysisRequest, AnalysisResult
@@ -53,11 +54,17 @@ def half_year(symbol: str) -> float | None:
     return numbers[3] if numbers else None
 
 
+def split_since(symbol: str, day: date) -> float:
+    from app.backtest.store import get_bundle_store
+    from app.data import splits
+    return splits.since(splits.load(get_bundle_store()).get(symbol, []), day)
+
+
 @lru_cache
 def desk() -> TradeDesk:
     """Trades, plans, feelings and gate settings are saved in the state store (DynamoDB on AWS) and replayed here."""
     from app.cloud.store import get_store
-    return TradeDesk(account(), gate(), chart, get_store(), against, growth, lambda s: data_provider().history(s, "1d", 1300), half_year)
+    return TradeDesk(account(), gate(), chart, get_store(), against, growth, lambda s: data_provider().history(s, "1d", 1300), half_year, split_since)
 
 
 def fresh_gate() -> RiskGate:
