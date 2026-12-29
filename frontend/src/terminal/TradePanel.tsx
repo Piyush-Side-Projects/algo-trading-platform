@@ -11,7 +11,7 @@ import { SutraLoader } from "../brand/SutraMark";
 import { ActionTag } from "./bits";
 import { price as fmt, readCall, type Call } from "./call";
 import MultibaggerPanel, { Filings } from "./MultibaggerPanel";
-import { Background, Head, More, Row, WhySection, ratio } from "./PanelParts";
+import { Background, Head, More, Row, WhereSection, WhySection, ratio } from "./PanelParts";
 import PickPanel, { CompanySection } from "./PickPanel";
 import { heldTarget, rewardOf } from "./plan";
 import type { ScanRow } from "./scanner";
@@ -35,6 +35,7 @@ export default function TradePanel() {
           {pos && <Held c={pos} row={row} company={growth.name} />}
           <MultibaggerPanel key={growth.symbol} g={growth} pos={pos} row={row} />
         </div>
+        {!pos && call && <Verdict call={call} />}
       </aside>
     );
   }
@@ -105,13 +106,13 @@ function Held({ c, row, company, children }: { c: PositionCall; row?: ScanRow; c
         {c.adopted && c.kite_avg_price != null && <Row k="Kite average" v={fmt(c.kite_avg_price)} />}
         <Row k="Profit now" v={`₹${showMoney ? pnl : mask(pnl)}`} note={c.open_r != null ? `${c.open_r >= 0 ? "+" : ""}${c.open_r.toFixed(2)}R` : undefined}
           tone={c.ltp >= c.avg_price ? "text-bull" : "text-bear"} />
-        {c.stop != null && <Row k="Stop-loss" v={fmt(c.stop)} note={c.initial_stop != null && c.stop !== c.initial_stop ? `was ${fmt(c.initial_stop)}` : undefined} tone="text-bear" />}
+        <Row k="Stop-loss" v={c.stop != null ? fmt(c.stop) : "None"} note={c.stop != null && c.initial_stop != null && c.stop !== c.initial_stop ? `was ${fmt(c.initial_stop)}` : undefined} tone={c.stop != null ? "text-bear" : undefined} />
         {c.average != null && <Row k={c.rule === "multibagger" ? "40-week average" : "50-day average"} v={fmt(c.average)} />}
         {c.t1 != null && <Row k="Target 1" v={fmt(c.t1)} note={c.t1_hit ? "hit" : "sell half"} tone="text-bull" />}
-        {target && <Row k={c.t1 != null ? "Final target" : "Target"} v={fmt(target.price)} note={target.from === "its plan" ? undefined : "guide"} title={target.from} tone="text-bull" />}
-        {left !== null && <Row k="Risk to reward from here" v={ratio(left)} strong />}
+        <Row k={c.t1 != null ? "Final target" : "Target"} v={target ? fmt(target.price) : "None"} note={target && target.from !== "its plan" ? "guide" : undefined} title={target?.from} tone={target ? "text-bull" : undefined} />
+        <Row k="Risk to reward from here" v={ratio(left)} strong />
       </dl>
-      {row && <><WhySection row={row} ltp={c.ltp} /><Background row={row} ltp={c.ltp} /></>}
+      {row && <><WhereSection row={row} ltp={c.ltp} /><WhySection row={row} ltp={c.ltp} /><Background row={row} ltp={c.ltp} /></>}
       {children}
       {c.rule && <More title="When it is sold"><p className="text-[12px] leading-snug text-fg">{SOLD_BY[c.rule]}</p></More>}
     </section>

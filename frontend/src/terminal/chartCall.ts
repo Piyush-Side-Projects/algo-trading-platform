@@ -1,34 +1,28 @@
-// What the Call overlay draws: the same call the right panel shows, as price levels, on every chart timeframe.
-// Held stock: its open trade. A buy for the next open: its price, stop-loss and, for a notice, target. A listed stock: the price it has to be back over, and the top of its buy zone when it is above that.
+// What the Call overlay draws: the prices the right panel shows, as levels, on every chart timeframe. The same three for every stock:
+// buy (or bought), stop-loss and target. Solid for an open trade and for a stock on Opportunity, dashed for one that isn't a buy yet.
 import type { ChartCall, ChartCallLine } from "../components/PriceChart";
-import type { BuyOrder, PositionCall } from "../types";
+import type { PositionCall } from "../types";
 import { price as px } from "./call";
-import type { ScanRow } from "./scanner";
+import { heldTarget, type Plan, type Reading, type Target } from "./plan";
 
 const inR = (p: number, ref: number | null, stop: number | null) => (ref != null && stop != null && ref > stop ? `, ${((p - ref) / (ref - stop)).toFixed(1)}R` : "");
+const goal = (t: Target, ref: number, stop: number | null): ChartCallLine =>
+  ({ price: t.price, tone: "target", main: true, label: `${t.from === "its plan" || t.from === "sell order" ? "Target" : "Guide target"} ${px(t.price)}${inR(t.price, ref, stop)}` });
 
-function fromPosition(p: PositionCall): ChartCall {
+export function heldCall(p: PositionCall, reading: Reading | null): ChartCall {
   const lines: ChartCallLine[] = [{ price: p.avg_price, tone: "buy", label: `${p.adopted ? "Taken over" : "Bought"} ${px(p.avg_price)}` }];
-  const risk0 = p.initial_stop ?? p.stop;
+  const risk0 = p.initial_stop ?? p.stop, target = heldTarget(reading, p);
   if (p.stop != null) lines.push({ price: p.stop, tone: "stop", label: `Stop ${px(p.stop)}` });
   if (p.t1 != null && !p.t1_hit && p.t1 !== p.target) lines.push({ price: p.t1, tone: "target", label: `T1 ${px(p.t1)}${inR(p.t1, p.avg_price, risk0)}` });
-  if (p.target != null) lines.push({ price: p.target, tone: "target", main: true, label: `Target ${px(p.target)}${inR(p.target, p.avg_price, risk0)}` });
+  if (target) lines.push(goal(target, p.avg_price, risk0));
   return { kind: "position", lines };
 }
 
-const NEAR_HIGH = 0.9; // of the 1-year high: backend app/picks/rules.py
-
-export function chartCall(row: ScanRow | undefined, pos: PositionCall | undefined, order: BuyOrder | null): ChartCall | null {
-  if (pos) return fromPosition(pos);
-  if (order) return { kind: "live", lines: [
-    { price: order.price, tone: "buy", label: `Buy ${order.until ? "at" : "near"} ${px(order.price)}` },
-    { price: order.stop, tone: "stop", label: `Stop ${px(order.stop)}` },
-    ...(order.target ? [{ price: order.target, tone: "target" as const, main: true, label: `Target ${px(order.target)}` }] : []),
+export function planCall(p: Plan, listed: boolean): ChartCall {
+  const word = { open: "near", limit: "at", above: "above" }[p.way];
+  return { kind: listed ? "live" : "watch", lines: [
+    { price: p.buy, tone: "buy", label: `Buy ${word} ${px(p.buy)}` },
+    { price: p.stop, tone: "stop", label: `Stop ${px(p.stop)}` },
+    ...(p.target ? [goal(p.target, p.buy, p.stop)] : []),
   ] };
-  const p = row?.pick;
-  if (!p || row.list === "opportunity") return null;
-  const lines: ChartCallLine[] = [];
-  if (row.list === "radar" && row.price.find((c) => c.key === "high")?.ok === false) lines.push({ price: p.high * NEAR_HIGH, tone: "watch", label: `Near its high ${px(p.high * NEAR_HIGH)}`, sub: "needs a close above" });
-  if (lines.length) return { kind: "watch", lines };
-  return null;
 }

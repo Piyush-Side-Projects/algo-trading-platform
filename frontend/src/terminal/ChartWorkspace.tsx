@@ -9,8 +9,9 @@ import type { Candle, Trend } from "../types";
 import { TIMEFRAMES, useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
 import { PhaseMark } from "./bits";
-import { chartCall } from "./chartCall";
+import { heldCall, planCall } from "./chartCall";
 import { TAG_TONE, readCall } from "./call";
+import { planFor } from "./plan";
 import { NEED, needOf, sayOf } from "./multibagger";
 
 // What a rule reads today, and premium / discount, which he asked for as a guide. `on`: where it exists. The call's lines, volume, averages and the 1-year high start on.
@@ -78,12 +79,17 @@ export default function ChartWorkspace() {
   // The call is read on the Daily and drawn on whichever timeframe is open. Memoised on its parts, not the row: the
   // row is rebuilt with every live price.
   const pos = calls.find((x) => x.symbol === symbol);
-  const said = row && !pos ? readCall(row, buys) : null, order = said?.action === "buy" ? said.order : null;
-  const list = row?.list, near = row?.pick?.high, phaseDetail = row?.phaseDetail;
-  const call = useMemo(() => (analysis?.symbol === symbol ? chartCall(row, pos, order) : null),
-    [analysis?.symbol, symbol, pos, order, list, near]); // eslint-disable-line react-hooks/exhaustive-deps
-  // No order and nothing held: say why, so an empty-looking chart still answers "what is the call?".
+  const said = row && !pos ? readCall(row, buys) : null, order = said?.order ?? null, listed = row?.list === "opportunity";
+  const phaseDetail = row?.phaseDetail, reading = row?.reading ?? null, signs = row?.signs;
   const growth = row?.pick || row?.notice ? undefined : multibagger?.rows.find((r) => r.symbol === symbol && r.stage !== "dropped"); // the live setup goes first
+  const call = useMemo(() => {
+    if (analysis?.symbol !== symbol) return null;
+    if (pos) return heldCall(pos, reading);
+    // The lists the panel shows prices for; a listed stock not before its own order has loaded.
+    const plan = row && (listed ? order : row.list === "radar" || growth) ? planFor(row, order) : null;
+    return plan && planCall(plan, listed);
+  }, [analysis?.symbol, symbol, pos, order, listed, row?.list, !!growth, reading, signs]); // eslint-disable-line react-hooks/exhaustive-deps
+  // No buy to place and nothing held: say why, also when its prices are drawn, so the chart always answers "what is the call?".
   const need = growth && needOf(growth, false);
   const note = data && growth && need && !pos && has("call") ? { ...NEED[need], tag: NEED[need].label, say: sayOf(growth, need) }
     : data && !growth && has("call") && said && said.action !== "buy" ? { ...said, tone: TAG_TONE[said.action] } : null;
@@ -130,7 +136,7 @@ export default function ChartWorkspace() {
           <div className="ml-auto flex items-center gap-3 text-[11px]">
             <span><span className="label mr-1 text-[10px]">Ext</span><span className={trendTone(data.external.trend)}>{data.external.trend}</span></span>
             <span><span className="label mr-1 text-[10px]">Int</span><span className={trendTone(data.internal.trend)}>{data.internal.trend}</span></span>
-            {phase && !row?.pick && ( // no rule of the live setup reads it: for its stocks it is in the panel's Background
+            {phase && (
               <span className="flex items-center" title={phase.reason}>
                 <span className="label mr-1.5 text-[10px]">Phase</span><PhaseMark phase={phase.phase} early={phase.confidence === "early"} />
               </span>

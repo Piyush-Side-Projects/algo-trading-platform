@@ -1,14 +1,15 @@
 // Call panel for a stock only on the older Multibagger list, in the order every call panel has (PanelParts.tsx): name and price, where
-// it stands, buy zone to risk and reward, timing, phase; then its filings, his own checks, its results and how it is sold. Texts and rules come from backend app/growth.
+// it stands, buy price to risk and reward, zone and stage, why this stock; then its filings, his own checks, its results and how it is sold. Texts and rules come from backend app/growth.
 import { useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api } from "../api";
+import { mask, useShowMoney } from "../format";
 import type { Filing, GrowthRow, Multibagger, PositionCall } from "../types";
-import { CheckList, Head, More, PhaseSection, PlanRows, Section, StatusIcon, Tag, TimingSection } from "./PanelParts";
+import { Background, CheckList, Head, More, PlanRows, Row, Section, Speed, StatusIcon, Tag, WaitSection, WhereSection, WhySection } from "./PanelParts";
 import { useDesk } from "./desk";
 import { NEED, needOf, sayOf } from "./multibagger";
-import { planOf } from "./plan";
+import { planFor, waitsFor } from "./plan";
 import type { ScanRow } from "./scanner";
 
 const BTN = "flex h-7 items-center justify-center rounded-sm px-3 text-[12px] transition-colors disabled:opacity-50";
@@ -16,7 +17,8 @@ const PRIMARY = `${BTN} bg-cta-fill font-medium text-[var(--on-accent)] hover:bg
 const PLAIN = `${BTN} border border-hairline text-fg hover:bg-elevated`;
 
 export default function MultibaggerPanel({ g, pos, row }: { g: GrowthRow; pos?: PositionCall; row?: ScanRow }) {
-  const { multibagger: m, setMultibagger, live } = useDesk();
+  const { multibagger: m, setMultibagger, live, kite } = useDesk();
+  const [showMoney] = useShowMoney();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const need = needOf(g, !!pos), tag = NEED[need];
@@ -29,19 +31,24 @@ export default function MultibaggerPanel({ g, pos, row }: { g: GrowthRow; pos?: 
   const last = live[g.symbol]?.ltp ?? g.price?.close ?? row?.ltp ?? 0;
   const screen = g.figures?.checks.filter((c) => !c.trap) ?? [], closer = g.figures?.checks.filter((c) => c.trap) ?? [];
   const weak = [...screen, ...closer].filter((c) => c.ok === false);
-  const plan = pos || g.stage === "dropped" ? null : planOf(row?.reading ?? null, last);
+  const plan = pos || !row ? null : planFor(row, null), cash = kite?.funds?.cash, free = cash != null ? Math.round(cash).toLocaleString("en-IN") : "";
 
   return (
     <section className="flex flex-col gap-4 p-3" aria-label="Multibagger">
       {!pos && <Head name={g.symbol} company={g.name} tag={<Tag tone={tag.tone}>{tag.label}</Tag>} ltp={last} changePct={row?.changePct} />}
       {(need !== "held" || g.note) && (
         <div>
-          {need !== "held" && <p className="text-[13px] leading-snug text-fg">{sayOf(g, need, pos)}</p>}
+          {need === "followed" && row ? <WaitSection why="it is on your Multibagger list." items={waitsFor(row, plan, last)} />
+            : need !== "held" && <p className="text-[13px] leading-snug text-fg">{sayOf(g, need, pos)}</p>}
           {g.note && need !== "dropped" && <p className="mt-1.5 text-[12px] leading-snug text-fg-2">Note: {g.note}</p>}
         </div>
       )}
-      {plan && <PlanRows plan={plan} />}
-      {!pos && row && g.stage !== "dropped" && <><TimingSection row={row} ltp={last} /><PhaseSection ph={row.phaseDetail} /></>}
+      {!pos && row && g.stage !== "dropped" && <>
+        <PlanRows plan={plan} close={last} free={free && <Row k="Free on Kite" v={`₹${showMoney ? free : mask(free)}`} />} />
+        <Speed signs={row.signs.length ? row.signs : row.reading?.signs ?? []} way={plan?.way} />
+        <WhereSection row={row} plan={plan} ltp={last} />
+        <WhySection row={row} ltp={last} />
+      </>}
 
       {g.news.length > 0 && <Filings symbol={g.symbol} items={g.news} />}
 
@@ -90,6 +97,7 @@ export default function MultibaggerPanel({ g, pos, row }: { g: GrowthRow; pos?: 
         </Section>
       )}
       <More title="When to sell it"><ul className="flex list-disc flex-col gap-1 pl-4 text-[12px] leading-snug text-fg">{m?.sell.map((x) => <li key={x}>{x}</li>)}</ul></More>
+      {!pos && row && <Background row={row} ltp={last} />}
 
       <div className="flex flex-col gap-2 border-t border-hairline pt-3">
         {error && <p role="alert" className="text-[12px] leading-snug text-bear">{error}</p>}
@@ -139,16 +147,4 @@ export function Filings({ symbol, items }: { symbol: string; items: Filing[] }) 
 
 function Out({ href, children }: { href: string; children: string }) {
   return <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-cta hover:underline">{children}<ExternalLink size={12} strokeWidth={1.5} /></a>;
-}
-
-function Row({ k, v, note, tone, strong }: { k: string; v: string; note?: string; tone?: string; strong?: boolean }) {
-  return (
-    <div className="flex items-baseline gap-2">
-      <dt className="text-fg-2">{k}</dt>
-      <dd className="ml-auto flex items-baseline gap-2">
-        {note && <span className="num text-[11px] text-fg-3">{note}</span>}
-        <span className={cn("num text-fg", strong && "font-semibold", tone)}>{v}</span>
-      </dd>
-    </div>
-  );
 }
