@@ -10,7 +10,7 @@ import { TIMEFRAMES, useDesk } from "./desk";
 import { SutraLoader } from "../brand/SutraMark";
 import { PhaseMark } from "./bits";
 import { chartCall } from "./chartCall";
-import { TAG_TONE, readCall } from "./call";
+import { TAG_TONE, levelsOf, readCall } from "./call";
 import { NEED, needOf, sayOf } from "./multibagger";
 
 // What a rule reads today, and premium / discount, which he asked for as a guide. `on`: where it exists. The call's lines, volume, averages and the 1-year high start on.
@@ -78,11 +78,11 @@ export default function ChartWorkspace() {
   // The call is read on the Daily and drawn on whichever timeframe is open. Memoised on its parts, not the row: the
   // row is rebuilt with every live price.
   const pos = calls.find((x) => x.symbol === symbol);
-  const said = row && !pos ? readCall(row, buys) : null, order = said?.action === "buy" ? said.order : null;
+  const said = row && !pos ? readCall(row, buys) : null, asked = said?.order ?? null, order = useMemo(() => levelsOf(asked), [asked]);
   const list = row?.list, near = row?.pick?.high, phaseDetail = row?.phaseDetail;
   const call = useMemo(() => (analysis?.symbol === symbol ? chartCall(row, pos, order) : null),
     [analysis?.symbol, symbol, pos, order, list, near]); // eslint-disable-line react-hooks/exhaustive-deps
-  // No order and nothing held: say why, so an empty-looking chart still answers "what is the call?".
+  // No buy to place and nothing held: say why, also when its prices are drawn, so the chart always answers "what is the call?".
   const growth = row?.pick || row?.notice ? undefined : multibagger?.rows.find((r) => r.symbol === symbol && r.stage !== "dropped"); // the live setup goes first
   const need = growth && needOf(growth, false);
   const note = data && growth && need && !pos && has("call") ? { ...NEED[need], tag: NEED[need].label, say: sayOf(growth, need) }

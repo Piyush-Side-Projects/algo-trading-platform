@@ -1,5 +1,5 @@
 // What the Call overlay draws: the same call the right panel shows, as price levels, on every chart timeframe.
-// Held stock: its open trade. A buy for the next open: its price, stop-loss and, for a notice, target. A listed stock: the price it has to be back over, and the top of its buy zone when it is above that.
+// Held stock: its open trade. A buy for the next open, also one the account stops: its price, stop-loss and, for a notice, target. A listed stock: the price it has to be back over, and the top of its buy zone when it is above that.
 import type { ChartCall, ChartCallLine } from "../components/PriceChart";
 import type { BuyOrder, PositionCall } from "../types";
 import { price as px } from "./call";
@@ -21,7 +21,7 @@ const NEAR_HIGH = 0.9; // of the 1-year high: backend app/picks/rules.py
 export function chartCall(row: ScanRow | undefined, pos: PositionCall | undefined, order: BuyOrder | null): ChartCall | null {
   if (pos) return fromPosition(pos);
   if (order) return { kind: "live", lines: [
-    { price: order.price, tone: "buy", label: `Buy ${order.until ? "at" : "near"} ${px(order.price)}` },
+    { price: order.price, tone: "buy", label: `Buy ${order.until ? "at" : order.state === "skip" ? "up to" : "near"} ${px(order.price)}` },
     { price: order.stop, tone: "stop", label: `Stop ${px(order.stop)}` },
     ...(order.target ? [{ price: order.target, tone: "target" as const, main: true, label: `Target ${px(order.target)}` }] : []),
   ] };

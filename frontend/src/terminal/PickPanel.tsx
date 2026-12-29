@@ -8,7 +8,7 @@ import { api, type PickCheck } from "../api";
 import { mask, useShowMoney } from "../format";
 import type { Filing } from "../types";
 import { Background, Head, More, PlanRows, Row, Section, StatusIcon, Tag, WhySection } from "./PanelParts";
-import { TAG_TONE, dayOf, price as fmt, type Call } from "./call";
+import { TAG_TONE, dayOf, levelsOf, price as fmt, type Call } from "./call";
 import { useDesk } from "./desk";
 import { Filings } from "./MultibaggerPanel";
 import { planOfOrder } from "./plan";
@@ -24,7 +24,7 @@ export default function PickPanel({ call, row, filings }: { call: Call; row: Sca
   const [showMoney] = useShowMoney();
   const rs = (v: number) => { const t = Math.round(v).toLocaleString("en-IN"); return `₹${showMoney ? t : mask(t)}`; };
   const o = call.order, buying = call.action === "buy" && o, cash = kite?.funds?.cash;
-  const plan = buying ? planOfOrder(row.reading, o) : null; // no prices without a buy, so nothing invites one the rules don't make
+  const at = levelsOf(o), plan = at && planOfOrder(row.reading, at); // also for a buy the account stops; none for a stock whose checks don't make it a buy
   const ends = o?.ways.length ? o.ways : WAYS;
   return (
     <section className="flex flex-col gap-4 p-3" aria-label="Entry call">
@@ -42,14 +42,15 @@ export default function PickPanel({ call, row, filings }: { call: Call; row: Sca
         {o?.state === "paused" && buys?.paused && <Resume />}
       </div>
 
-      {plan && buying && <PlanRows plan={plan} lead={o.until ? <>
+      {plan && o && <PlanRows plan={plan} lead={o.until ? <>
         <Row k="Buy at" v={fmt(o.highest)} note={`${fmt(o.close)} now`} strong title="The last close less one average day's move" />
         <Row k="Valid until" v={dayOf(o.until)} />
       </> : <Row k="Buy at the open, up to" v={fmt(o.highest)} strong />} extra={<>
         {o.risk != null && <Row k="Loss at the stop" v={rs(o.risk)} note={o.pct != null ? `on ${o.pct.toFixed(1)}% of account` : undefined} tone="text-bear" />}
-        {o.shares != null && cash != null && <Row k="Free on Kite" v={rs(cash)} />}
+        {o.risk == null && <Row k="Loss at the stop" v={`₹${fmt(plan.buy - plan.stop)}`} note="per share" tone="text-bear" />}
+        {(o.shares != null || o.state === "no_money") && cash != null && <Row k="Free on Kite" v={rs(cash)} />}
       </>} />}
-      {row.signs.length > 0 && buying && <Speed row={row} waited={!!o.until} />}
+      {row.signs.length > 0 && plan && o && <Speed row={row} waited={!!o.until} />}
 
       <WhySection row={row} ltp={row.ltp} />
 
