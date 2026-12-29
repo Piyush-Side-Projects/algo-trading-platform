@@ -1,12 +1,13 @@
 // The pieces every call panel is built from (PickPanel, MultibaggerPanel, a held stock), so that each reads the same way, top to
-// bottom: name and price, what to do, buy zone to risk and reward, timing, phase, why this stock, then the checklist. Values, not sentences.
+// bottom (a Universe stock without the prices): name and price, what to do, the prices, where it stands (zone and stage), why this stock, then the checklist. Values, not sentences.
 import type { ReactNode } from "react";
+import type { SpeedSign } from "../api";
 import { Check, ChevronRight, CircleDashed, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { PhaseRead, PhaseResult } from "../types";
 import { PhaseMark } from "./bits";
-import { price as fmt } from "./call";
-import { fibAt, placeIn, timingOf, type Plan, type Tone, type YearRange } from "./plan";
+import { dayOf, price as fmt } from "./call";
+import { fibAt, placeIn, readsOf, zoneOf, type Plan, type YearRange } from "./plan";
 import type { ScanRow } from "./scanner";
 
 const ICON = { size: 14, strokeWidth: 1.5 } as const;
@@ -87,56 +88,87 @@ export function CheckList({ items }: { items: { key: string; ok?: boolean | null
 const away = (p: number, from: number) => { const v = ((p - from) / from) * 100; return `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}%`; };
 export const ratio = (r: number | null) => (r === null ? "–" : `1 : ${r.toFixed(1)}`);
 
-// Buy zone, stop-loss, target, and the reward for each rupee at risk: at the planned price, and at the price now when that is another one.
-export function PlanRows({ plan, lead, extra }: { plan: Plan; lead?: ReactNode; extra?: ReactNode }) {
-  const t = plan.target, tone = (r: number | null) => (r !== null && r < 1 ? "text-bear" : undefined);
+const BUY = { open: "Buy at the open, up to", limit: "Buy at", above: "Buy above" } as const;
+const WHY = { open: "At most 5% over the last close", limit: "The last close less one average day's move, because it ran fast", above: "The price it has to be back over: up 20% in 6 months and within 10% of its 1-year high" } as const;
+
+/** Radar: why the stock is here, and exactly what it waits for. */
+export function WaitSection({ why, items }: { why: string; items: string[] }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-[13px] leading-snug text-fg"><span className="text-fg-2">On the Radar because </span>{why}</p>
+      <h3 className="text-[13px] font-semibold text-fg">Waiting for</h3>
+      <ul className="flex flex-col gap-1.5">
+        {items.map((t) => <li key={t} className="flex gap-2 text-[13px] leading-snug text-fg"><CircleDashed {...ICON} className="mt-0.5 shrink-0 text-warn" aria-hidden />{t}</li>)}
+      </ul>
+    </div>
+  );
+}
+
+/** The same rows for every stock of Opportunity and Radar: buy, stop-loss, target, risk to reward, loss at the stop. `plan` null = still being read. */
+export function PlanRows({ plan, close, until, risk, free }: { plan: Plan | null; close?: number; until?: string | null; risk?: ReactNode; free?: ReactNode }) {
+  const t = plan?.target, tone = (r: number | null) => (r !== null && r < 1 ? "text-bear" : undefined), wait = "…";
   return (
     <dl className="flex flex-col gap-2 text-[13px]" aria-label="Prices">
-      {lead}
-      {plan.zone && <Row k="Buy zone" v={`${fmt(plan.zone[0])} – ${fmt(plan.zone[1])}`} strong title="From the 50-day average to 5% over it" />}
-      <Row k="Stop-loss" v={fmt(plan.stop)} note={away(plan.stop, plan.buy)} tone="text-bear" />
-      <Row k="Target" v={t ? fmt(t.price) : plan.reading ? "…" : "None"} note={t ? `${t.from === "sell order" ? "" : "guide, "}${away(t.price, plan.buy)}` : undefined} tone={t ? "text-bull" : undefined}
+      <Row k={plan ? BUY[plan.way] : "Buy at"} v={plan ? fmt(plan.limit) : wait} note={plan && plan.way !== "open" && close ? `${fmt(close)} now` : undefined} strong title={plan ? WHY[plan.way] : undefined} />
+      {until && <Row k="Valid until" v={dayOf(until)} />}
+      <Row k="Stop-loss" v={plan ? fmt(plan.stop) : wait} note={plan ? away(plan.stop, plan.buy) : undefined} tone={plan ? "text-bear" : undefined} />
+      <Row k="Target" v={t ? fmt(t.price) : !plan || plan.reading ? wait : "None"} note={t ? `${t.from === "sell order" ? "" : "guide, "}${away(t.price, plan!.buy)}` : undefined} tone={t ? "text-bull" : undefined}
         title={t ? (t.from === "sell order" ? "Place it as a sell order on Kite" : `${t.from}. A guide: a rising stock is held past it until an exit rule sells it`) : undefined} />
-      <Row k="Risk to reward" v={plan.reading ? "…" : ratio(plan.planned)} tone={tone(plan.planned)} strong title={`Bought at ${fmt(plan.buy)}: what the target pays for each rupee lost at the stop-loss`} />
-      {plan.now && <Row k="If you buy now" v={ratio(plan.now.reward)} tone={tone(plan.now.reward)} note={`stop ${fmt(plan.now.stop)}`} />}
-      {extra}
+      <Row k="Risk to reward" v={!plan || plan.reading ? wait : ratio(plan.planned)} tone={plan ? tone(plan.planned) : undefined} strong title={plan ? `Bought at ${fmt(plan.buy)}: what the target pays for each rupee lost at the stop-loss` : undefined} />
+      {risk ?? <Row k="Loss at the stop" v={plan ? `₹${fmt(plan.buy - plan.stop)}` : wait} note="per share" tone={plan ? "text-bear" : undefined} />}
+      {free}
     </dl>
   );
 }
 
-const TONE: Record<Tone, string> = { good: "text-bull", warn: "text-warn", bad: "text-bear", plain: "text-fg" };
-const Words = ({ children }: { children: ReactNode }) => <span className="font-sans font-medium">{children}</span>;
-
-/** When to buy and when not to, for a stock the live setup gives no call on. */
-export function TimingSection({ row, ltp }: { row: ScanRow; ltp: number }) {
-  const t = timingOf(row, ltp), r = row.reading;
-  if (!t || !r) return null;
-  const v = t.verdict, theme = row.themeTrend;
+/** Why the buy price is what it is: buy now, or ask less first. */
+export function Speed({ signs, way }: { signs: SpeedSign[]; way?: Plan["way"] }) {
+  if (!signs.length) return null;
+  const on = signs.filter((s) => s.on).length;
   return (
-    <Section title="Timing">
-      <p className={cn("mb-2 text-[13px] leading-snug font-medium", TONE[v.tone])}>{v.say}</p>
+    <More title={`${on >= 3 ? "Ran fast" : "Calm"}: ${on} of 6 signs${way === "limit" ? ", so ask less first" : ""}`}>
+      <ul className="flex flex-col gap-1.5 text-[12px]">
+        {signs.map((s) => (
+          <li key={s.key} className="flex items-baseline justify-between gap-3">
+            <span className={cn("text-fg", s.on && "font-medium")}>{s.text}</span>
+            <span className={cn("shrink-0", s.on ? "text-warn" : "text-fg-3")}>{s.on ? "Yes" : "No"}, {s.limit}</span>
+          </li>
+        ))}
+      </ul>
+    </More>
+  );
+}
+
+const Words = ({ children }: { children: ReactNode }) => <span className="font-sans font-medium">{children}</span>;
+const Unknown = ({ children = "Not known yet" }: { children?: string }) => <span className="font-sans text-fg-3">{children}</span>;
+
+/** Which zone and which stage the stock is in, the same for every stock. No signal colours: none of it decides the call. */
+export function WhereSection({ row, plan, ltp }: { row: ScanRow; plan?: Plan | null; ltp: number }) {
+  const r = row.reading, ph = row.phaseDetail, at = r && ltp > 0 ? placeIn(r.range, ltp) : null;
+  return (
+    <Section title="Where it is now">
       <dl className="flex flex-col gap-2 text-[13px]">
-        <Row k="Price" v={<Words>{t.price.say}</Words>} tone={TONE[t.price.tone]} title={`50-day average ${fmt(r.average!)}`} />
-        {t.heat && <Row k="RSI" note={`${r.rsiDay!.toFixed(0)} day${r.rsiWeek !== null ? `, ${r.rsiWeek.toFixed(0)} week` : ""}`} v={<Words>{t.heat.say}</Words>} tone={TONE[t.heat.tone]} title="From 70 on either timeframe it is overbought" />}
-        {t.value && row.pick && <Row k="Value" note={`P/E ${row.pick.pe.toFixed(0)}${theme ? `, theme ${theme.pe.toFixed(0)}` : ""}`} v={<Words>{t.value.say}</Words>} tone={TONE[t.value.tone]}
-          title="P/E against yearly profit growth: over 2 times the growth is overvalued, under 1 is cheap" />}
+        {plan !== undefined && <Row k="Zone" v={plan && ltp > 0 ? <Words>{zoneOf(plan, ltp)}</Words> : <Unknown />} title="The price now against the buy price above" />}
+        <Row k="1-year range" v={at !== null ? <Words>{at > 50 ? "Premium" : "Discount"}</Words> : <Unknown />} note={at !== null ? `${at.toFixed(0)}% of the way up` : undefined} title="Premium is the upper half between its 1-year low and high. Strong stocks are nearly always there" />
+        <Row k="Setup stage" v={row.total ? <>{row.score} of {row.total}</> : <Unknown>Not in the setup</Unknown>} note={row.total ? "checks passed" : undefined} />
+        <PhaseRow k="Weekly phase" p={ph?.higher} />
+        <PhaseRow k="Daily phase" p={ph?.current} />
       </dl>
-      <RangeBar y={r.range} ltp={ltp} />
     </Section>
   );
 }
 
-/** The same readings for a stock with a call: closed and without colours, because none of them decides it. */
+/** Readings that decide nothing: closed, without signal colours. */
 export function Background({ row, ltp }: { row: ScanRow; ltp: number }) {
-  const t = timingOf(row, ltp), r = row.reading, ph = row.phaseDetail;
-  if (!t || !r) return null;
+  const r = row.reading, { heat, value } = readsOf(row), push = row.phaseDetail?.aggression;
+  if (!r) return null;
   return (
     <div className="border-t border-hairline pt-3">
       <More title="Background, not part of the call">
         <dl className="flex flex-col gap-2 text-[13px]">
-          {t.heat && <Row k="RSI" v={<Words>{t.heat.say}</Words>} note={`${r.rsiDay!.toFixed(0)} day${r.rsiWeek !== null ? `, ${r.rsiWeek.toFixed(0)} week` : ""}`} />}
-          {t.value && row.pick && <Row k="Value" v={<Words>{t.value.say}</Words>} note={`P/E ${row.pick.pe.toFixed(0)}`} />}
-          {ph && <><PhaseRow k="Weekly phase" p={ph.higher} /><PhaseRow k="Daily phase" p={ph.current} /></>}
+          {heat && <Row k="RSI" v={<Words>{heat}</Words>} note={`${r.rsiDay!.toFixed(0)} day${r.rsiWeek !== null ? `, ${r.rsiWeek.toFixed(0)} week` : ""}`} />}
+          {value && row.pick && <Row k="Value" v={<Words>{value}</Words>} note={`P/E ${row.pick.pe.toFixed(0)}`} />}
+          {push && <Row k="Pushing now" v={<Words>{PUSH[push.side]}</Words>} title={push.reason} />}
         </dl>
         <RangeBar y={r.range} ltp={ltp} />
       </More>
@@ -146,10 +178,9 @@ export function Background({ row, ltp }: { row: ScanRow; ltp: number }) {
 
 // Premium or discount: where the price stands between the 1-year low and high. The middle (Fibonacci 50%) is the fair price.
 function RangeBar({ y, ltp }: { y: YearRange; ltp: number }) {
-  const at = placeIn(y, ltp), fair = fibAt(y, 50), premium = ltp > fair;
+  const at = placeIn(y, ltp), fair = fibAt(y, 50);
   return (
     <div className="mt-3">
-      <dl className="text-[13px]"><Row k="1-year range" v={<Words>{premium ? "Premium" : "Discount"}</Words>} tone={premium ? "text-warn" : "text-bull"} /></dl>
       <div className="relative mt-2 flex h-2" role="img" aria-label={`${Math.round(at)}% of the way from the 1-year low to the 1-year high`}>
         <span className="flex-1 rounded-l-sm bg-bull-mark/25" /><span className="flex-1 rounded-r-sm bg-warn-mark/25" />
         <span className="absolute -inset-y-0.5 left-1/2 w-px bg-fg-3" />
@@ -165,40 +196,27 @@ function RangeBar({ y, ltp }: { y: YearRange; ltp: number }) {
 }
 
 const PhaseRow = ({ k, p }: { k: string; p: PhaseRead | null | undefined }) => (
-  <Row k={k} v={p ? <span className="font-sans"><PhaseMark phase={p.phase} early={p.confidence === "early"} /></span> : <span className="font-sans text-fg-3">Not known yet</span>} title={p?.reason} />
+  <Row k={k} v={p ? <span className="font-sans"><PhaseMark phase={p.phase} early={p.confidence === "early"} /></span> : <Unknown />} title={p?.reason} />
 );
-const PUSH = { buyers: { t: "Buyers", tone: "text-bull" }, sellers: { t: "Sellers", tone: "text-bear" }, none: { t: "Neither side", tone: "text-fg" } } as const;
-
-export function PhaseSection({ ph }: { ph: PhaseResult | null }) {
-  if (!ph) return null;
-  return (
-    <Section title="Phase">
-      <dl className="flex flex-col gap-2 text-[13px]">
-        <PhaseRow k="Weekly" p={ph.higher} />
-        <PhaseRow k="Daily" p={ph.current} />
-        {ph.aggression && <Row k="Pushing now" v={<Words>{PUSH[ph.aggression.side].t}</Words>} tone={PUSH[ph.aggression.side].tone} title={ph.aggression.reason} />}
-      </dl>
-    </Section>
-  );
-}
+const PUSH = { buyers: "Buyers", sellers: "Sellers", none: "Neither side" } as const;
 
 const signed = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(0)}%`;
 
-/** Why this stock: its profit, its strength, the trend of its theme. */
+/** Why this stock: its profit, its strength, the trend of its theme. The same rows for every stock; what no scan has read says so. */
 export function WhySection({ row, ltp }: { row: ScanRow; ltp: number }) {
-  const p = row.pick, t = row.themeTrend, news = p?.news;
-  if (!p && !row.theme) return null;
-  const under = p && ltp > 0 ? Math.max(0, 1 - ltp / p.high) : null;
+  const p = row.pick, t = row.themeTrend, news = p?.news, r = row.reading;
+  const high = p?.high ?? r?.range.high, six = p ? p.six : r?.six ?? null, strong = p ? p.strong : !!r && six !== null && six > 0.2 && r.close >= 0.9 * r.range.high;
+  const under = high && ltp > 0 ? Math.max(0, 1 - ltp / high) : null;
   const trend = !t || t.six === null ? null : t.six < 0 ? { say: "Falling", tone: "text-bear" } : t.growing / t.companies >= 0.6 ? { say: "Rising", tone: "text-bull" } : { say: "Mixed", tone: "text-fg" };
   return (
     <Section title="Why this stock">
       <dl className="flex flex-col gap-2 text-[13px]">
-        {p && <Row k="Profit growth" v={<>{signed(p.year)}<span className="ml-1 font-sans">a year</span></>} note={`${signed(p.half)} in 6 months`} tone="text-bull" title="Profit of the last four quarters against a year ago and 6 months ago" />}
-        {p && <Row k="Strength" v={<Words>{p.strong ? "Strong" : "Not strong yet"}</Words>} tone={p.strong ? "text-bull" : "text-warn"} note={p.six != null ? `price ${signed(p.six)} in 6 months` : "listed under 6 months ago"}
-          title={under !== null ? `${(under * 100).toFixed(0)}% under its 1-year high` : undefined} />}
-        {row.theme && <Row k="Theme" v={<Words>{row.theme}</Words>} />}
-        {row.theme && <Row k="Theme trend" v={trend ? <Words>{trend.say}</Words> : <span className="font-sans text-fg-3">Not known yet</span>} tone={trend?.tone}
-          note={t ? `${t.growing} of ${t.companies} growing${t.six !== null ? `, price ${signed(t.six)}` : ""}` : undefined} title={t ? "Companies with yearly profit up over 25%, and the middle price change in 6 months" : undefined} />}
+        <Row k="Profit growth" v={p ? <>{signed(p.year)}<span className="ml-1 font-sans">a year</span></> : <Unknown>Doesn't pass the numbers</Unknown>} note={p ? `${signed(p.half)} in 6 months` : undefined} tone={p ? "text-bull" : undefined} title="Profit of the last four quarters against a year ago and 6 months ago" />
+        <Row k="Strength" v={p || r ? <Words>{strong ? "Strong" : "Not strong yet"}</Words> : <Unknown />} tone={!p && !r ? undefined : strong ? "text-bull" : "text-warn"} note={six !== null ? `price ${signed(six)} in 6 months` : p || r ? "listed under 6 months ago" : undefined}
+          title={under !== null ? `${(under * 100).toFixed(0)}% under its 1-year high` : undefined} />
+        <Row k="Theme" v={row.theme ? <Words>{row.theme}</Words> : <Unknown />} />
+        <Row k="Theme trend" v={trend ? <Words>{trend.say}</Words> : <Unknown />} tone={trend?.tone}
+          note={t ? `${t.growing} of ${t.companies} growing${t.six !== null ? `, price ${signed(t.six)}` : ""}` : undefined} title={t ? "Companies with yearly profit up over 25%, and the middle price change in 6 months" : undefined} />
         {news && <Row k="News" v={<span className="font-sans">{news.text}</span>} title="Information only: news decides nothing" />}
       </dl>
     </Section>

@@ -19,13 +19,6 @@ const REFUSED: Record<Exclude<BuyState, "buy">, { tag: string; block: string }> 
 const COMPANY: Record<string, string> = { growth: "last quarter too weak", cash: "profit without cash", one_off: "one-time profit", auditor: "auditor objects", pledge: "promoter shares pledged", news: "filing to read first" };
 const PRICE: Record<string, string> = { strong: "price not strong enough", high: "too far under its high" };
 
-/** The prices of a stock on the Opportunity list: a buy's, and just the same when only the account stops it (one share costs too much, no place
-    left, buys paused). Held stocks have their trade instead. A price that ran away shows the most the buy allowed, never the price now. */
-export function levelsOf(o: BuyOrder | null): BuyOrder | null {
-  if (!o || o.state === "held") return null;
-  return o.state === "skip" ? { ...o, price: o.highest, stop: (o.stop * o.highest) / o.price } : o;
-}
-
 // null while the buys of the scan are still loading.
 export function readCall(row: ScanRow, buys: Buys | null): Call | null {
   if (row.list === "opportunity") {
