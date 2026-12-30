@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { api, type PickCheck } from "../api";
 import { mask, useShowMoney } from "../format";
 import type { Filing } from "../types";
-import { Background, Head, More, PlanRows, Row, Section, Speed, StatusIcon, Tag, WaitSection, WhereSection, WhySection } from "./PanelParts";
+import { Background, Head, More, PlanRows, Row, Section, WhyPrice, StatusIcon, Tag, WaitSection, WhereSection, WhySection } from "./PanelParts";
 import { TAG_TONE, dayOf, price as fmt, type Call } from "./call";
 import { useDesk } from "./desk";
 import { Filings } from "./MultibaggerPanel";
@@ -36,20 +36,20 @@ export default function PickPanel({ call, row, filings }: { call: Call; row: Sca
       ) : <div>
         {buying && (
           <p className="text-[16px] leading-snug font-semibold text-fg">
-            Buy {o.amount != null && o.shares != null ? <><span className="num">₹{Math.round(o.amount).toLocaleString("en-IN")}</span> worth, <span className="num">{o.shares.toLocaleString("en-IN")}</span> {o.shares === 1 ? "share" : "shares"}</> : o.until ? `at ${fmt(o.highest)}` : "at the open"}
+            Buy {o.amount != null && o.shares != null ? <><span className="num">₹{Math.round(o.amount).toLocaleString("en-IN")}</span> worth, <span className="num">{o.shares.toLocaleString("en-IN")}</span> {o.shares === 1 ? "share" : "shares"}</> : o.closing ? "near the close" : o.ask ? `at ${fmt(o.highest)}` : "at the open"}
           </p>
         )}
         <p className={cn("text-[13px] leading-snug", buying ? "mt-0.5 text-fg-2" : "text-fg")}>
-          {buying && o.until ? `Set a buy order (GTT) at ${fmt(o.highest)} on Kite. If it isn't reached by ${dayOf(o.until)}, buy at the open after that.${o.state === "login" ? " Log in to Kite for the share count." : ""}`
+          {buying && o.ask ? `${call.say}${o.state === "login" ? " Log in to Kite for the share count." : ""}`
             : buying ? `At the open on ${dayOf(o.session)}${o.state === "login" ? ". Log in to Kite for the share count." : ""}` : call.say}
         </p>
         {o?.state === "paused" && buys?.paused && <Resume />}
       </div>}
 
-      {plan !== undefined && <><PlanRows plan={plan} close={row.ltp} until={o?.state === "held" ? null : o?.until}
+      {plan !== undefined && <><PlanRows plan={plan} close={row.ltp}
         risk={o?.risk != null ? <Row k="Loss at the stop" v={rs(o.risk)} note={o.pct != null ? `on ${o.pct.toFixed(1)}% of account` : undefined} tone="text-bear" /> : undefined}
         free={cash != null && <Row k="Free on Kite" v={rs(cash)} />} />
-      <Speed signs={row.signs.length ? row.signs : row.reading?.signs ?? []} way={plan?.way} /></>}
+      <WhyPrice plan={plan} reading={row.reading} /></>}
 
       <WhereSection row={row} plan={plan} ltp={row.ltp} />
       <WhySection row={row} ltp={row.ltp} />

@@ -3,7 +3,7 @@
 profits.py  every NSE company's profit growth, from NSE's own daily files, and the news of the last sessions
 company.py  the company checks (growth, cash, one-time gains, auditor, pledged shares, bad news), answered by the app
 rules.py    which list a stock is on: Universe (the numbers pass), Radar (the company passes too), Opportunity (buy at the next open)
-timing.py   buy at the next open, or ask a given lower price first for a stock that ran too fast
+timing.py   the day price: a limit under the last close, else a buy near the close the same day
 orders.py   how much to buy: places, themes, the half size of the first months, the pause after a fall of the account
 exits.py    the plan of a trade and its sale
 themes.py   what a company makes: a label, and the most stocks held of one theme

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 from app.analysis.pipeline import AnalysisResult
 from app.broker.base import BrokerAccount, BrokerNotConnected, account_value
+from app.core.models import Side
 from app.risk.gate import RiskGate
 
 MIN_RR = 2.0  # StageParams.min_rr
@@ -23,6 +24,7 @@ class KiteBalance:
     equity: float
     cash: float
     held: set[str] = field(default_factory=set)
+    ordered: dict[str, float] = field(default_factory=dict)  # money an open buy order holds back, by stock: in `equity`, not in `cash`
 
 
 def rupees(x: float) -> str:
@@ -36,11 +38,15 @@ def rupees(x: float) -> str:
 
 def read_balance(account: BrokerAccount) -> KiteBalance | None:
     try:
-        funds, holdings, positions = account.funds(), account.holdings(), account.positions()
+        funds, holdings, positions, orders = account.funds(), account.holdings(), account.positions(), account.orders()
     except BrokerNotConnected:
         return None
     held = {h.symbol for h in holdings if h.quantity - h.sold_today > 0} | {p.symbol for p in positions if p.quantity > 0}
-    return KiteBalance(account_value(funds, holdings, positions), max(0.0, funds.cash), held)
+    ordered: dict[str, float] = {}
+    for o in orders:
+        if o.side == Side.BUY and o.status == "OPEN" and o.product == "CNC" and o.price:
+            ordered[o.symbol] = ordered.get(o.symbol, 0.0) + (o.quantity - o.filled_quantity) * o.price
+    return KiteBalance(account_value(funds, holdings, positions) + sum(ordered.values()), max(0.0, funds.cash), held, ordered)
 
 
 def buy_order(res: AnalysisResult, min_rr: float = MIN_RR) -> dict:

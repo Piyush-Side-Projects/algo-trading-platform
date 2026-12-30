@@ -367,7 +367,8 @@ export interface Multibagger {
 export type BuyState = "buy" | "login" | "held" | "full" | "theme" | "spare" | "paused" | "blocked" | "skip" | "no_money" | "over";
 export interface BuyOrder {
   symbol: string; rank: number; model: "strong" | "notice"; state: BuyState; why: string; session: string; close: number; price: number; stop: number; highest: number;
-  until?: string | null; // a lower price is asked: `highest`, on Kite until this day. Without it the buy is at the open
+  ask: boolean; // the day price is asked: `highest`, on `session`. Else the buy is at the open
+  closing: boolean; // not filled by 3:10 PM: buy near the close
   target: number | null; shares: number | null; amount: number | null; risk: number | null; pct: number | null; // % of the account it gets
   ways: string[]; // how the trade ends
 }

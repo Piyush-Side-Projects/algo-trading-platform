@@ -80,7 +80,7 @@ export default function ChartWorkspace() {
   // row is rebuilt with every live price.
   const pos = calls.find((x) => x.symbol === symbol);
   const said = row && !pos ? readCall(row, buys) : null, order = said?.order ?? null, listed = row?.list === "opportunity";
-  const phaseDetail = row?.phaseDetail, reading = row?.reading ?? null, signs = row?.signs;
+  const phaseDetail = row?.phaseDetail, reading = row?.reading ?? null;
   const growth = row?.pick || row?.notice ? undefined : multibagger?.rows.find((r) => r.symbol === symbol && r.stage !== "dropped"); // the live setup goes first
   const call = useMemo(() => {
     if (analysis?.symbol !== symbol) return null;
@@ -88,7 +88,7 @@ export default function ChartWorkspace() {
     // The lists the panel shows prices for; a listed stock not before its own order has loaded.
     const plan = row && (listed ? order : row.list === "radar" || growth) ? planFor(row, order) : null;
     return plan && planCall(plan, listed);
-  }, [analysis?.symbol, symbol, pos, order, listed, row?.list, !!growth, reading, signs]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [analysis?.symbol, symbol, pos, order, listed, row?.list, !!growth, reading]); // eslint-disable-line react-hooks/exhaustive-deps
   // No buy to place and nothing held: say why, also when its prices are drawn, so the chart always answers "what is the call?".
   const need = growth && needOf(growth, false);
   const note = data && growth && need && !pos && has("call") ? { ...NEED[need], tag: NEED[need].label, say: sayOf(growth, need) }

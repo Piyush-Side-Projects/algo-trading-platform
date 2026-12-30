@@ -57,7 +57,7 @@ interface Desk {
   gate: GateRisk | null;
   tilt: TiltInfo | null;
   guard: GuardStatus | null;
-  buys: Buys | null; // the scan's buys for the next open, sized by the backend from the Kite account
+  buys: Buys | null; // the scan's buys for the next session, sized by the backend from the Kite account
   buysFailed: boolean; // the last read of them failed
   kite: KiteSnapshot | null;
   kiteFailed: boolean; // the last read of the Kite account failed, so its balance is not used

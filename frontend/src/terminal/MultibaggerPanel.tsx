@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../api";
 import { mask, useShowMoney } from "../format";
 import type { Filing, GrowthRow, Multibagger, PositionCall } from "../types";
-import { Background, CheckList, Head, More, PlanRows, Row, Section, Speed, StatusIcon, Tag, WaitSection, WhereSection, WhySection } from "./PanelParts";
+import { Background, CheckList, Head, More, PlanRows, Row, Section, WhyPrice, StatusIcon, Tag, WaitSection, WhereSection, WhySection } from "./PanelParts";
 import { useDesk } from "./desk";
 import { NEED, needOf, sayOf } from "./multibagger";
 import { planFor, waitsFor } from "./plan";
@@ -45,7 +45,7 @@ export default function MultibaggerPanel({ g, pos, row }: { g: GrowthRow; pos?: 
       )}
       {!pos && row && g.stage !== "dropped" && <>
         <PlanRows plan={plan} close={last} free={free && <Row k="Free on Kite" v={`₹${showMoney ? free : mask(free)}`} />} />
-        <Speed signs={row.signs.length ? row.signs : row.reading?.signs ?? []} way={plan?.way} />
+        <WhyPrice plan={plan} reading={row.reading} />
         <WhereSection row={row} plan={plan} ltp={last} />
         <WhySection row={row} ltp={last} />
       </>}

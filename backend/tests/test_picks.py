@@ -66,7 +66,7 @@ def test_growth_is_value_over_pe_against_the_older_files():
 def test_price_says_strong_and_what_is_new():
     n = [10_000, 40, .5, .25]
     near = rules.read_price(n, bars(STRONG), None)
-    assert near["strong"] and near["news"] is None and near["pace"]["over"] == pytest.approx(near["over"], abs=1e-4)
+    assert near["strong"] and near["news"] is None and 0 < near["move"] < 0.02
     assert rules.read_price(n, bars(STRONG[1:] + [900.0]), ("2026-12-22", "It won an order"))["news"] == {"day": "2026-12-22", "text": "It won an order"}
     assert not rules.read_price(n, bars(FLAT), None)["strong"]
     assert rules.read_price(n, bars(STRONG, volume=50_000), None) is None  # ₹3.7 crore a day
@@ -104,7 +104,7 @@ def place(store, r=None):
 
 def test_a_buy_needs_every_check_answered():
     r = place(answered())
-    assert r["list"] == "opportunity" and r["open"] == 0 and r["buy"] == {"kind": "open"} and "Buy at the next open" in r["reason"]
+    assert r["list"] == "opportunity" and r["open"] == 0 and r["buy"]["price"] < r["close"] and "Ask ₹" in r["reason"]
     # order news alone never makes a buy: the price has to be strong and the company checked
     order = (TODAY.isoformat(), "It won an order")
     assert place(answered(), row(closes=FLAT, news=order))["list"] == "radar"
@@ -303,7 +303,7 @@ def test_an_evening_of_the_setup(monkeypatch):
     assert {c["symbol"]: c["model"] for c in store.calls()} == {"AAA": "strong", "GIFT": "notice"}
     assert rows["AAA"]["phase"] and "theme_trend" not in rows["AAA"]  # no theme of its own
     said = {a["symbol"]: a for a in store.alerts() if a["kind"] == "opportunity"}
-    assert said["AAA"]["title"].startswith("Buy ₹49,580 of AAA") and "₹592.00" in said["AAA"]["body"] and "Wrong if" in said["AAA"]["body"]
+    assert said["AAA"]["title"] == "Buy AAA at ₹734.45 on 24 Dec: 68 shares, ₹49,943" and "20% under the price you paid" in said["AAA"]["body"] and "Wrong if" in said["AAA"]["body"]
     assert "₹540.00" in said["GIFT"]["body"]
     waits = next(a for a in store.alerts() if a["kind"] == "pick_check")
     assert waits["symbol"] == "CCC" and "2 open checks" in waits["title"]

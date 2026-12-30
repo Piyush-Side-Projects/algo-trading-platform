@@ -74,7 +74,7 @@ function Verdict({ call }: { call: Call }) {
       ) : clear ? (
         <a href={KITE_URL} target="_blank" rel="noreferrer"
           className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-sm bg-cta-fill text-[12px] font-medium text-[var(--on-accent)] transition-opacity hover:opacity-90">
-          {o.until ? `Set the order for ${count(o.shares ?? 0)}` : `Buy ${count(o.shares ?? 0)}`} on Kite <ExternalLink size={12} strokeWidth={1.5} />
+          {o.ask && !o.closing ? `Set the order for ${count(o.shares ?? 0)}` : `Buy ${count(o.shares ?? 0)}`} on Kite <ExternalLink size={12} strokeWidth={1.5} />
         </a>
       ) : <button type="button" disabled className="mt-2 h-7 w-full rounded-sm bg-elevated text-[12px] text-fg-3">Don't take this trade</button>}
     </div>

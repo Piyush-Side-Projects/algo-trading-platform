@@ -1,13 +1,12 @@
 // The pieces every call panel is built from (PickPanel, MultibaggerPanel, a held stock), so that each reads the same way, top to
 // bottom (a Universe stock without the prices): name and price, what to do, the prices, where it stands (zone and stage), why this stock, then the checklist. Values, not sentences.
 import type { ReactNode } from "react";
-import type { SpeedSign } from "../api";
 import { Check, ChevronRight, CircleDashed, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { PhaseRead, PhaseResult } from "../types";
 import { PhaseMark } from "./bits";
-import { dayOf, price as fmt } from "./call";
-import { fibAt, placeIn, readsOf, zoneOf, type Plan, type YearRange } from "./plan";
+import { price as fmt } from "./call";
+import { fibAt, placeIn, readsOf, zoneOf, type Plan, type Reading, type YearRange } from "./plan";
 import type { ScanRow } from "./scanner";
 
 const ICON = { size: 14, strokeWidth: 1.5 } as const;
@@ -88,8 +87,8 @@ export function CheckList({ items }: { items: { key: string; ok?: boolean | null
 const away = (p: number, from: number) => { const v = ((p - from) / from) * 100; return `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}%`; };
 export const ratio = (r: number | null) => (r === null ? "–" : `1 : ${r.toFixed(1)}`);
 
-const BUY = { open: "Buy at the open, up to", limit: "Buy at", above: "Buy above" } as const;
-const WHY = { open: "At most 5% over the last close", limit: "The last close less one average day's move, because it ran fast", above: "The price it has to be back over: up 20% in 6 months and within 10% of its 1-year high" } as const;
+const BUY = { limit: "Buy at", close: "Buy near the close, now", open: "Buy at the open, up to", above: "Buy above" } as const;
+const WHY = { open: "At most 5% over the last close", limit: "The last close less three quarters of an average day's move, for one day", close: "The day price wasn't reached: bought today all the same", above: "The price it has to be back over: up 20% in 6 months and within 10% of its 1-year high" } as const;
 
 /** Radar: why the stock is here, and exactly what it waits for. */
 export function WaitSection({ why, items }: { why: string; items: string[] }) {
@@ -105,12 +104,11 @@ export function WaitSection({ why, items }: { why: string; items: string[] }) {
 }
 
 /** The same rows for every stock of Opportunity and Radar: buy, stop-loss, target, risk to reward, loss at the stop. `plan` null = still being read. */
-export function PlanRows({ plan, close, until, risk, free }: { plan: Plan | null; close?: number; until?: string | null; risk?: ReactNode; free?: ReactNode }) {
+export function PlanRows({ plan, close, risk, free }: { plan: Plan | null; close?: number; risk?: ReactNode; free?: ReactNode }) {
   const t = plan?.target, tone = (r: number | null) => (r !== null && r < 1 ? "text-bear" : undefined), wait = "…";
   return (
     <dl className="flex flex-col gap-2 text-[13px]" aria-label="Prices">
-      <Row k={plan ? BUY[plan.way] : "Buy at"} v={plan ? fmt(plan.limit) : wait} note={plan && plan.way !== "open" && close ? `${fmt(close)} now` : undefined} strong title={plan ? WHY[plan.way] : undefined} />
-      {until && <Row k="Valid until" v={dayOf(until)} />}
+      <Row k={plan ? BUY[plan.way] : "Buy at"} v={plan ? fmt(plan.limit) : wait} note={plan && (plan.way === "limit" || plan.way === "above") && close ? `${fmt(close)} now` : undefined} strong title={plan ? WHY[plan.way] : undefined} />
       <Row k="Stop-loss" v={plan ? fmt(plan.stop) : wait} note={plan ? away(plan.stop, plan.buy) : undefined} tone={plan ? "text-bear" : undefined} />
       <Row k="Target" v={t ? fmt(t.price) : !plan || plan.reading ? wait : "None"} note={t ? `${t.from === "sell order" ? "" : "guide, "}${away(t.price, plan!.buy)}` : undefined} tone={t ? "text-bull" : undefined}
         title={t ? (t.from === "sell order" ? "Place it as a sell order on Kite" : `${t.from}. A guide: a rising stock is held past it until an exit rule sells it`) : undefined} />
@@ -121,20 +119,16 @@ export function PlanRows({ plan, close, until, risk, free }: { plan: Plan | null
   );
 }
 
-/** Why the buy price is what it is: buy now, or ask less first. */
-export function Speed({ signs, way }: { signs: SpeedSign[]; way?: Plan["way"] }) {
-  if (!signs.length) return null;
-  const on = signs.filter((s) => s.on).length;
+/** Where the day price comes from. */
+export function WhyPrice({ plan, reading }: { plan: Plan | null; reading: Reading | null }) {
+  if (plan?.way !== "limit" || !reading || reading.move === null) return null;
   return (
-    <More title={`${on >= 3 ? "Ran fast" : "Calm"}: ${on} of 6 signs${way === "limit" ? ", so ask less first" : ""}`}>
-      <ul className="flex flex-col gap-1.5 text-[12px]">
-        {signs.map((s) => (
-          <li key={s.key} className="flex items-baseline justify-between gap-3">
-            <span className={cn("text-fg", s.on && "font-medium")}>{s.text}</span>
-            <span className={cn("shrink-0", s.on ? "text-warn" : "text-fg-3")}>{s.on ? "Yes" : "No"}, {s.limit}</span>
-          </li>
-        ))}
-      </ul>
+    <More title="Why this price">
+      <dl className="flex flex-col gap-1.5 text-[12px]">
+        <Row k="Last close" v={fmt(reading.close)} />
+        <Row k="Its average day's move" v={`${(reading.move * 100).toFixed(1)}%`} />
+        <Row k="Three quarters of that under the close" v={fmt(plan.limit)} />
+      </dl>
     </More>
   );
 }

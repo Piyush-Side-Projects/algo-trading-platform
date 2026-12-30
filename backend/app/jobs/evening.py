@@ -9,7 +9,7 @@
 3. 1h candles from Upstox for universe members only (about 8 months on first load, then the last few days); 4H is
    built from them (9:15-13:15 and 13:15-15:30).
 4. The live setup (app/picks): which of all NSE companies pass the numbers, from NSE's own value and P/E files, and the list each is
-   on: Opportunity (a buy for the next open) / Radar / Universe. Their Daily candles are loaded like those of the index stocks, which
+   on: Opportunity (a buy for the next session) / Radar / Universe. Their Daily candles are loaded like those of the index stocks, which
    are still read for the Dashboard, the Test tab and the sell rule of the open breakout trades (app/calls/breakout.py).
 5. Nifty 50 daily closes (NSE index files, Upstox if they fail) for the Report benchmark.
 6. Save the scan; write a call for every Opportunity and an alert for each buy the account has room for (once per stock and
@@ -47,7 +47,7 @@ from app.data import instruments, nse_eod, splits, upstox
 from app.data.nse_eod import BhavRow
 from app.data.stored import StoredDataProvider
 from app.growth.news import companies as company_names, names_of
-from app.picks import company, profits, rules, timing
+from app.picks import company, profits, rules
 from app.picks.announce import announce
 from app.picks.orders import BuyOrder
 from app.picks.themes import theme_of, trends
@@ -530,7 +530,7 @@ class EveningJob:
 
     def pick_rows(self, picks: list[dict], bundle: dict | None, dq: dict, hqs: dict, results, fo_ban, as_of: str) -> list[dict]:
         """One row per stock that passes the numbers and trades enough, before the company checks put it on its list."""
-        out, waiting = [], timing.waits(self.store)
+        out = []
         for c in picks:
             sym = c["symbol"]
             q, bars = dq.get(c["isin"]) or {"status": "missing"}, self.candles.load(c["isin"], "1d")
@@ -544,18 +544,12 @@ class EveningJob:
             read = {"day": as_of, "theme": theme_of(sym, c.get("sector")), "name": c.get("name") or ""}
             if pick:
                 read["pick"] = pick
-                if sym in waiting:
-                    if wait := timing.follow(waiting[sym], bars, self.splits.get(sym, [])):
-                        read["wait"] = wait
-                    else:
-                        del waiting[sym]
             else:
                 read.update(list="opportunity", notice=notice, reason=f"Its board will meet to decide on {notice}. A short trade, apart from the company picks.")
             try:
                 out.append(self.scan_member(c, q, results, fo_ban, hqs.get(c["isin"], {}), read))
             except Exception:
                 log.exception("scan failed for %s", sym)
-        timing.save(self.store, {s: w for s, w in waiting.items() if w["until"] >= as_of})
         return out
 
     def scan_member(self, m: dict, dq: dict, results, fo_ban, hq: dict, read: dict) -> dict:
@@ -684,7 +678,7 @@ class EveningJob:
         self.store.save_scan(as_of, rows, summary)
 
         out = announce(self.store, rows, as_of, self.orders, set(self.held()))
-        go = [o.symbol + (f" at ₹{o.highest:,.2f}" if o.until else "") + (f" ({rupees(o.amount)}, {o.shares:,} {'share' if o.shares == 1 else 'shares'})" if o.shares else "") for o in out["go"]] + [r["symbol"] for r in out["unsized"]]
+        go = [o.symbol + (f" at ₹{o.highest:,.2f}" if o.ask else "") + (f" ({rupees(o.amount)}, {o.shares:,} {'share' if o.shares == 1 else 'shares'})" if o.shares else "") for o in out["go"]] + [r["symbol"] for r in out["unsized"]]
         left, waiting = [f"{o.symbol}: {o.why}" for o in out["left"]], out["waiting"]
         self.store.add_alert("digest", f"Evening scan {as_of}: {len(go)} to buy, {counts['radar']} on Radar, {counts['universe']} in the Universe",
                              " ".join(([f"Buy: {', '.join(go)}."] if go else ["No new buy."]) + ([f"Not bought: {' '.join(left)}"] if left else [])
