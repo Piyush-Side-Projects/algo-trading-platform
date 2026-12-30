@@ -10,7 +10,7 @@ import { useDesk } from "../terminal/desk";
 import { saveSettings, useSettings, type AlertTypes } from "./store";
 
 const ALERTS: { key: keyof AlertTypes; label: string; hint: string }[] = [
-  { key: "entries", label: "Entry calls", hint: "What to buy at the next open, and stocks that wait for an open check" },
+  { key: "entries", label: "Entry calls", hint: "What to buy and at what price, the 3:10 PM reminder, and stocks that wait for an open check" },
   { key: "management", label: "Trade management", hint: "Sell at the next open, stop hit, and changes to older trades" },
   { key: "fills", label: "Fills", hint: "New trades on Kite and holdings taken over" },
   { key: "multibagger", label: "Company news", hint: "Filings and new results of the stocks on your lists" },

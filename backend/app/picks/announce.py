@@ -11,7 +11,7 @@ from app.calls.breakout import next_session
 from app.cloud.store import Store
 from app.market_calendar import OPEN
 from app.picks import exits, timing
-from app.picks.orders import BuyOrder, buy_text, is_buy
+from app.picks.orders import BuyOrder, buy_text, closing_text, is_buy
 
 log = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -21,47 +21,44 @@ def _week(as_of: str) -> str:
     return "{}-{}".format(*date.fromisoformat(as_of).isocalendar()[:2])
 
 
-def _key(r: dict, as_of: str) -> str:
-    """A buy for the open is new once a week, a lower price that is asked once, from the evening it was first asked."""
-    b = r.get("buy") or {}
-    return f"{b['kind']}#{b['since']}" if b.get("since") else _week(as_of)
-
-
 def in_time(as_of: str, now: datetime) -> bool:
-    """The open these buys are for hasn't been yet."""
+    """The session these buys are for hasn't opened yet."""
     return now < datetime.combine(next_session(date.fromisoformat(as_of)), OPEN, IST)
 
 
 def record(store: Store, rows: list[dict], as_of: str) -> list[dict]:
     """Every call is kept, so the setup can be judged on them; one a week while a stock stays a buy. The buys, as given."""
-    buys, waiting = [r for r in rows if is_buy(r)], timing.waits(store)
-    if new := {r["symbol"]: {k: r["buy"][k] for k in ("price", "since", "until")} for r in buys if (r.get("buy") or {}).get("kind") == "limit" and r["symbol"] not in waiting}:
-        timing.save(store, waiting | new)
+    buys = [r for r in rows if is_buy(r)]
     for r in buys:
-        if not store.once(f"call#{r['isin']}#{_key(r, as_of)}"):
+        if not store.once(f"call#{r['isin']}#{_week(as_of)}"):
             continue
-        ask = b if (b := r.get("buy") or {}).get("kind") == "limit" else {}
-        model, price = exits.NOTICE if r.get("notice") else exits.MODEL, ask.get("price") or r["close"]
+        ask = (r.get("buy") or {}).get("price")
+        model, price = exits.NOTICE if r.get("notice") else exits.MODEL, ask or r["close"]
         stop = exits.stop_for(price, model)
         # `t1` only scores the call in the Report (up 2x the risk before the stop); nothing is sold there but a notice
         store.add_call({"symbol": r["symbol"], "isin": r["isin"], "kind": "entry", "model": model, "as_of": as_of, "entry": price, "stop": stop,
                         "t1": exits.target_for(price) if model == exits.NOTICE else round(price + 2 * (price - stop), 2),
-                        "reason": r["reason"], "theme": r.get("theme"), "pick": r.get("pick"), "wrong_if": r.get("wrong_if"), "until": ask.get("until")})
+                        "reason": r["reason"], "theme": r.get("theme"), "pick": r.get("pick"), "wrong_if": r.get("wrong_if"), "ask": bool(ask)})
     return buys
 
 
 def call_off(store: Store, rows: list[dict], held: set[str]) -> None:
-    """A lower price waits as an order on Kite: when its stock no longer passes, that order has to go, and the wait is over."""
-    waiting, by = timing.waits(store), {r["symbol"]: r for r in rows}
-    if not any(r.get("pick") for r in rows):  # no company was read tonight: that says nothing about these
-        return
-    ended = [s for s in waiting if (by.get(s) or {}).get("list") != "opportunity"]
-    for s in ended:
+    """Orders for up to 20 sessions, from the rule before the day price, may still stand on Kite: said once, then forgotten."""
+    by = {r["symbol"]: r for r in rows}
+    for s, w in timing.end_waits(store).items():
         if s not in held:
-            store.add_alert("opportunity", f"Cancel your buy order for {s}", f"If you set it at ₹{waiting[s]['price']:,.2f} on Kite, take it off. "
-                            + (by[s]["reason"] if s in by else "Its profit growth, size or trading no longer passes."), symbol=s, dedupe=f"cancel#{s}#{waiting[s]['since']}")
-    if ended:
-        timing.save(store, {s: w for s, w in waiting.items() if s not in ended})
+            buy = (by.get(s) or {}).get("buy")
+            store.add_alert("opportunity", f"Cancel your older buy order for {s}", f"If you set it at ₹{w['price']:,.2f} on Kite, take it off: buy prices are set for one day now. "
+                            + (f"Its price for the next session is ₹{buy['price']:,.2f}." if buy else "It is no buy tonight."), symbol=s, dedupe=f"cancel#{s}#{w['since']}")
+
+
+def closing(store: Store, orders: list[BuyOrder]) -> int:
+    """3:10 PM: today's buys that aren't filled are bought near the close, so none is missed. One alert a day."""
+    go = [o for o in orders if o.closing and o.state in ("buy", "login")]
+    if not go:
+        return 0
+    title, body = closing_text(go)
+    return len(go) if store.add_alert("opportunity", title, body, symbol=go[0].symbol if len(go) == 1 else None, dedupe=f"closing#{go[0].session}") else 0
 
 
 def announce(store: Store, rows: list[dict], as_of: str, size: Callable[[list[dict]], list[BuyOrder]] | None = None, held: set[str] | frozenset = frozenset()) -> dict[str, Any]:
@@ -78,11 +75,11 @@ def announce(store: Store, rows: list[dict], as_of: str, size: Callable[[list[di
         r = by[o.symbol]
         title, body = buy_text(o, r)
         warn = "".join(f" {b['label']}." for b in r.get("badges", []) if b.get("level") == "warn")
-        store.add_alert("opportunity", title, body + warn, symbol=o.symbol, dedupe=f"pick#{r['isin']}#{_key(r, as_of)}")
+        store.add_alert("opportunity", title, body + warn, symbol=o.symbol, dedupe=f"pick#{r['isin']}#{_week(as_of)}")
     unsized = [r for r in buys if r["symbol"] not in done]
     for r in unsized:
-        store.add_alert("opportunity", f"Ask ₹{r['buy']['price']:,.2f} for {r['symbol']}" if (r.get("buy") or {}).get("kind") == "limit" else f"Buy {r['symbol']} at the next open", f"{r['reason']} Open the app to see how much to buy.", symbol=r["symbol"],
-                        dedupe=f"pick#{r['isin']}#{_key(r, as_of)}")
+        store.add_alert("opportunity", f"Buy {r['symbol']} at ₹{r['buy']['price']:,.2f}" if r.get("buy") else f"Buy {r['symbol']} at the next open", f"{r['reason']} Open the app to see how much to buy.", symbol=r["symbol"],
+                        dedupe=f"pick#{r['isin']}#{_week(as_of)}")
     call_off(store, rows, held)
     waiting = [r for r in rows if r["list"] == "radar" and r.get("ready") and r.get("open") and r["symbol"] not in held]
     for r in waiting:

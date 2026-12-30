@@ -19,7 +19,7 @@ export function heldCall(p: PositionCall, reading: Reading | null): ChartCall {
 }
 
 export function planCall(p: Plan, listed: boolean): ChartCall {
-  const word = { open: "near", limit: "at", above: "above" }[p.way];
+  const word = { limit: "at", close: "near the close, now", open: "near", above: "above" }[p.way];
   return { kind: listed ? "live" : "watch", lines: [
     { price: p.buy, tone: "buy", label: `Buy ${word} ${px(p.buy)}` },
     { price: p.stop, tone: "stop", label: `Stop ${px(p.stop)}` },

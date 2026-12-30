@@ -133,7 +133,7 @@ class Buys(BaseModel):
 
 @router.get("/calls/buys", response_model=Buys)
 def buys(g: RiskGate = Depends(deps.fresh_gate), a: BrokerAccount = Depends(deps.account), store: Store = Depends(get_store)):
-    """The buys for the next open, sized from the real Kite account (app/picks/orders.py)."""
+    """The buys for the next session, sized from the real Kite account (app/picks/orders.py)."""
     head, rows = store.latest_scan()
     rows = sort_out(rows, Answers(store))
     called, live = [r["symbol"] for r in rows if is_buy(r)], {}

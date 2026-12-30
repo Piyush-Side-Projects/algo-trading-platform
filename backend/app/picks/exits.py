@@ -54,7 +54,7 @@ def call_for_buy(calls: list[dict], symbol: str, bought: date) -> dict | None:
         if c.get("symbol") != symbol or c.get("model") not in MODELS:
             continue
         day, n = date.fromisoformat(c["as_of"]), 0
-        if c.get("until") and day < bought <= date.fromisoformat(c["until"]):  # a lower price was asked, for this long
+        if c.get("until") and day < bought <= date.fromisoformat(c["until"]):  # calls before 30 Dec 2026: a lower price was asked, for this long
             return c
         while day < bought and n <= LATE_SESSIONS:
             day, n = next_session(day), n + 1

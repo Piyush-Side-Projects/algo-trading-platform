@@ -5,7 +5,8 @@ evening  the 6:30 PM IST scan; invoke by hand with {"refresh_universe": true} to
          Afterwards, alerts for the open trades the sell rule wants sold at the next open, then the Dashboard tab's numbers.
 morning  8:30 AM IST: the Kite login link alert
 market   every 5 minutes, 9:15-15:35 IST: new fills booked (saved in DynamoDB) with a check-in alert, holdings
-         from before the app adopted, and alerts when a management call asks to change the stop-loss, book or exit
+         from before the app adopted, and alerts when a management call asks to change the stop-loss, book or exit.
+         From 3:10 PM, one reminder to buy near the close what the day price didn't fill (app/picks/timing.py)
 growth   every 30 minutes, 8:25 AM to 11:55 PM IST, every day: exchange filings of the Radar, the Multibagger list and held stocks,
          and the results behind their company checks (app/growth, app/picks/company.py)
 filings  every 5 minutes, 8 AM to midnight IST, every day: keeps the links of the results and shareholding files on NSE, and reads
@@ -65,8 +66,8 @@ def _overview(store, deadline: float | None) -> dict | str:
         return f"failed: {e}"
 
 
-def _orders(rows: list[dict]) -> list:
-    """Tonight's buys with their share counts, from the real Kite balance."""
+def _orders(rows: list[dict], live: dict[str, float] | None = None) -> list:
+    """The buys with their share counts, from the real Kite balance."""
     from datetime import datetime, timezone
 
     from app.api.deps import account, fresh_gate
@@ -75,7 +76,7 @@ def _orders(rows: list[dict]) -> list:
     from app.picks import company, orders
 
     bal = read_balance(account())
-    return orders.plan(rows, fresh_gate(), bal, datetime.now(timezone.utc), company.account(get_store(), bal.equity if bal else None))
+    return orders.plan(rows, fresh_gate(), bal, datetime.now(timezone.utc), company.account(get_store(), bal.equity if bal else None), live)
 
 
 def _held(unread: list[str] | None = []) -> list[str] | None:
@@ -101,7 +102,7 @@ def _radar(store) -> list[str]:
 
 
 def _new_buys(store, now) -> int | str:
-    """A check answered since the evening scan can turn a stock into a buy for the next open."""
+    """A check answered since the evening scan can turn a stock into a buy for the next session."""
     from app.picks.announce import announce, in_time
     from app.picks.company import Answers
     from app.picks.rules import sort_out
@@ -114,6 +115,40 @@ def _new_buys(store, now) -> int | str:
         return len(announce(store, sort_out(rows, Answers(store)), head["as_of"], _orders, set(held or []))["go"])
     except Exception as e:
         logging.exception("the buys could not be worked out again")
+        return f"failed: {e}"
+
+
+def _closing(store, now) -> int | str:
+    """The day price wasn't reached: say to buy near the close, while there is time."""
+    from app.api.cloud_routes import quotes
+    from app.calls.breakout import next_session
+    from app.market_calendar import IST, is_open
+    from app.picks.announce import closing
+    from app.picks.company import Answers
+    from app.picks.orders import is_buy
+    from app.picks.rules import sort_out
+    from app.picks.timing import CLOSING
+
+    from datetime import date
+
+    t = now.astimezone(IST)
+    if t.time() < CLOSING or not is_open(now):
+        return 0
+    try:
+        head, rows = store.latest_scan()
+        if not head or next_session(date.fromisoformat(head["as_of"])) != t.date():
+            return 0
+        rows, live = sort_out(rows, Answers(store)), {}
+        called = [r["symbol"] for r in rows if is_buy(r)]
+        if not called:
+            return 0
+        try:
+            live = {q["symbol"]: q["ltp"] for q in quotes(",".join(called), store)["quotes"]}
+        except Exception:  # the reminder counts more than an exact share count
+            logging.exception("no live prices for the closing reminder")
+        return closing(store, _orders(rows, live))
+    except Exception as e:  # tried again five minutes later
+        logging.exception("the closing reminder failed")
         return f"failed: {e}"
 
 
@@ -258,6 +293,7 @@ def market(event, context):
             result["kite_alerts_cleared"] = session.guarded(store, watch.clear_triggered_alerts)
         except Exception as e:  # housekeeping never stops the fill and stop-loss checks
             logging.warning("clearing fired Kite alerts failed: %s", e)
+    result["closing"] = _closing(store, now)
     result["delivered"] = _deliver(store)
     logging.info("market poll: %s", result)
     return result
